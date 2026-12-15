@@ -46,7 +46,8 @@ class Workflows(unittest.TestCase):
             doc = yaml.safe_load(fh)
         archive = [s["run"] for s in doc["jobs"]["build"]["steps"] if "git archive" in s.get("run", "")]
         self.assertEqual(len(archive), 1, "one build step runs git archive")
-        for path in (".github", "tests", ".gitattributes", ".gitignore", "requirements-dev.txt", "ruff.toml"):
+        for path in (".github", "tests", ".gitattributes", ".gitignore", "requirements-dev.txt", "ruff.toml",
+                     "mcp/tests", ".shellcheckrc"):
             with self.subTest(path):
                 self.assertIn(f"':(exclude){path}'", archive[0])
 

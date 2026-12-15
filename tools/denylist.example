@@ -2,7 +2,7 @@
 # Copy it OUTSIDE the repo (e.g. ~/.config/labgate/denylist) and fill in your own site: the real list names your
 # domain, hosts and people, so it is site data and must never be committed here.
 #
-#   tools/scan-site-data.sh --history --denylist ~/.config/labgate/denylist .
+#   tools/scan-site-data.sh --history --allow tools/site-data-allow --denylist ~/.config/labgate/denylist .
 #
 # Your domain(s), with or without subdomains
 example\.net

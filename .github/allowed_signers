@@ -1,0 +1,5 @@
+# Who may sign a labgate release tag (git tag -s with an SSH key; CONTRIBUTING.md, "Releasing"). ssh-keygen's
+# allowed-signers format: <principal> namespaces="git" <public key>, one key per line. release.yml reads main's copy and
+# refuses a tag no key here signed (tools/verify-release-tag.sh). Consumers check the signature against a copy of the
+# key they keep themselves, not this file. Key fingerprint: SHA256:g3h1Npq9PHDH3sNmC6BG6YpNWYrIDVQVAZlWHiWKQyg
+labgate-release namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILa6xBpg1/xyymQVt/FSCKfxk4ajOtKzuptJrqa6NJ+c

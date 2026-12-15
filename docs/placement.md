@@ -1,0 +1,79 @@
+# Placement
+
+The gateway only helps if it sits **outside the agent's trust domain**: anything that compromises the agent must
+not also be able to read the gateway's files or memory.
+
+## Where to run it
+
+| Option | Verdict |
+|---|---|
+| **Its own unprivileged LXC container** on a hypervisor (for example Proxmox VE) | Recommended. Small, quick to rebuild, isolated from the agent by the host |
+| **Its own VM** | Also good: its own kernel, so a container-escape bug in the host kernel doesn't reach it. Costs more memory and a slower boot |
+| A separate small machine | Fine |
+| **Docker on the agent's host** | For trying only. See below |
+| On the agent's host directly | Defeats the design |
+
+### Why not Docker beside the agent
+
+- Membership of the `docker` group is root on that host in all but name: anything that runs as a docker-group user
+  can mount the container's volumes and read the secrets file.
+- The agent, its tools and its plugins usually run as that user. A compromised agent then reads every device
+  credential, which is the one thing labgate exists to prevent.
+- A container on the agent's host shares that host's kernel and its administrator with the agent.
+
+Use the Docker image to see how labgate behaves, with test credentials. For real credentials, move it to its own
+guest on another host, or at least to a host the agent can't log in to.
+
+### Trust the host as much as the devices
+
+The gateway's hypervisor or host can read everything in the gateway ([threat model](threat-model.md#a5-out-of-scope)).
+Run it on a host whose administrators you'd trust with the device credentials directly, and don't run the agent on
+that host.
+
+## Sizing (unprivileged LXC)
+
+| | |
+|---|---|
+| OS | Debian 12 or 13 |
+| CPU | 1 core |
+| Memory | 256 MB |
+| Root disk | 2 GB |
+| Data volume (optional) | 1 GB for the secrets file, mounted at the gateway user's config directory, so rebuilding the root filesystem keeps the credentials |
+| Features | Unprivileged, no nesting, no device passthrough |
+
+Treat the root filesystem as replaceable: rebuild from the installer rather than patch by hand. Keep the journal
+persistent and capped.
+
+Backups: the secrets file is the only copy of the credentials unless you use a secret source. Decide whether you
+back it up (another copy to protect) or re-create keys at the devices after a loss (labgate's default assumption).
+
+## Network
+
+```mermaid
+flowchart LR
+  A["Agent host<br/>192.0.2.20"] -- "TCP 22 only" --> G["gw.home.arpa<br/>192.0.2.10"]
+  M["Admin host<br/>192.0.2.30"] -- "TCP 22 only" --> G
+  G -- "HTTPS (device ports)" --> D["Devices"]
+  G -- "HTTPS 443" --> S["Slack webhook endpoint"]
+  G -. "HTTPS 443, if used" .-> P["Secrets manager"]
+  A -. "blocked" .-x D
+```
+
+| Flow | Allow |
+|---|---|
+| Agent host → gateway | TCP 22 (SSH) only |
+| Admin host → gateway | TCP 22 (SSH) only |
+| Gateway → each device | Its API port over HTTPS (for example 443, 8006 for Proxmox VE, 8007 for PBS, 8123 for Home Assistant) |
+| Gateway → Slack | HTTPS 443 to Slack's webhook endpoint, plus DNS |
+| Gateway → secrets manager | Its API (HTTPS 443 for 1Password), only with a secret source that calls one |
+| Gateway → package mirrors | For updates |
+| Anything else → gateway | Nothing |
+| **Agent host → devices' management interfaces** | **Block it.** The agent has no credentials, but nothing it can reach should offer it a login page or an unauthenticated API either |
+
+Give the gateway a fixed address: `from=` on the keys, your firewall rules and your devices' allow-lists (Home
+Assistant's trusted networks, if you use them) depend on it, as on the agent's and admin's addresses. Keep `from=` as
+narrow as your network allows: one address per host rather than a whole subnet, and a VPN range only for keys that
+need it. Check the list again whenever you change addressing, VLANs or the VPN.
+
+Name the gateway in your DNS (`gw.home.arpa`) and pin its SSH host key on each client at first login. For names
+and certificates for the devices themselves, see [names-and-certificates.md](names-and-certificates.md).

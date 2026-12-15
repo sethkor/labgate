@@ -1,0 +1,95 @@
+# /etc/labgate/labgate.yaml: the gateway's settings. install.sh installs this example the first time (--config FILE
+# installs yours instead, and later runs keep what's there). It must be a regular file owned by root, not writable
+# by group or other. It's read at every call: an unknown key, a bad value, a key set twice, an anchor, alias or tag
+# makes every call fail closed, naming this file and the line. Edit a copy and put it in place as root;
+# `labgate-api init` (on the gateway, as an admin) writes a new one from questions.
+#
+# Nothing secret goes here: device keys and secret sources' tokens are in the secrets file (setkey), references to
+# a secrets manager in the secret-refs file beside this one, and each Slack webhook URL in a file of its own
+# (docs/slack.md).
+#
+# Every setting below is optional; what's left out takes the default shown in its comment. Values are read as
+# plain strings (no YAML booleans or octal numbers): quote anything with a { } : or # in it.
+
+# gateway:
+#   name: labgate               # audit ids and the journal identifier (default: the host name's first label)
+#   caller_role: agent          # the role your agent's key runs as: command="/usr/local/bin/labgate-ssh agent"
+#   secrets_file: ~/.config/labgate/secrets.env   # ~/ is the gateway user's home, /var/lib/labgate
+#   state_dir: ~/.local/state/labgate             # audit sequence, Slack grouping and spool, the write budget
+#   (both strictly below that home, no . or .., the secrets file not in the state dir, and not itself ~/.config,
+#   ~/.local or ~/.local/state or a path above one of them, which install.sh makes as directories; install.sh
+#   refuses a symlink on the way too, and has the gateway user make them)
+#   timezone: UTC               # an IANA name (Europe/Berlin) or an offset (+01:00): dates in messages, the cert hour
+#   certs:
+#     check_hour: 10            # the daily certificate check runs at the first flush from this hour
+#     min_days: 14              # a certificate with fewer days left is a problem
+#   hints:                      # what messages tell you to run: {name} the gateway, {id} its id, {unit} a unit
+#     log: "journalctl -t {name}"
+#     log_unit: "journalctl -u {unit}"
+#     client_ssh: "ssh {name}"
+#     admin_ssh: "ssh -t {name}-admin"
+#   max_writes_per_window: 30   # each caller's writes in 5 minutes, then refused write-budget (0 to 999, 0 none)
+#   max_response_mib: 32        # a device answer bigger than this is refused, not read whole
+
+# The notifier: none (nothing is posted; the audit journal has every call) or slack (docs/slack.md).
+notify: none
+# notify:
+#   slack:
+#     webhook_file: /etc/labgate/slack-webhook                   # the alerts channel (required)
+#     routine_webhook_file: /etc/labgate/slack-webhook-routine   # optional: writes and admin calls go here
+#     alerts_label: "#labgate-alerts"                            # how messages name each channel
+#     routine_label: "#labgate"
+
+# Secret sources (optional): read device keys from a secrets manager's command-line tool instead of keeping them in
+# the secrets file (docs/design.md, "Plug in any secret manager"). The secret-refs file beside this one lists them,
+# for example UNIFI_NETWORK_API_KEY=1password:op://<vault id>/<item id>/credential, and the boot fetch
+# (labgate-api --fetch-secrets, from a unit of your own) reads each one into /run/labgate. The command is an argument
+# list run without a shell: an absolute path, then exactly one '{ref}' argument of its own. token: names the
+# secrets-file key holding its token (set with setkey), passed only in that command's environment. env: takes only
+# names the source's env_prefix starts or its env_allow lists.
+# secret_sources:
+#   1password:                  # tested, and how we run ours
+#     command: [/usr/local/bin/op, read, --no-newline, '{ref}']
+#     token: OP_SERVICE_ACCOUNT_TOKEN
+#     env_prefix: OP_
+#     env: {OP_CACHE: 'false', OP_BIOMETRIC_UNLOCK_ENABLED: 'false'}
+#     ref_pattern: 'op://[A-Za-z0-9]+/[A-Za-z0-9]+(/[A-Za-z0-9._-]+){1,2}'
+#     # token_env: OTHER_NAME   # when the command wants the token under another variable's name
+#     # env_allow: [SSL_CERT_FILE]   # a name outside env_prefix (proxies, TLS trust: only when listed)
+#     # ref_spaces: true        # references with spaces (1Password names rather than IDs)
+#     # timeout: 20             # seconds, 1 to 120
+
+# The devices. A target's name is the first word of its calls (labgate-api unifi-network GET /...) and the start of
+# its key names in the secrets file (UNIFI_NETWORK_API_KEY); its type defaults to its name. A target without a url is
+# off. Every url is https://, a DNS name (https://unifi.home.arpa) or an IP address (https://192.0.2.1); with an
+# IP address the device's certificate usually won't name it (docs/names-and-certificates.md).
+#
+# writes: absent is read-only (every write refused, the default); open lets any write through (logged, and posted
+# first with Slack; check warns); presets and rules allow exactly what they list:
+#     writes:
+#       rules:
+#         - 'POST /proxy/network/api/s/{site}/cmd/devmgr'
+#         - {method: POST, path: '/nodes/{node}/qemu/{vmid}/status/start', match: {vmid: '1[0-9]{2}'}}
+targets:
+  unifi-network:                # UniFi Network on a UniFi OS console (UDM, UDR, Cloud Gateway)
+    url: https://unifi.home.arpa
+    # site: default
+  # unifi-protect:              # Protect on the same console: same url
+  #   url: https://unifi.home.arpa
+  # unifi-access:               # Access's developer API on the console's port 12445 (read-only)
+  #   url: https://unifi.home.arpa:12445
+  #   # Required, no default: Access's certificate can't verify by chain and name, so it's pinned by its SHA-256,
+  #   # your console's own. Without it every Access call is refused. Read it from a machine you trust on the LAN:
+  #   #   openssl s_client -connect unifi.home.arpa:12445 -servername unifi.home.arpa </dev/null 2>/dev/null \
+  #   #     | openssl x509 -noout -fingerprint -sha256
+  #   # and paste the part after "=" (colons and either case are fine, or 64 bare hex digits).
+  #   cert_sha256: <64 hex digits>
+  # home-assistant:
+  #   url: https://homeassistant.home.arpa:8123
+  # proxmox-ve:                 # several nodes, tried in order
+  #   url: [https://pve-a.home.arpa:8006, https://pve-b.home.arpa:8006]
+  # proxmox-backup:
+  #   url: https://pbs.home.arpa:8007
+  # nas:                        # another name for a target: type says which module
+  #   type: proxmox-backup
+  #   url: https://pbs2.home.arpa:8007

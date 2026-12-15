@@ -1,0 +1,506 @@
+"""labgate.setup: the gateway's own admin commands, `init` and `allow suggest`.
+
+- `labgate-api init [--out <path>]`: asks for the gateway's name, its caller role, the notifier and each target (name, type,
+  URL, writes: absent or open), checks the answers load as labgate.yaml would, and writes the file read-only (0444),
+  never over one that's there.
+- `labgate-api allow suggest <target> --since <when> [--uid <n>] [--journal-file <path>]`: reads the audit journal
+  (journalctl -t <the gateway's name>, the identifier labgate.policy's audit lines carry, _UID labgate-api's user) and prints
+  a writes: block whose rules allow exactly the device writes it saw sent to that target, one exact path each,
+  loaded back and checked against each of them before it's printed.
+
+Both are for an admin on the gateway itself: from any SSH key (labgate-ssh sets HL_RESTRICTED and LABGATE_RESTRICTED,
+admin's key too: gateway.restricted()) labgate.cli refuses them first (setup-not-local), so neither reads a key, a
+journal or a terminal for a client. Every import at the top (install.sh swaps lib/ under running calls).
+"""
+import json, os, pwd, re, subprocess, sys
+
+from labgate import config, gateway, policy, writes
+from labgate.targets import typemap
+
+USAGE = ("usage: {prog} init [--out <path>]\n"
+         "       {prog} allow suggest <target> --since <when> [--uid <n>] [--journal-file <path>]")
+TRIES = 3   # a bad answer is asked again this many times, then init stops (nothing written)
+SINCE = re.compile(r"[A-Za-z0-9 :.+-]{1,40}")   # what journalctl --since takes: 2026-11-01, "2 days ago", yesterday
+FIELD = re.compile(r"([a-z]+)=(\S*)")
+WRITES_CHOICES = ("absent", "open")
+
+
+def usage():
+    print(USAGE.format(prog=gateway.PROG), file=sys.stderr)
+    return 2
+
+
+# --- init ------------------------------------------------------------------------------------------------------------
+
+class Stop(Exception):
+    """An answer refused TRIES times, or the input ended: init writes nothing."""
+
+
+def _ask(ask, prompt, check, default=None):
+    """One answer: check(text) returns the value or raises ValueError (its text is said, the question asked again)."""
+    for _ in range(TRIES):
+        try:
+            text = ask(f"{prompt}{f' [{default}]' if default is not None else ''}: ").strip()
+        except EOFError:
+            raise Stop("the input ended") from None
+        if not text and default is not None:
+            text = default
+        try:
+            return check(text)
+        except ValueError as e:
+            print(f"  {e}", file=sys.stderr)
+    raise Stop(f"no usable answer to {prompt!r} in {TRIES} tries")
+
+
+def _matching(pattern, what):
+    def check(text):
+        if not pattern.fullmatch(text):
+            raise ValueError(what)
+        return text
+    return check
+
+
+def _choice(options):
+    def check(text):
+        if text not in options:
+            raise ValueError(f"one of: {', '.join(options)}")
+        return text
+    return check
+
+
+def _path(text):
+    if not text.startswith("/") or not config.TEXT.fullmatch(text) or len(text) > 200:
+        raise ValueError("an absolute path (starting with /), one line")
+    return text
+
+
+def _urls(url_list):
+    def check(text):
+        urls = [u.strip() for u in text.split(",")] if url_list else [text]
+        bad = [u for u in urls if not config.URL.fullmatch(u)]
+        if not urls or bad:
+            raise ValueError("https:// and a host name or address, with an optional :port and nothing after it"
+                             + (" (several: comma-separated, in order)" if url_list else ""))
+        return urls if url_list else urls[0]
+    return check
+
+
+def _q(v):
+    """A YAML scalar: JSON's double-quoted string is YAML's too (and BaseLoader reads every scalar as a string)."""
+    return json.dumps(v)
+
+
+def render(answers):
+    """labgate.yaml's text from init's answers ({name, caller_role, notify, webhook_file, targets: [{name, type, url,
+    site, writes}]})."""
+    lines = [f"# labgate.yaml, written by `{gateway.PROG} init`. Read-only (0444): to change",
+             "# it, copy it, edit the copy and put it in place as root. Keys never go here: they stay in",
+             "# secrets.env or a secret source.",
+             "", "gateway:", f"  name: {_q(answers['name'])}", f"  caller_role: {_q(answers['caller_role'])}", ""]
+    if answers["notify"] == "slack":
+        lines += ["notify:", "  slack:", f"    webhook_file: {_q(answers['webhook_file'])}", ""]
+    else:
+        lines += ["notify: none   # nothing posted: each write's audit line says reason=unnotified", ""]
+    if answers["targets"]:
+        lines.append("targets:")
+        for t in answers["targets"]:
+            lines += [f"  {t['name']}:", f"    type: {_q(t['type'])}"]
+            url = t["url"]
+            url = f"[{', '.join(_q(u) for u in url)}]" if isinstance(url, list) else _q(url)
+            lines.append(f"    url: {url}")
+            if t.get("site"):
+                lines.append(f"    site: {_q(t['site'])}")
+            if t["writes"] == "open":
+                lines.append("    writes: open   # any write, audited (and posted first with a notifier)")
+            else:
+                lines.append("    # no writes: line: read-only, every write refused")
+    else:
+        lines.append("# no targets yet: add them under targets: (packaging/config/labgate.yaml.example)")
+    return "\n".join(lines) + "\n"
+
+
+def validate(text, path):
+    """Raise config.ConfigError unless text loads as labgate.yaml does (gateway's extra checks included)."""
+    cfg = config.parse(text, path, gateway.PLUGIN_KEYS, later=True)
+    plugin_names = gateway._plugin_names()
+    for t in cfg.targets.values():
+        why = gateway.target_problem(t, plugin_names)
+        if why:
+            raise config.ConfigError(f"{path}:{t.line}: {why}")
+    return cfg
+
+
+def _write_new(path, text):
+    """text into a new file at path, 0444; never over one that's there (a temporary file, then a hard link: the link
+    fails if path exists, where a rename would replace it)."""
+    tmp = f"{path}.init-{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o444)   # whatever the umask
+        os.link(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    try:   # the new name on disk too; the file is there either way, so a failure here is only a warning
+        dfd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError as e:
+        return f"its directory wasn't synced ({type(e).__name__}): run sync before relying on it"
+    return None
+
+
+def init(args, ask=None):
+    """labgate-api init [--out <path>]: 0 when the file was written, 1 when it wasn't (refused, stopped), 2 usage."""
+    out = gateway.CONFIG_FILE
+    if args[:1] == ["--out"] and len(args) == 2:
+        out = args[1]
+    elif args:
+        return usage()
+    out = os.path.abspath(out)
+    if os.path.lexists(out):
+        print(f"{gateway.PROG}: {out} is there already; init writes only a new one (move it away first)",
+              file=sys.stderr)
+        return 1
+    if ask is None:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print(f"{gateway.PROG}: init asks its questions on a terminal (ssh -t, or the console)", file=sys.stderr)
+            return 1
+        ask = input
+    try:
+        answers = _questions(ask)
+    except Stop as e:
+        print(f"{gateway.PROG}: init stopped: {e}; nothing written", file=sys.stderr)
+        return 1
+    text = render(answers)
+    try:
+        validate(text, out)
+    except config.ConfigError as e:
+        print(f"{gateway.PROG}: init's answers don't load ({e}); nothing written", file=sys.stderr)
+        return 1
+    try:
+        warning = _write_new(out, text)
+    except OSError as e:
+        print(f"{gateway.PROG}: {out} not written ({type(e).__name__}: {e.strerror})", file=sys.stderr)
+        return 1
+    if warning:
+        print(f"{gateway.PROG}: WARNING: {out} written, but {warning}", file=sys.stderr)
+    print(f"{out} written (read-only, 0444): {len(answers['targets'])} target(s); `{gateway.PROG} check` tests them "
+          "once their keys are in secrets.env")
+    return 0
+
+
+def _questions(ask):
+    a = {"name": _ask(ask, "gateway name (lower-case letters and digits)",
+                      _matching(config.GATEWAY_NAME, "2 to 16 lower-case letters and digits, a letter first")),
+         "caller_role": _ask(ask, "the agents' role (its writes go through writes:)",
+                             _matching(config.ROLE_NAME, "lower-case letters, digits, _ and -, a letter first"),
+                             config.DEFAULTS["caller_role"]),
+         "notify": _ask(ask, "notifier (none or slack)", _choice(("none", "slack")), "none"),
+         "targets": []}
+    if a["notify"] == "slack":
+        a["webhook_file"] = _ask(ask, "the file holding the Slack webhook URL (root-only)", _path)
+    names, plugin_names = set(), gateway._plugin_names()
+
+    def name(text):
+        if not text:
+            return text
+        if not config.TARGET_NAME.fullmatch(text):
+            raise ValueError("lower-case letters, digits and -, a letter first, 2 to 31")
+        if text in names:
+            raise ValueError(f"{text} is taken (another target)")
+        why = gateway.name_problem(text, plugin_names)   # whatever its type; the rest once it has one
+        if why:
+            raise ValueError(why)
+        return text
+    refused = 0
+    while True:
+        n = _ask(ask, "a target's name (empty: no more)", name, "")
+        if not n:
+            return a
+        typ = _ask(ask, f"{n}'s type ({', '.join(config.TYPES)})", _choice(tuple(config.TYPES)),
+                   n if n in config.TYPES else None)
+        t = {"name": n, "type": typ, "url": _ask(ask, f"{n}'s URL", _urls(config.TYPES[typ]["url_list"]))}
+        if "site" in config.TYPES[typ]["keys"]:
+            t["site"] = _ask(ask, f"{n}'s site", _matching(config.SITE, "letters, digits, _ and -"), "default")
+        t["writes"] = _ask(ask, f"{n}'s writes (absent: read-only; open: any write)", _choice(WRITES_CHOICES),
+                           "absent")
+        try:   # the file so far, with this target, as the gateway would load it (key slots, clashes): else ask again
+            validate(render({**a, "targets": a["targets"] + [t]}), "labgate.yaml")
+        except config.ConfigError as e:
+            refused += 1
+            print(f"  {str(e).split(': ', 1)[-1]}; that target again", file=sys.stderr)
+            if refused >= TRIES:
+                raise Stop(f"no usable target in {TRIES} tries") from None
+            continue
+        refused = 0
+        names.add(n)
+        a["targets"].append(t)
+
+
+# --- allow suggest ---------------------------------------------------------------------------------------------------
+
+HL_USER = "labgate"   # the user labgate-api runs as on a gateway (install.sh's, the timer's User=): its lines' _UID
+BODY_METHODS = ("POST", "PUT", "PATCH")   # may have sent a body, which the journal doesn't record
+
+
+def parse_line(line):
+    """An audit line's fields ({key: value}); {} for a line that isn't one (labgate.common.Audit's logfmt)."""
+    if not line.startswith("event="):
+        return {}
+    return dict(FIELD.findall(line))
+
+
+class Seen:
+    """What the journal shows for one target: rest {(method, path, body as JSON or None): {"roles", "ok", "failed",
+    "body"}}, ws {type: {"roles", "ok", "failed"}}, notes {what: why} (seen, no rule), admin (a count) and roles
+    {role: count} (lines whose role this gateway hasn't: renamed, or forged)."""
+
+    def __init__(self):
+        self.rest, self.ws, self.notes, self.admin, self.roles = {}, {}, {}, 0, {}
+
+    @staticmethod
+    def _count(entry, role, status):
+        entry["roles"].add(role)
+        entry["ok" if int(status) < 400 else "failed"] += 1
+
+
+def _logged_as(path):
+    """Why a logged path isn't the one sent, or None: labgate.common.clean cut it at 200 (then "…"), or
+    policy.path_only replaced its query string ("?…") or a webhook id ("/webhook/…")."""
+    if len(path) > 200:
+        return "a logged field was cut at 200 characters, so it isn't the one sent"
+    if path.endswith("?…"):
+        return "it had a query string (not logged; a write's rules take none)"
+    if "/webhook/…" in path:
+        return "a webhook id (not logged: it works as a credential)"
+    return None
+
+
+def seen_writes(lines, t):
+    """The device writes the journal shows sent to t (a config.Target), as a Seen. A sent call's last line is
+    event=call with a numeric status (start lines say status=start, errors error:…; refusals are event=refused and
+    were never sent). A read (policy.is_read on the logged words, or a command its module lists in COMMAND_READS)
+    isn't a write. A command logged by its name (udm's BACKUP) is the call its module's COMMAND_WRITES says it sends,
+    the one writes: sees; another name isn't a REST call. Admin isn't limited by writes:, and a role this gateway
+    hasn't can't be in a rule, so their calls are left out (counted)."""
+    mod = typemap.TYPE_MODULES[t.type]
+    cmd_writes, cmd_reads = getattr(mod, "COMMAND_WRITES", {}), getattr(mod, "COMMAND_READS", set())
+    roles = policy.ROLES - {"admin"}
+    seen = Seen()
+    for line in lines:
+        f = parse_line(line.strip())
+        if f.get("event") != "call" or f.get("target") != t.name or not f.get("status", "").isdigit():
+            continue
+        method, path, role = f.get("method", ""), f.get("path", ""), f.get("role", "")
+        if not method or not path:
+            continue
+        if method in cmd_reads:
+            continue
+        if len(method) > 200 or len(role) > 200:
+            seen.notes[f"{method[:40]} {path[:80]}"] = "a logged field was cut at 200 characters"
+            continue
+        if method == "WS":
+            typ = path[5:] if path.startswith("type:") else path
+            if policy.is_read(t.name, "WS", "", {"type": typ}):
+                continue
+            if role == "admin":
+                seen.admin += 1
+            elif role not in roles:
+                seen.roles[role] = seen.roles.get(role, 0) + 1
+            elif typ == "supervisor/api":   # a read with method get, which isn't logged
+                seen.notes[f"WS {path}"] = "may be a read (its method isn't logged), so no rule"
+            else:
+                Seen._count(seen.ws.setdefault(typ, {"roles": set(), "ok": 0, "failed": 0}), role, f["status"])
+            continue
+        body = None
+        if method in cmd_writes:
+            method, path, body = cmd_writes[method](t)
+        elif method not in writes.METHODS:
+            seen.notes[f"{method} {path}"] = f"a command {gateway.PROG} logs by its name, not a REST call: no rule"
+            continue
+        elif policy.is_read(t.name, method, path):
+            continue
+        if role == "admin":
+            seen.admin += 1
+            continue
+        if role not in roles:
+            seen.roles[role] = seen.roles.get(role, 0) + 1
+            continue
+        why = _logged_as(path)
+        if why:
+            seen.notes[f"{method} {path[:120]}"] = why
+            continue
+        key = (method, path, None if body is None else json.dumps(body, sort_keys=True))
+        e = seen.rest.setdefault(key, {"roles": set(), "ok": 0, "failed": 0, "body": body})
+        Seen._count(e, role, f["status"])
+    return seen
+
+
+def _rule_text(spec):
+    """One rule as a YAML list item's text."""
+    if isinstance(spec, str):
+        return _q(spec)
+    parts = [f"method: {spec['method']}", f"path: {_q(spec['path'])}"]
+    if "body" in spec:
+        parts.append(f"body: [{', '.join(spec['body'])}]")
+    if spec.get("values"):
+        parts.append("values: {" + ", ".join(f"{k}: {_q(v)}" for k, v in spec["values"].items()) + "}")
+    if "roles" in spec:
+        parts.append(f"roles: [{', '.join(spec['roles'])}]")
+    return "{" + ", ".join(parts) + "}"
+
+
+def _roles_part(roles):
+    return f", roles: [{', '.join(roles)}]" if roles != [gateway.CALLER_ROLE] else ""
+
+
+def suggest(t, seen, since, source):
+    """(the writes: block's text, [(method, path, body, roles)]: each write a printed rule must allow). A rule is
+    printed only where it allows exactly the call seen: a DELETE (no body), a command's call (its body exactly).
+    A POST, PUT or PATCH may have sent a body the journal doesn't record, and a one-line rule allows only the call
+    without one, so those are printed commented out, needing body: keys, as is a ws write (only its type is logged);
+    what can't be a rule at all is said in comments."""
+    rules, checks, needs_body, notes = [], [], [], dict(seen.notes)
+    for (method, path, _), s in sorted(seen.rest.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")):
+        what, body = f"{method} {path}", s["body"]
+        roles = sorted(s["roles"])
+        segs = path.split("/")[1:]
+        if not s["ok"]:
+            notes[what] = "every one failed (status 400 or more), so no rule"
+            continue
+        if any(g in (".", "..") for g in segs):
+            notes[what] = "not a rule (. or .. in the path)"
+            continue
+        if any("{" in g or "}" in g for g in segs):   # a literal {x} would be read as a {name}: any value
+            notes[what] = "not a rule (a { or } in the path would be read as a {name}, which takes any value)"
+            continue
+        spec = {"method": method, "path": path}
+        if body is not None:   # a command's call (udm backup): exactly its body
+            spec["body"] = sorted(body)
+            spec["values"] = {k: re.escape(writes._value_text(v) or "") for k, v in sorted(body.items())}
+        if roles != [gateway.CALLER_ROLE]:
+            spec["roles"] = roles
+        try:
+            writes.rule(spec)
+        except writes.RuleError as e:
+            notes[what] = f"not a rule ({e})"
+            continue
+        rewritten = ("   # a _ may be a space, quote, = or \\ the audit log rewrote: check the path" if "_" in path
+                     else "")
+        if body is None and method in BODY_METHODS:
+            needs_body.append(f"#   - {{method: {method}, path: {_q(path)}, body: [<key>, …]{_roles_part(roles)}}}"
+                              + rewritten)
+            continue
+        rules.append(f"    - {_rule_text(what if set(spec) == {'method', 'path'} else spec)}" + rewritten)
+        checks.append((method, path, body, roles))
+    head = [f"# {gateway.PROG} allow suggest {t.name} --since {since!r}: {len(rules)} rule(s) for the device writes "
+            "seen sent,",
+            f"# read from {source}.",
+            "# The journal isn't signed: a process running as that user could have written a line, so read each",
+            "# rule before you use it. Paste under targets." + t.name + ": in place of its writes: line. Each rule",
+            "# allows exactly the call seen (a DELETE without a body, a command's call with its body), with an exact",
+            "# path (no {name}): widen one by hand only where you mean to."]
+    if seen.admin:
+        head.append(f"# {seen.admin} admin call(s) left out: admin isn't limited by writes:")
+    for role, n in sorted(seen.roles.items()):
+        head.append(f"# {n} call(s) as role {policy._clean(role)[:32]} left out: not a role this gateway has "
+                    "(renamed, or not this gateway's line)")
+    if needs_body:
+        head += ["# Writes seen that may send a body (POST, PUT, PATCH), not made rules: the journal doesn't record",
+                 "# bodies, and a rule without body: allows only the call without one. Each needs its body: keys:"]
+        head += needs_body
+    if seen.ws:
+        head += ["# WebSocket writes seen, not made rules: a ws rule with only the type allows every message of it",
+                 "# (any service, any entity), and the journal has only the type. Each needs values: to narrow it:"]
+        for typ, s in sorted(seen.ws.items()):
+            head.append(f"#   - {{type: {_q(typ)}, values: {{<key>: <pattern>}}{_roles_part(sorted(s['roles']))}}}"
+                        + ("" if s["ok"] else "   # every one failed"))
+    if notes:
+        head += ["# Seen, but no rule:"] + [f"#   {w}: {why}" for w, why in sorted(notes.items())]
+    if not rules:
+        head.append("# No write here can be a rule as it is: leaving writes: out keeps the target read-only")
+        return "\n".join(head) + "\n", []
+    return "\n".join(head + ["writes:", "  rules:"] + rules) + "\n", checks
+
+
+def load_back(text, t):
+    """The resolved writes.Writes of a suggested block, loaded as labgate.yaml would load it under t's name."""
+    body = "".join("    " + line + "\n" for line in text.splitlines() if line and not line.startswith("#"))
+    doc = f"targets:\n  {t.name}:\n    type: {t.type}\n    url: https://device.invalid\n{body}"
+    cfg = config.parse(doc, "suggest", gateway.PLUGIN_KEYS, later=True)
+    return writes.resolve(cfg.targets[t.name].writes, {}, policy.ROLES - {"admin"}, gateway.CALLER_ROLE,
+                          f"targets.{t.name}.writes", ws="ws" in config.TYPES[t.type])
+
+
+def _journal(since, uid):
+    cmd = ["journalctl", "-q", "--no-pager", "-o", "cat", "-t", gateway.GW, f"_UID={uid}", f"--since={since}"]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        sys.exit(f"{gateway.PROG}: journalctl didn't run ({type(e).__name__})")
+    if p.returncode != 0:
+        sys.exit(f"{gateway.PROG}: journalctl failed (exit {p.returncode}): {p.stderr.strip()[:200]}")
+    return p.stdout.splitlines()
+
+
+def allow(args):
+    """labgate-api allow suggest <target> --since <when> [--uid <n>] [--journal-file <path>]: prints the block, 0; 1 can't,
+    2 usage."""
+    if args[:1] != ["suggest"] or len(args) < 2:
+        return usage()
+    target, rest, opts = args[1], args[2:], {}
+    while rest:
+        if rest[0] in ("--since", "--journal-file", "--uid") and len(rest) >= 2 and rest[0] not in opts:
+            opts[rest[0]], rest = rest[1], rest[2:]
+        else:
+            return usage()
+    if "--since" not in opts or not SINCE.fullmatch(opts["--since"]) or opts["--since"].startswith("-"):
+        print(f"{gateway.PROG}: allow suggest needs --since <when>, as journalctl takes it "
+              "(2026-11-01, \"7 days ago\")",
+              file=sys.stderr)
+        return 2
+    if "--uid" in opts and not opts["--uid"].isdigit():
+        return usage()
+    t = gateway.CFG.targets.get(target)
+    if t is None:
+        print(f"{gateway.PROG}: {policy._clean(target)[:40]} isn't one of labgate.yaml's targets "
+              "(writes: is only theirs)",
+              file=sys.stderr)
+        return 1
+    if "--journal-file" in opts:
+        source = f"{opts['--journal-file']} (a file: its lines' origin not checked)"
+        try:
+            with open(opts["--journal-file"]) as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            sys.exit(f"{gateway.PROG}: {opts['--journal-file']}: {type(e).__name__}")
+    else:
+        try:
+            uid = int(opts["--uid"]) if "--uid" in opts else pwd.getpwnam(HL_USER).pw_uid
+        except KeyError:
+            sys.exit(f"{gateway.PROG}: no user {HL_USER} here: give --uid <the uid {gateway.PROG} runs as>")
+        source = f"journalctl -t {gateway.GW} _UID={uid} (only lines logged as that uid)"
+        lines = _journal(opts["--since"], uid)
+    text, checks = suggest(t, seen_writes(lines, t), opts["--since"], source)
+    if checks:   # what it prints must load back and allow each write it was made from
+        try:
+            w = load_back(text, t)
+        except (config.ConfigError, writes.RuleError) as e:
+            sys.exit(f"{gateway.PROG}: the suggested rules don't load back ({e}); a bug, nothing printed")
+        for method, path, body, roles in checks:
+            for role in roles:
+                why = w.refusal(method, path, body, role)
+                if why is not None:
+                    sys.exit(f"{gateway.PROG}: the suggested rules wouldn't allow {method} {path} for role "
+                             f"{role} ({why}); a bug, nothing printed")
+    print(text, end="")
+    return 0

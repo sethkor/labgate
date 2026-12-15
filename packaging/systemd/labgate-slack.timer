@@ -1,0 +1,12 @@
+# Every minute: a grouped burst gets its summary within a minute of its window ending, and held-back posts go out
+# once Slack is reachable again. Installed and enabled by install.sh.
+[Unit]
+Description=labgate: Slack summaries and late posts, every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

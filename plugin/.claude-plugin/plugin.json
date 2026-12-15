@@ -1,0 +1,36 @@
+{
+  "name": "labgate",
+  "displayName": "labgate",
+  "version": "0.1.0",
+  "description": "Typed MCP tools for a labgate API gateway (UniFi, UniFi Protect, Home Assistant, Proxmox VE, Proxmox Backup Server) over SSH with your own key, plus the labgate-api skill",
+  "author": {"name": "labgate contributors"},
+  "license": "Apache-2.0",
+  "keywords": ["homelab", "proxmox", "home-assistant", "unifi", "ssh", "mcp"],
+  "mcpServers": {
+    "labgate": {
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/server/labgate_mcp.py",
+        "--host", "${user_config.gateway_host}",
+        "--timeout", "${user_config.timeout}"
+      ]
+    }
+  },
+  "userConfig": {
+    "gateway_host": {
+      "type": "string",
+      "title": "Gateway SSH host",
+      "description": "The Host alias in ~/.ssh/config for your labgate gateway (its key, user and address live there), e.g. gw",
+      "required": true,
+      "default": "gw"
+    },
+    "timeout": {
+      "type": "number",
+      "title": "Call timeout (seconds)",
+      "description": "Seconds to wait for one gateway call; a verb's own timeout (such as a backup's) is added to it",
+      "default": 60,
+      "min": 5,
+      "max": 3600
+    }
+  }
+}

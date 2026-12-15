@@ -1,0 +1,33 @@
+#!/usr/bin/python3 -I
+"""labgate-api, the entry: a compact API client for a homelab's devices, labgate's core.
+
+Everything labgate-api does is in labgate's modules beside it (lib/, in the install directory and in the repo): this
+file only puts them on sys.path and calls labgate.cli.run(). `labgate-api --help` prints the usage (labgate.cli's
+docstring). It has no code of its own, so install.sh's swap (an old entry against the new lib, or this one against
+the old lib, for a moment) only ever meets one tree's code.
+"""
+import os
+import sys
+# The modules beside this entry: lib/ in the install directory (/etc/labgate/lib, install.sh's), or in the repo.
+# -I puts no script directory on sys.path, so it's added here; no bytecode, so nothing is ever written under the
+# root-owned lib or the clone.
+sys.dont_write_bytecode = True
+_HERE = os.path.dirname(os.path.realpath(__file__))
+# The install directory: /etc/labgate (lib/ and labgate.yaml beside the entry), or a checkout's top
+_INSTALL = _HERE if os.path.isdir(os.path.join(_HERE, "lib")) else os.path.join(_HERE, "files")
+sys.path.insert(0, os.path.join(_INSTALL, "lib"))
+from labgate import gateway
+# The name messages use: the entry's own (labgate-api, or a link's name), set before the rest is imported. Only when
+# run as a program: labgate-ssh's module load keeps the default. An older lib (install.sh's moment of swap) has no
+# set_prog, and nothing there reads the name.
+if __name__ == "__main__" and hasattr(gateway, "set_prog"):
+    gateway.set_prog(sys.argv[0])
+from labgate import cli, policy   # cli: the run; policy: labgate-ssh's handle, below
+
+# labgate-ssh loads this file as a module for its refusals (labgate-ssh, refused()): these names are its interface.
+# The usage reasons (exit 2) only from a lib that has them: install.sh's swap can pair this entry with an older one.
+audit, post_refusal = policy.audit, policy.post_refusal
+USAGE_REASONS = getattr(policy, "USAGE_REASONS", frozenset())
+
+if __name__ == "__main__":
+    sys.exit(cli.run(sys.argv[1:]))

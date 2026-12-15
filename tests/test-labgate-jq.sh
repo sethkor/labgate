@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# --jq sandboxed and device answers capped: every refused
+# word is bad-jq (exit 2, journal only, nothing sent) and near-misses aren't; jq runs with an empty environment, an
+# empty cwd and -L, killed past its time and memory limits with an answer saying which; an answer over
+# gateway.max_response_mib is refused (REST, an error answer, hass ws), one under it isn't; the setting's bounds.
+# hl from an install of its own (tests/stubhttp.py) against a local HTTPS stub. Needs jq, python3-yaml, openssl, Linux
+# (RLIMIT_AS). Run: tests/test-labgate-jq.sh
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+timeout 300 python3 -I - "$PWD/tests" "$T" <<'PY'
+import importlib, json, os, stat, sys
+sys.dont_write_bytecode = True
+TESTS, T = sys.argv[1:3]
+sys.path.insert(0, TESTS)
+import stubhttp
+fails = 0
+def check(name, cond, got=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + name + ("" if cond or got is None else f"\n     got: {str(got)[:300]}"))
+    fails += 0 if cond else 1
+
+n = 0
+def gateway(text, secrets):
+    global n
+    n += 1
+    d = os.path.join(T, f"gw{n}"); os.mkdir(d)
+    return stubhttp.Gateway(d, text, secrets)
+
+PVE = {"PVE_TOKEN_ID": "claude@pve!t", "PVE_TOKEN_SECRET": "s"}
+def pve_yaml(url, extra=""):
+    return f"{extra}targets:\n  pve: {{type: proxmox-ve, url: '{url}'}}\n"
+
+# --- the word filter, end to end: refused before anything is sent ------------------------------------------------
+with stubhttp.Stub() as p:
+    p.answer("GET", r"/api2/json/version", body={"data": {"version": "9.1", "environment": "x", "included": 1}})
+    gw = gateway(pve_yaml(p.url), PVE)
+    refused = ['import "x" as $s; $s', 'include "x"; .', "modulemeta", "get_search_list", "env", "$ENV.HOME",
+               ".a | env.PATH", "input_filename", "$__loc__", "$__prog_args", '"\\(env)"', ". # env"]
+    for f in refused:
+        before = len(p.requests)
+        rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", f, stub=p)
+        check(f"bad-jq: {f!r}: exit 2, nothing sent, one refused line",
+              rc == 2 and len(p.requests) == before and "reason=bad-jq" in log and log.count("event=") == 1
+              and "--jq may not use" in err and out == "", (rc, out, err, log))
+    for f in (".version", ".environment", ".included", "{environment, version}", '.version | ascii_downcase',
+              "[paths] | length"):
+        rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", f, stub=p)
+        check(f"near-miss {f!r} runs", rc == 0 and "bad-jq" not in log and out.strip() and "may not use" not in err,
+              (rc, out, err))
+    rc, out, _, _ = gw.run("pve", "GET", "/version", "--jq", ".version", stub=p)
+    check("an ordinary filter still filters", out.strip() == '"9.1"', out)
+    for words in (("--raw", "--fetch-secrets"), ("help",), ("other", "POST", "/x"), ("vm", "status", "110")):
+        rc, out, err, log = gw.run(*words, "--jq", "env", stub=p)
+        check(f"bad-jq first, before anything else: {' '.join(words)} --jq env (and it's posted, above)",
+              rc == 2 and "reason=bad-jq" in log and log.count("event=") == 1, (rc, err, log))
+    home = os.path.join(gw.home, ".jq")   # a ~/.jq in hl's own home: jq must not load it
+    with open(home, "w") as f:
+        f.write('def planted: "PLANTED";')
+    rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", "planted", stub=p)
+    os.unlink(home)
+    check("sandbox: the caller's ~/.jq isn't loaded (real jq)", "PLANTED" not in out and rc == 0, (rc, out, err))
+
+# --- run_jq in-process: the sandbox and the limits ----------------------------------------------------------------
+lib = os.path.join(gw.dir, "lib")
+sys.path.insert(0, lib)
+os.environ["HOME"] = gw.home
+from labgate import cli, policy
+check("bad-jq: exit 2 (a usage reason) and posted (a security refusal), so it can't hide a later posted refusal",
+      "bad-jq" in policy.USAGE_REASONS and "bad-jq" in policy.SECURITY_REFUSALS)
+fake = os.path.join(T, "fakejq")
+with open(fake, "w") as f:   # prints what jq would see: its environment, cwd, arguments and the cwd's listing
+    f.write('#!/bin/sh\n/usr/bin/env | /usr/bin/sort | /usr/bin/tr "\\n" " "; echo "|$(/bin/pwd)|$*|$(/bin/ls -A)"\n')
+os.chmod(fake, 0o755)
+real_which = cli.shutil.which
+cli.shutil.which = lambda name: fake
+got = cli.run_jq(".", "{}")
+cli.shutil.which = real_which
+envs, cwd, argv, listing = got.split("|")
+check("sandbox: only HOME, the empty directory (PWD is the shell's own)",
+      set(envs.split()) <= {"PWD=" + cwd, "HOME=" + cwd} and "HOME=" + cwd in envs.split(), got)
+check("sandbox: cwd an empty temporary directory, and -L that same one", os.path.basename(cwd).startswith("hl-jq-")
+      and argv == f"-L {cwd} -c ." and listing == "", got)
+check("sandbox: the directory is gone afterwards", not os.path.exists(cwd))
+jq_timeout, cli.JQ_TIMEOUT = cli.JQ_TIMEOUT, 1
+got = cli.run_jq("last(range(1e15))", "null")
+check("time limit: killed, the answer says so", "time limit" in got and "killed" in got, got)
+cli.JQ_TIMEOUT = jq_timeout   # the memory limit has its own time to be reached (a slow runner takes over 1 s)
+got = cli.run_jq("[range(1e9)] | length", "null")
+check("memory limit: stopped, the answer says so", "128 MB memory limit" in got and "narrow the call" in got, got)
+cli.JQ_OUTPUT = 1024 * 1024
+got = cli.run_jq("range(1e9)", "null")
+check("output limit: a streaming filter is killed once its output passes the cap (hl never holds it)",
+      "output passed 1 MB" in got and "killed" in got, got)
+cli.JQ_OUTPUT = 32 * 1024 * 1024
+cli.JQ_TIMEOUT = 10
+check("under the limits jq answers as before", cli.run_jq(".a", '{"a":1}') == "1" and
+      "error" in cli.run_jq(".a.b", '{"a":1}'))
+
+# --- the response cap: REST, an error answer, hass ws --------------------------------------------------------------
+big = {"data": {"blob": "x" * (1024 * 1024 + 10)}}
+with stubhttp.Stub() as p:
+    p.answer("GET", r"/api2/json/big", body=big)
+    p.answer("GET", r"/api2/json/bigerr", status=500, body=big)
+    p.answer("GET", r"/api2/json/small", body={"data": {"blob": "x" * 1000}})
+    gw = gateway(pve_yaml(p.url, "gateway:\n  max_response_mib: 1\n"), PVE)
+    rc, out, err, log = gw.run("pve", "GET", "/big", stub=p)
+    check("cap: an answer over 1 MiB refused, exit 1, the call logged as the error",
+          rc == 1 and "ResponseTooLarge" in err and "max_response_mib" in err and out == ""
+          and "status=error:ResponseTooLarge" in log and len(p.requests) == 1, (rc, out[:80], err, log))
+    rc, out, err, log = gw.run("pve", "GET", "/bigerr", stub=p)
+    check("cap: an error answer over it too", rc == 1 and "ResponseTooLarge" in err, (rc, err))
+    rc, out, err, log = gw.run("pve", "GET", "/small", "--max", "0", stub=p)
+    check("cap: an answer under it passes", rc == 0 and len(out.strip()) > 1000, (rc, err))
+with stubhttp.Stub() as h:
+    h.ws(lambda m: {"id": m.get("id"), "type": "result", "success": True, "result": "y" * (1024 * 1024 + 10)})
+    gw = gateway(f"gateway:\n  max_response_mib: 1\ntargets:\n  hass: {{type: home-assistant, url: '{h.url}'}}\n",
+                 {"HASS_TOKEN": "t"})
+    rc, out, err, log = gw.run("hass", "ws", '{"type":"get_states"}', stub=h)
+    check("cap: a hass ws answer over it refused", rc != 0 and "ResponseTooLarge" in (err + out), (rc, out[:80], err))
+with stubhttp.Stub() as p:
+    p.answer("GET", r"/api2/json/version", body={"data": {"version": "9.1"}})
+    for v in ("0", "1000", "1024", "lots"):
+        gw = gateway(pve_yaml(p.url, f"gateway:\n  max_response_mib: {v}\n"), PVE)
+        rc, out, err, log = gw.run("pve", "GET", "/version", stub=p)
+        check(f"max_response_mib: {v} refused as bad-config", rc == 3 and "max_response_mib" in err
+              and "reason=bad-config" in log, (rc, err, log))
+    gw = gateway(pve_yaml(p.url), PVE)
+    from labgate import config
+    check("max_response_mib defaults to 32", config.DEFAULTS["max_response_mib"] == 32)
+
+print("all passed" if not fails else f"{fails} failed")
+sys.exit(1 if fails else 0)
+PY

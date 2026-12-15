@@ -1,0 +1,42 @@
+# The tests' labgate.yaml (tests/stubhttp.py's default): every core target type under a short name of its own,
+# with type: lines, as a site with several devices would write it. Hosts are example.org names; the suites point
+# each target at their stub with stubhttp.with_urls. No secrets, ever.
+
+gateway:
+  name: testgw
+  caller_role: agent
+  timezone: '+01:00'
+  hints:
+    log: "journalctl -t {name}"
+    log_unit: "journalctl -u {unit}"
+    client_ssh: "ssh {name}"
+    admin_ssh: "ssh -t {name}-admin"
+
+notify: none
+
+targets:
+  udm:
+    type: unifi-network
+    url: https://unifi.example.org
+    site: default
+    writes: open
+  unvr:
+    type: unifi-protect
+    url: https://protect.example.org
+    writes: open
+  access:
+    type: unifi-access
+    url: https://protect.example.org:12445
+    keys: {token: UNVR_ACCESS_TOKEN}
+  hass:
+    type: home-assistant
+    url: https://homeassistant.example.org
+    writes: open
+  pve:
+    type: proxmox-ve
+    url: [https://pve-a.example.org:8006, https://pve-b.example.org:8006, https://pve-c.example.org:8006]
+    writes: open
+  pbs:
+    type: proxmox-backup
+    url: https://pbs.example.org:8007
+    writes: open

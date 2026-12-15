@@ -1,0 +1,329 @@
+#!/usr/bin/env bash
+# install.sh's own path checks, one function at a time: the file is sourced (it runs nothing then) and its
+# functions called with a temporary HOME_DIR, so these run anywhere, as any user, and test install.sh itself, not
+# the labgate.yaml loader that refuses most of the same paths first. Each refusal must be install.sh's own message.
+# check_own_path and check_paths (the early refusals), conf_paths (it refuses when it can't check), put (root's
+# writes: only into a directory only root can write, where a stale .labgate-new is removed, never followed) and fix_own
+# (owner and mode through descriptors, never through a link). own_paths runs as root with a real gateway user: CI's
+# install job covers it.
+# The functions under test read globals install.sh defines (HOME_DIR, USER_NAME, DRY_RUN, CONFIG), set here; and
+# some of install.sh's are replaced by stand-ins, called from inside it.
+# shellcheck disable=SC1091,SC2034,SC2329
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+source "$here/../install.sh"
+set +e   # each case runs in its own subshell, with errexit on there (see check)
+fails=0
+
+check() {  # check <ok | message (grep -E)> <name> <command...>: it succeeds, or fails with install.sh's message
+  local want=$1 name=$2 rc; shift 2
+  ( set -e; "$@" ) >"$t/out" 2>&1; rc=$?
+  if [[ $want == ok ]]; then
+    if (( rc == 0 )); then echo "ok: $name"; else echo "FAIL: $name: refused"; cat "$t/out"; fails=$((fails + 1)); fi
+  elif (( rc == 0 )); then
+    echo "FAIL: $name: passed"; cat "$t/out"; fails=$((fails + 1))
+  elif ! grep -qE "^labgate-install: .*($want)" "$t/out"; then
+    echo "FAIL: $name: refused, but not with /$want/"; cat "$t/out"; fails=$((fails + 1))
+  else
+    echo "ok: $name"
+  fi
+}
+
+verdict() {  # verdict <name> <command...>: ok if the command succeeds
+  local name=$1; shift
+  if "$@"; then echo "ok: $name"; else echo "FAIL: $name"; cat "$t/out"; fails=$((fails + 1)); fi
+}
+
+verdict_not() {  # verdict_not <name> <command...>: ok if the command fails
+  local name=$1; shift
+  if ! "$@"; then echo "ok: $name"; else echo "FAIL: $name"; cat "$t/out"; fails=$((fails + 1)); fi
+}
+
+fresh() {  # a new, empty gateway home
+  rm -rf "${t:?}/home" "${t:?}/outside"
+  mkdir -p "$t/home" "$t/outside"
+  HOME_DIR=$t/home
+}
+
+# --- When install.sh runs: executed or fed on stdin (bash -s, bash < install.sh), never when sourced
+stdin_help() {
+  bash -s -- --help < "$here/../install.sh" > "$t/out" 2>&1 && grep -q '^Usage: ' "$t/out" && grep -q -- '--check-keys' "$t/out"
+}
+verdict "fed on stdin (bash -s -- --help < install.sh): it runs and prints the usage" stdin_help
+sourced_quiet() {
+  # shellcheck disable=SC2016  # expanded by the inner bash
+  bash -c 'source "$1" --help --check-keys; declare -F check_keys >/dev/null && declare -F main >/dev/null && echo SOURCED' \
+    _ "$here/../install.sh" > "$t/out" 2>&1
+  [[ $(cat "$t/out") == SOURCED ]]
+}
+verdict "sourced (even with arguments): the functions defined, main not run, nothing printed" sourced_quiet
+
+# --- check_own_path
+fresh
+h=$HOME_DIR
+under="isn't under the gateway user's home"
+comp="has an empty, . or .. component"
+check "$under" "outside the home"               check_own_path k /etc/secrets.env file
+check "$under" "the home itself"                check_own_path k "$h" dir
+check "$under" "the home with a slash"          check_own_path k "$h/" dir
+check "$under" "beside the home"                check_own_path k "$h-x/state" dir
+check "$comp"  "a .. component"                 check_own_path k "$h/../etc" dir
+check "$comp"  "a . component"                  check_own_path k "$h/./state" dir
+check "$comp"  "an empty component"             check_own_path k "$h//state" dir
+check "$comp"  "a trailing slash"               check_own_path k "$h/state/" dir
+check ok       "not there yet"                  check_own_path k "$h/a/b/secrets.env" file
+mkdir -p "$h/a/b"; : > "$h/a/b/secrets.env"
+check ok       "a plain file, there"            check_own_path k "$h/a/b/secrets.env" file
+check ok       "a directory, there"             check_own_path k "$h/a/b" dir
+check "isn't a directory" "a dir that's a file" check_own_path k "$h/a/b/secrets.env" dir
+check "isn't a directory" "a file on the way"   check_own_path k "$h/a/b/secrets.env/x" file
+check "isn't a plain file" "a secrets dir"      check_own_path k "$h/a/b" file
+ln "$h/a/b/secrets.env" "$t/outside/hard"
+check "isn't a plain file" "a hard-linked secrets file" check_own_path k "$h/a/b/secrets.env" file
+rm "$t/outside/hard"
+mkfifo "$h/a/fifo"
+check "isn't a plain file" "a fifo"             check_own_path k "$h/a/fifo" file
+ln -s "$t/outside" "$h/link"
+check "is a symlink" "a symlink on the way"     check_own_path k "$h/link/state" dir
+check "is a symlink" "a symlinked state dir"    check_own_path k "$h/link" dir
+ln -s "$t/outside/f" "$h/a/s.env"
+check "is a symlink" "a symlinked secrets file" check_own_path k "$h/a/s.env" file
+ln -s "$h" "$t/home-link"
+HOME_DIR=$t/home-link
+check "is a symlink" "a symlinked home"         check_own_path k "$t/home-link/state" dir
+HOME_DIR=$h
+
+# --- check_paths: install.sh's own rules on top of check_own_path, with the loader replaced by fixed answers
+config_source() { echo "$t/labgate.yaml"; }
+conf_paths() { printf '%s\n' "$CONF_SECRETS" "$CONF_STATE"; }
+paths() { CONF_SECRETS=$1 CONF_STATE=$2; }
+fresh; h=$HOME_DIR
+paths "$h/.config/labgate/secrets.env" "$h/.local/state/labgate"
+check ok "the defaults" check_paths
+paths "$h/keys/secrets.env" "$h/state"
+check ok "other paths below the home" check_paths
+paths /etc/secrets.env "$h/state"
+check "gateway.secrets_file: .*$under" "secrets_file outside the home" check_paths
+paths "$h/s.env" /etc
+check "gateway.state_dir: .*$under" "state_dir /etc" check_paths
+paths "$h/state/secrets.env" "$h/state"
+check "is in gateway.state_dir" "secrets_file in state_dir" check_paths
+paths "$h/state" "$h/state"
+check "is in gateway.state_dir" "secrets_file the state dir" check_paths
+paths "$h/state" "$h/state/s"
+check "is in gateway.state_dir" "state_dir below secrets_file" check_paths
+# The secrets file on a directory install.sh makes, or above one
+for d in .config .local .local/state; do
+  paths "$h/$d" "$h/st"
+  check "is $h/$d, or above it: that's a directory install.sh makes" "secrets_file ~/$d" check_paths
+done
+mkdir -p "$t/outside/state"
+mv "$h/.local" "$t/outside/local" 2>/dev/null || mkdir -p "$t/outside/local"
+ln -s "$t/outside/local" "$h/.local"
+paths "$h/.config/labgate/secrets.env" "$h/st"
+check "$h/.local: .*is a symlink" "a symlinked ~/.local (a fixed directory)" check_paths
+rm "$h/.local"
+
+# --- conf_paths refuses when it can't check, and check_paths with it
+unset -f conf_paths config_source
+source "$here/../install.sh"; set +e
+fresh
+printf '# nothing\n' > "$t/labgate.yaml"
+CONFIG=$t/labgate.yaml
+real_src=$SRC
+SRC=$t/no-release
+check "no .*config.py" "no release code: refused, not the defaults" conf_paths "$t/labgate.yaml"
+check "no .*config.py" "no release code: check_paths refuses" check_paths
+SRC=$real_src
+mkdir -p "$t/bin"
+printf '#!/bin/sh\nexit 1\n' > "$t/bin/python3"; chmod +x "$t/bin/python3"
+# shellcheck disable=SC2016  # expanded by the inner bash
+check "without python3-yaml" "no python3-yaml: refused, not the defaults" env PATH="$t/bin:$PATH" bash -c \
+  'source "$1"; set +e; HOME_DIR=$2; conf_paths "$3"' _ "$here/../install.sh" "$HOME_DIR" "$t/labgate.yaml"
+CONFIG=""
+
+# --- put: root's own writes
+DRY_RUN=0
+mkdir -p "$t/rootdir" "$t/outside/target"
+chmod 0775 "$t/rootdir"   # group-writable: never "a directory only root can write", whoever runs this
+ln -s "$t/outside/target" "$t/rootdir/f.labgate-new"
+check "isn't a directory only root can write" "a .labgate-new link in a directory others can write" \
+  put 0644 root:root "$t/rootdir/f" <<<"x"
+verdict "nothing written through the .labgate-new link" test -z "$(ls -A "$t/outside/target")"
+verdict "and the link left alone (not ours to remove)" test -L "$t/rootdir/f.labgate-new"
+rm "$t/rootdir/f.labgate-new"
+check "isn't a directory only root can write" "a directory others can write" put 0644 root:root "$t/rootdir/f" <<<"x"
+verdict "nothing written there" test ! -e "$t/rootdir/f"
+
+# --- fix_own: owner and mode through descriptors, as this user (it may chown to itself)
+USER_NAME=$(id -un)
+fresh; h=$HOME_DIR
+mkdir -p "$h/.config/labgate" "$h/st"; chmod 0755 "$h/.config"
+printf 'x\n' > "$h/.config/labgate/secrets.env"; chmod 0644 "$h/.config/labgate/secrets.env"
+check ok "fix_own fixes modes" fix_own "dir:$h/.config" "dir:$h/st" "file:$h/.config/labgate/secrets.env" "dir:$h/missing/x"
+verdict "and says so" grep -q "^labgate-install: $h/.config: set its mode (700" "$t/out"
+verdict "the home's .config is 0700" test -n "$(find "$h/.config" -maxdepth 0 -perm 0700)"
+verdict "the secrets file is 0600" test -n "$(find "$h/.config/labgate/secrets.env" -perm 0600)"
+check ok "fix_own again: nothing to do" fix_own "dir:$h/.config" "file:$h/.config/labgate/secrets.env"
+verdict "and says nothing" test ! -s "$t/out"
+chmod 0755 "$t/outside"
+ln -s "$t/outside" "$h/link"
+check "$h/link is a symlink: refusing" "fix_own: a link on the way" fix_own "dir:$h/link/state"
+check "$h/link is a symlink: refusing" "fix_own: a linked directory" fix_own "dir:$h/link"
+verdict "what the link pointed at is unchanged" test -n "$(find "$t/outside" -maxdepth 0 -perm 0755)"
+printf 'y\n' > "$t/outside/victim"; chmod 0644 "$t/outside/victim"
+ln -s "$t/outside/victim" "$h/.config/labgate/s2.env"
+check "s2.env is a symlink: refusing" "fix_own: a linked secrets file" fix_own "file:$h/.config/labgate/s2.env"
+ln "$t/outside/victim" "$h/.config/labgate/s3.env"
+check "isn't a plain file with one link" "fix_own: a hard-linked secrets file" fix_own "file:$h/.config/labgate/s3.env"
+verdict "the file outside is unchanged" test -n "$(find "$t/outside/victim" -perm 0644)"
+# Empty, . and .. components, refused by fix_own itself (not only by check_own_path before it)
+for bad in "$h/.config/../st" "$h/./st" "$h//st" "$h/st/"; do
+  check "has an empty, . or .. component" "fix_own: $bad" fix_own "dir:$bad"
+done
+
+# --- own_paths, end to end as this user: as_user replaced by running the command directly (in check's subshell
+# only), fix_own, install -d and the secrets file's creation for real. A secrets file directly in the home is a
+# path the loader and check_paths accept: own_paths must not hand the home itself to fix_own.
+own_paths_here() { as_user() { "$@"; }; own_paths; }
+for layout in "secrets.env|.local/state/labgate" ".config/labgate/secrets.env|.local/state/labgate" \
+              "keys/secrets.env|st"; do
+  fresh; h=$HOME_DIR; DRY_RUN=0
+  SECRETS_PATH=$h/${layout%%|*} STATE_PATH=$h/${layout##*|}
+  check ok "own_paths: secrets ~/${layout%%|*}, state ~/${layout##*|}" own_paths_here
+  verdict "  the secrets file made, 0600" test -n "$(find "$SECRETS_PATH" -type f -perm 0600 2>/dev/null)"
+  verdict "  the state dir made, 0700" test -n "$(find "$STATE_PATH" -maxdepth 0 -type d -perm 0700 2>/dev/null)"
+  check ok "  and again: kept" own_paths_here
+  verdict "  says it kept the secrets file" grep -q "^labgate-install: $SECRETS_PATH kept" "$t/out"
+done
+# What's at the secrets path when the gateway user's create finds one is only "kept" if it's a plain 0600 file with
+# one link: fix_own stubbed out, as if something was swapped in after it ran
+own_paths_swapped() { as_user() { "$@"; }; fix_own() { :; }; own_paths; }
+fresh; h=$HOME_DIR; DRY_RUN=0
+SECRETS_PATH=$h/.config/labgate/secrets.env STATE_PATH=$h/.local/state/labgate
+mkdir -p "$h/.config/labgate"
+printf 'y\n' > "$t/outside/victim"; ln -s "$t/outside/victim" "$SECRETS_PATH"
+check "secrets.env is there but not a plain 0600 file" "own_paths: a link swapped in at the secrets path" own_paths_swapped
+verdict_not "  not called kept" grep -q "kept" "$t/out"
+rm "$SECRETS_PATH"; printf 'x\n' > "$SECRETS_PATH"; chmod 0644 "$SECRETS_PATH"
+check "secrets.env is there but not a plain 0600 file" "own_paths: a 0644 file swapped in" own_paths_swapped
+DRY_RUN=1
+
+# --- fix_own's dev/ino comparison, made to happen: fix_own's own Python (taken from install.sh), with os.stat
+# wrapped so that right after fix_own looks at a name, that name is swapped for a new one, as a racing gateway user
+# would. fix_own must notice that what it opened isn't what it checked.
+sed -n '/^fix_own() {/,/^PY$/p' "$here/../install.sh" | sed '1,2d;$d' > "$t/fix_own.py"
+cat > "$t/swap.py" <<'PY'
+import os
+import sys
+
+real_stat = os.stat
+target, kind = os.environ["SWAP_NAME"], os.environ["SWAP_KIND"]
+
+
+def stat(name, *args, **kwargs):
+    st = real_stat(name, *args, **kwargs)
+    d = kwargs.get("dir_fd")
+    if name == target and d is not None:
+        os.rename(name, name + ".old", src_dir_fd=d, dst_dir_fd=d)
+        if kind == "dir":
+            os.mkdir(name, dir_fd=d)
+        else:
+            os.close(os.open(name, os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=d))
+    return st
+
+
+os.stat = stat
+sys.argv = sys.argv[1:]
+exec(compile(open(sys.argv[0]).read(), "fix_own", "exec"), {"__name__": "__main__"})
+PY
+fresh; h=$HOME_DIR
+mkdir -p "$h/.config/labgate"; printf 'x\n' > "$h/.config/labgate/secrets.env"
+check "$h/.config/labgate changed while it was checked" "fix_own: a directory swapped after its check" \
+  env SWAP_NAME=labgate SWAP_KIND=dir python3 -I "$t/swap.py" "$t/fix_own.py" "$h" "$USER_NAME" "dir:$h/.config/labgate"
+fresh; h=$HOME_DIR
+mkdir -p "$h/.config/labgate"; printf 'x\n' > "$h/.config/labgate/secrets.env"
+check "secrets.env changed while it was checked" "fix_own: the secrets file swapped after its check" \
+  env SWAP_NAME=secrets.env SWAP_KIND=file python3 -I "$t/swap.py" "$t/fix_own.py" "$h" "$USER_NAME" \
+  "file:$h/.config/labgate/secrets.env"
+
+# --- Linux and root only: root_only_dir accepting what it should, and as_user's child (no terminal, no session
+# of root's, PATH alone). Skipped elsewhere, but not under CI, whose tests job runs them.
+if [[ $(uname) == Linux && $(id -u) == 0 ]]; then
+  mkdir -m 0755 "$t/rootonly"
+  verdict "root_only_dir: a root-owned 0755 directory" root_only_dir "$t/rootonly"
+  chmod 0775 "$t/rootonly"; verdict_not "root_only_dir: not group-writable" root_only_dir "$t/rootonly"
+  chmod 0757 "$t/rootonly"; verdict_not "root_only_dir: not other-writable" root_only_dir "$t/rootonly"
+  chmod 0755 "$t/rootonly"; chown nobody "$t/rootonly"
+  verdict_not "root_only_dir: not another user's" root_only_dir "$t/rootonly"
+  chown root "$t/rootonly"; ln -s "$t/rootonly" "$t/rootonly-link"
+  verdict "root_only_dir: the same directory, root's again" root_only_dir "$t/rootonly"
+  verdict_not "root_only_dir: not a link to it" root_only_dir "$t/rootonly-link"
+
+  # put in a root-only directory: a stale .labgate-new (only an interrupted run of ours could leave one there),
+  # a plain file or a link, is removed and the write goes on; a link's target is left as it was
+  DRY_RUN=0
+  printf 'stale\n' > "$t/rootonly/a.labgate-new"
+  check ok "put: a stale .labgate-new file is removed" put 0644 root:root "$t/rootonly/a" <<<"new-a"
+  verdict "  and it says so" grep -q "^labgate-install: removed a stale .*a.labgate-new" "$t/out"
+  verdict "  and the file written" test "$(cat "$t/rootonly/a")" = "new-a"
+  verdict "  nothing left behind" test ! -e "$t/rootonly/a.labgate-new"
+  mkdir -m 0755 "$t/target-dir"; printf 'keep\n' > "$t/target-file"; chmod 0640 "$t/target-file"
+  for target in "$t/target-dir" "$t/target-file"; do
+    ln -s "$target" "$t/rootonly/b.labgate-new"
+    check ok "put: a stale .labgate-new link to $(basename "$target") is removed" \
+      put 0644 root:root "$t/rootonly/b" <<<"new-b"
+    verdict "  and it says so" grep -q "^labgate-install: removed a stale .*b.labgate-new" "$t/out"
+    verdict "  and the file written, a plain file" test -f "$t/rootonly/b" -a ! -L "$t/rootonly/b"
+    verdict "  nothing left behind" test ! -e "$t/rootonly/b.labgate-new" -a ! -L "$t/rootonly/b.labgate-new"
+    rm "$t/rootonly/b"
+  done
+  verdict "  the link's directory target untouched" test -z "$(ls -A "$t/target-dir")"
+  verdict "  the link's file target untouched" test "$(cat "$t/target-file") $(stat -c %a "$t/target-file")" = "keep 640"
+  DRY_RUN=1
+
+  script -qec "bash $here/as-user-probe.sh $here/../install.sh nobody" /dev/null 2>&1 | tr -d '\r' > "$t/out"
+  verdict "as_user: the probe's own shell had a terminal" grep -q '^outer tty: /dev/' "$t/out"
+  verdict "as_user: with stty tostop on that terminal" grep -qx 'outer tostop: tostop' "$t/out"
+  verdict "as_user: the child can't open /dev/tty" grep -qx 'child ctty: none' "$t/out"
+  verdict "as_user: the child has no controlling terminal" grep -qx 'child tty_nr: 0' "$t/out"
+  verdict "as_user: the child is in a session of its own" grep -qx 'child sid differs: yes' "$t/out"
+  verdict_not "as_user: no terminal on the child's descriptors" grep -q "a tty" "$t/out"
+  verdict "as_user: the child's environment is PATH alone" \
+    test "$(sed -n '/^--- child env$/,/^--- end env$/p' "$t/out" | sed '1d;$d')" = "PATH=/usr/sbin:/usr/bin:/sbin:/bin"
+  verdict "as_user: only printable ASCII, tab and newline kept (C0, DEL, C1 and UTF-8 C2 9B dropped)" \
+    grep -qx $'ctl:a\\[2Jbcde\tf' "$t/out"
+  verdict "as_user: the exit status carried" grep -qx 'status: 3' "$t/out"
+elif [[ -n ${CI:-} ]]; then
+  echo "FAIL: the root_only_dir and as_user cases need Linux and root, which CI's tests job has"; fails=$((fails + 1))
+else
+  echo "skipped: root_only_dir and as_user (need Linux and root)"
+fi
+
+# --- reload_services: sshd restarted, never reloaded; through ssh.socket's port when sshd is socket-activated (Debian 13)
+# systemctl is a stand-in that logs its arguments; is-active ssh.socket answers as the case says
+services() {  # services <socket: yes|no> <sshd changed: 0|1>
+  mkdir -p "$t/systemd"; : > "$t/calls"
+  SYSTEMD_RUN=$t/systemd SKIP_CODE=0 JOURNAL_CHANGED=0 SSHD_CHANGED=$2 DRY_RUN=0
+  SOCKET=$1
+  systemctl() {
+    echo "$*" >> "$t/calls"
+    if [[ $* == "-q is-active ssh.socket" ]]; then [[ $SOCKET == yes ]]; fi
+  }
+  reload_services
+}
+calls_are() { diff <(printf '%s\n' "$@") "$t/calls" > "$t/out"; }
+check ok "reload_services: socket-activated sshd, drop-in changed" services yes 1
+verdict "reload_services: socket-activated: ssh.service restarted, ssh.socket enabled, no reload" \
+  calls_are "daemon-reload" "enable --now labgate-slack.timer" "-q is-active ssh.socket" "try-restart ssh.service" "enable ssh.socket"
+check ok "reload_services: socket-activated sshd, drop-in unchanged" services yes 0
+verdict "reload_services: socket-activated, unchanged: sshd not restarted" \
+  calls_are "daemon-reload" "enable --now labgate-slack.timer" "-q is-active ssh.socket" "enable ssh.socket"
+check ok "reload_services: plain sshd, drop-in changed" services no 1
+verdict "reload_services: plain sshd: restarted and enabled, no reload" \
+  calls_are "daemon-reload" "enable --now labgate-slack.timer" "-q is-active ssh.socket" "try-restart ssh" "enable --now ssh"
+verdict_not "reload_services: never 'reload ssh'" grep -q "reload ssh" "$t/calls"
+unset -f systemctl
+
+(( fails == 0 )) || { echo "$fails failure(s)"; exit 1; }

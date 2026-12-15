@@ -1,0 +1,322 @@
+#!/usr/bin/env bash
+# labgate's gateway-only admin commands, through
+# hl installed on its own (tests/stubhttp.py's Gateway): `init` asks on a terminal (a pty here), writes a
+# labgate.yaml that loads, read-only (0444), never over a file or a link that's there, nothing without a terminal or
+# a usable answer; `allow suggest` on a fixture journal prints a writes: block that loads back and allows exactly the
+# writes the journal saw sent (installed on a gateway, against a stub device: those go, others are refused; udm
+# backup as the call it sends; a ws type and a literal {x} never a rule); both refused (setup-not-local) from every
+# SSH role, admin's key included, and with's LABGATE_RESTRICTED. No network beyond 127.0.0.1. Needs
+# python3-yaml and openssl.
+# Run: tests/test-labgate-setup.sh
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+timeout 600 python3 -I - "$PWD/tests" "$PWD/lib" "$T" <<'PY'
+import os, pty, stat, subprocess, sys
+sys.dont_write_bytecode = True
+TESTS, LIB, T = sys.argv[1:4]
+sys.path.insert(0, TESTS)
+sys.path.insert(0, LIB)
+import stubhttp
+from labgate import config, writes
+fails = 0
+def check(name, cond, got=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + name + ("" if cond or got is None else f"\n     got: {str(got)[:600]}"))
+    fails += 0 if cond else 1
+
+def audit_has(audit, *fields):
+    return any(all(f in line.split() for f in fields) for line in audit.splitlines())
+
+LOCAL = {"HL_RESTRICTED": "", "HL_ROLE": ""}   # on the gateway itself: no labgate-ssh
+SECRETS = {"PVE_TOKEN_ID": "agent@pve!t", "PVE_TOKEN_SECRET": "s-pve", "HASS_TOKEN": "tok-hass"}
+stub = stubhttp.Stub().start()
+for m in ("POST", "PUT", "DELETE"):
+    stub.answer(m, r"/api2/json/.*", body={"data": None})
+stub.answer("GET", r"/api2/json/version", body={"data": {"version": "9.1"}})
+stub.answer("DELETE", r"/api/states/.*", body={})   # hass: hl DELETE /states/… (its API root is /api)
+stub.ws(lambda m: {"id": m.get("id"), "type": "result", "success": True, "result": []})
+URL = stub.url
+n = 0
+def gateway(targets, plugins=False):
+    global n
+    n += 1
+    return stubhttp.Gateway(os.path.join(T, f"gw{n}"), f"gateway: {{name: gw}}\nnotify: none\ntargets:\n{targets}",
+                            SECRETS, plugins=plugins)
+
+def init_pty(gw, answers, *args, env=None):
+    """hl init on a terminal (a pty), the answers typed one per line: (rc, what the terminal showed, stderr)."""
+    m, s = pty.openpty()
+    e = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": gw.home, "LANG": "C.UTF-8", **(env or {})}
+    p = subprocess.Popen([sys.executable, "-I", os.path.join(gw.dir, "labgate-api"), "init", *args], stdin=s, stdout=s,
+                         stderr=subprocess.PIPE, env=e)
+    os.close(s)
+    os.write(m, "".join(a + "\n" for a in answers).encode())
+    shown = b""
+    while True:
+        try:
+            d = os.read(m, 4096)
+        except OSError:   # EIO once the child has closed the terminal
+            break
+        if not d:
+            break
+        shown += d
+    os.close(m)
+    rc = p.wait(timeout=60)
+    return rc, shown.decode(errors="replace"), p.stderr.read().decode()
+
+# --- refused from every SSH role, before anything else ----------------------------------------------------------------
+# with the plugins, so their roles (vm, probe and scoped, from the tests' demo plugin) exist; the core's are agent (the caller)
+# and admin
+gw = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}'], writes: open}}\n", plugins=True)
+fixture = os.path.join(T, "journal.txt")
+open(fixture, "w").write("")
+for role in ("agent", "admin", "vm", "probe", "scoped"):
+    out_file = os.path.join(T, f"init-{role}.yaml")
+    rc, out, err, audit = gw.run("init", "--out", out_file, role=role)
+    check(f"init refused from role {role} (setup-not-local), nothing written",
+          rc == 3 and "not over ssh" in err and audit_has(audit, "event=refused", "reason=setup-not-local")
+          and not os.path.exists(out_file), (rc, err, audit))
+    rc, out, err, audit = gw.run("allow", "suggest", "pve", "--since", "2026-11-01", "--journal-file", fixture,
+                                 role=role)
+    check(f"allow suggest refused from role {role} (setup-not-local), nothing printed",
+          rc == 3 and out == "" and audit_has(audit, "event=refused", "reason=setup-not-local"), (rc, out, err, audit))
+rc, out, err, audit = gw.run("init", role="nobody")
+check("an unknown role is refused as unknown-role first", rc == 3 and audit_has(audit, "reason=unknown-role"),
+      (rc, err, audit))
+bare = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}']}}\n")
+rc, out, err, audit = bare.run("allow", "suggest", "pve", "--since", "today", role="vm")
+check("without its plugin, role vm is unknown-role first (before setup-not-local)",
+      rc == 3 and audit_has(audit, "reason=unknown-role") and not audit_has(audit, "reason=setup-not-local"),
+      (rc, err, audit))
+out_file = os.path.join(T, "init-labgate.yaml")
+rc, out, err, audit = gw.run("init", "--out", out_file, env={"HL_RESTRICTED": "", "LABGATE_RESTRICTED": "1"})
+check("init refused with only LABGATE_RESTRICTED set ('s name: either counts), and audited",
+      rc == 3 and "not over ssh" in err and not os.path.exists(out_file)
+      and audit_has(audit, "event=refused", "reason=setup-not-local"), (rc, err, audit))
+rc, out, err, audit = gw.run("allow", "suggest", "pve", "--since", "today", "--journal-file", fixture,
+                             env={"HL_RESTRICTED": "", "LABGATE_RESTRICTED": "1"})
+check("allow refused with only LABGATE_RESTRICTED set, and audited",
+      rc == 3 and out == "" and audit_has(audit, "event=refused", "reason=setup-not-local"), (rc, out, err, audit))
+
+# --- init --------------------------------------------------------------------------------------------------------
+ig = gateway("")
+os.unlink(ig.config)   # a new gateway: no labgate.yaml yet (every other call refuses: bad-config)
+answers = ["Bad Name", "gw2", "", "slack", "/etc/gw/slack-webhook",
+           "pve", "proxmox-ve", "https://a.example:8006, https://b.example:8006", "open",
+           "check",   # one of hl's words: asked again
+           # once its type is known: its key would be MAIL_RELAY_API_KEY, under the mail plugin's MAIL_, then one
+           # with SLACK in its key: each target asked again
+           "mail-relay", "unifi-protect", "https://m.example", "",
+           "slack-bot", "unifi-protect", "https://s.example", "",
+           "unifi-network", "", "https://udm.example", "", "",
+           ""]
+rc, shown, err = init_pty(ig, answers)
+check("init on a terminal: written", rc == 0 and "written (read-only, 0444): 2 target(s)" in shown, (rc, shown, err))
+check("init: a bad answer is said and asked again (a bad name, one of labgate-api's words, a plugin's secret)",
+      "2 to 16 lower-case letters" in err and "check is one of labgate-api's own words" in err
+      and "would be MAIL_RELAY_API_KEY, a plugin's secret" in err and "SLACK_BOT_API_KEY, which isn't a device key"
+      in err and err.count("that target again") == 2, err)
+st = os.lstat(ig.config) if os.path.exists(ig.config) else None
+check("init: labgate.yaml is a regular file, mode 0444", st is not None and stat.S_ISREG(st.st_mode)
+      and stat.S_IMODE(st.st_mode) == 0o444, st and oct(st.st_mode))
+try:
+    cfg = config.load(ig.config, os.getuid(), later=True)
+    check("init: the file loads", True)
+    check("init: its answers", list(cfg.targets) == ["pve", "unifi-network"] and cfg.notifier == "slack"
+          and cfg.targets["pve"].writes == "open" and cfg.targets["unifi-network"].writes is None
+          and cfg.targets["unifi-network"].site == "default", vars(cfg))
+except config.ConfigError as e:
+    check("init: the file loads", False, e)
+p = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); from labgate import "
+                    "gateway; print(gateway.CONFIG_ERROR, gateway.CFG.caller_role)", os.path.join(ig.dir, "lib")],
+                   capture_output=True, text=True, env={"PATH": os.environ.get("PATH", ""), "HOME": ig.home})
+check("init: the gateway loads it as its labgate.yaml (no CONFIG_ERROR; caller role the default)",
+      p.stdout.strip() == "None agent", (p.stdout, p.stderr))
+before = open(ig.config).read()
+rc, shown, err = init_pty(ig, ["gw3"])
+check("init: never over a file that's there",
+      rc == 1 and "is there already" in err and open(ig.config).read() == before,
+      (rc, err))
+other = os.path.join(T, "other.yaml")
+rc, out, err, audit = ig.run("init", "--out", other, env=LOCAL)
+check("init without a terminal refused, nothing written", rc == 1 and "terminal" in err and not os.path.exists(other),
+      (rc, err))
+rc, shown, err = init_pty(ig, ["X", "Y", "Z"], "--out", other)
+check("init: three bad answers stop it, nothing written",
+      rc == 1 and "nothing written" in err and not os.path.exists(other), (rc, err))
+rc, shown, err = init_pty(ig, ["gw4", "", "none", ""], "--out", other)
+st = os.lstat(other) if os.path.exists(other) else None
+check("init --out: a gateway with no targets and notify: none, 0444",
+      rc == 0 and st is not None and stat.S_IMODE(st.st_mode) == 0o444
+      and "notify: none" in open(other).read(), (rc, shown, err))
+check("init: no temporary file left", not any(".init-" in f for f in os.listdir(T) + os.listdir(ig.dir)),
+      os.listdir(T))
+rc, out, err, audit = ig.run("init", "--out", other, "extra", env=LOCAL)
+check("init: other words are usage (2)", rc == 2 and "usage: labgate-api init" in err, (rc, err))
+for what, dest in (("a symlink", os.path.join(T, "real.yaml")), ("a dangling symlink", os.path.join(T, "nowhere"))):
+    if what == "a symlink":
+        open(dest, "w").write("x\n")
+    link = os.path.join(T, f"link-{len(what)}.yaml")
+    os.symlink(dest, link)
+    rc, shown, err = init_pty(ig, ["gw5", "", "none", ""], "--out", link)
+    check(f"init: --out at {what} refused, nothing written through it",
+          rc == 1 and "is there already" in err and os.path.islink(link)
+          and (open(dest).read() == "x\n" if what == "a symlink" else not os.path.exists(dest)), (rc, err))
+
+# --- allow suggest -------------------------------------------------------------------------------------------------
+def line(i, role, target, method, path, status, reason=""):
+    return (f"event=call id=gw-0000-{i} from=192.0.2.1 role={role} target={target} method={method} path={path}"
+            + (f" reason={reason}" if reason else "") + f" status={status}")
+B = "/proxy/network/api/s/default/cmd/backup"
+J = [
+    "-- Boot 1234 --",   # journalctl's own lines aren't audit lines
+    line(1, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/105/snapshot/old", "start", "unnotified"),
+    line(2, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/105/snapshot/old", "200"),
+    line(3, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/105/snapshot/old", "200"),   # twice: one rule
+    line(4, "agent", "pve", "GET", "/version", "200"),                              # a read
+    line(5, "admin", "pve", "DELETE", "/nodes/pve-1/qemu/999", "200"),               # admin: not limited
+    "event=refused id=gw-0000-6 from=192.0.2.1 role=agent target=pve reason=not-allowed",
+    line(7, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/101/snapshot/bad", "500"),   # only failed
+    line(8, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/107", "error:URLError"),    # never answered
+    line(9, "vm", "vm", "rollback", "/vms/110", "200"),                 # role vm's own verb
+    line(10, "agent", "pve", "POST", "/nodes/pve%31/qemu/101/x", "200"),           # can't be a rule
+    line(11, "agent", "pve", "POST", "/nodes/pve-1/qemu/101/status/start", "200"),   # may have had a body
+    line(12, "agent", "pve", "POST", "/nodes/pve-1/qemu/104/snapshot/auto_1", "200"),   # and _ may be rewritten
+    line(13, "scoped", "pve", "DELETE", "/nodes/pve-1/qemu/106/snapshot/x", "200"),   # another role: full form
+    line(14, "root", "pve", "DELETE", "/nodes/pve-1/qemu/108", "200"),               # not a role here (forged)
+    line(15, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/101/snapshot/" + "x" * 170 + "…", "200"),   # cut
+    line(16, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/109?…", "200"),             # its query string redacted
+    line(17, "agent", "other", "DELETE", "/x", "200"),
+    line(20, "agent", "hass", "WS", "type:call_service", "200"),
+    line(21, "agent", "hass", "WS", "type:get_states", "200"),                      # a read
+    line(22, "agent", "hass", "WS", "type:supervisor/api", "200"),                  # maybe a read (method get)
+    line(23, "agent", "hass", "DELETE", "/events/{x}", "200"),                  # a literal {x}: no rule
+    line(24, "agent", "hass", "POST", "/webhook/…", "200"),                     # a webhook id, redacted
+    line(25, "agent", "hass", "DELETE", "/states/sensor.old", "200"),
+    line(30, "agent", "udm", "BACKUP", B, "200"),
+    line(31, "agent", "udm", "BACKUPS", B, "200"),                                  # a read
+    line(32, "agent", "udm", "POST", B, "200"),                                     # the same path over REST
+]
+open(fixture, "w").write("\n".join(J) + "\n")
+sg = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}'], writes: open}}\n"
+             f"  hass: {{type: home-assistant, url: '{URL}', writes: open}}\n"
+             f"  udm: {{type: unifi-network, url: '{URL}', writes: open}}\n", plugins=True)   # scoped: the demo plugin's role
+def active(out):
+    """The printed rules (the list items not commented out), without their comments."""
+    return [l.strip().split("   #")[0] for l in out.splitlines() if l.startswith("    - ")]
+
+rc, out, err, audit = sg.run("allow", "suggest", "pve", "--since", "2026-11-01", "--journal-file", fixture, env=LOCAL)
+check("suggest pve: the DELETEs seen, one rule each, sorted; another role's with roles:", rc == 0 and active(out) == [
+    '- "DELETE /nodes/pve-1/qemu/105/snapshot/old"',
+    '- {method: DELETE, path: "/nodes/pve-1/qemu/106/snapshot/x", roles: [scoped]}'], (rc, out, err))
+check("suggest pve: a POST is commented out, needing body: keys (the journal has no bodies)",
+      '#   - {method: POST, path: "/nodes/pve-1/qemu/101/status/start", body: [<key>, …]}' in out
+      and "may send a body" in out, out)
+check("suggest pve: a path with _ says the audit log may have rewritten it",
+      any("auto_1" in l and "audit log rewrote" in l for l in out.splitlines()), out)
+check("suggest pve: no read, admin call, failed-only, unanswered, other target's or vm verb as a rule",
+      not any(w in out for w in ("/version", "999", "/qemu/107", '"/x"', "/vms/110", "rollback"))
+      and "snapshot/bad: every one failed" in out, out)
+check("suggest pve: admin and a role the gateway hasn't are left out and said, not a failed run",
+      "1 admin call(s) left out" in out and "1 call(s) as role root left out" in out and "/qemu/108" not in out, out)
+check("suggest pve: a cut path and a redacted query string each said, neither a rule",
+      "cut at 200 characters" in out and "x" * 170 not in out
+      and "/nodes/pve-1/qemu/109?…: it had a query string" in out
+      and "/nodes/pve%31/qemu/101/x: not a rule" in out, out)
+check("suggest: the header says the journal isn't signed and what a rule allows", "isn't signed" in out
+      and "allows exactly the call seen" in out and "(a file: its lines' origin not checked)" in out, out)
+
+def install(block, name, ttype):
+    """A gateway whose target name has the suggested block as its writes:."""
+    body = "".join("    " + l + "\n" for l in block.splitlines() if l and not l.startswith("#"))
+    return gateway(f"  {name}:\n    type: {ttype}\n    url: '{URL}'\n{body}", plugins=True)
+
+def sent(g, target, *args, role="agent"):
+    k, w = len(stub.requests), len(stub.ws_messages)
+    rc, out, err, audit = g.run(target, *args, stub=stub, role=role)
+    return rc == 0 and (len(stub.requests) > k or len(stub.ws_messages) > w), (rc, err, audit)
+
+def refused(g, target, *args, role="agent"):
+    k, w = len(stub.requests), len(stub.ws_messages)
+    rc, out, err, audit = g.run(target, *args, stub=stub, role=role)
+    return (rc != 0 and len(stub.requests) == k and len(stub.ws_messages) == w
+            and audit_has(audit, "event=refused", "reason=not-allowed")), (rc, err, audit)
+
+pg = install(out, "pve", "proxmox-ve")
+rc, o2, err2, _ = pg.run("pve", "GET", "/version", stub=stub)
+check("the block loads back as labgate.yaml (a read goes)", rc == 0, (rc, err2))
+check("installed: the write seen goes", *sent(pg, "pve", "DELETE", "/nodes/pve-1/qemu/105/snapshot/old"))
+check("installed: the other role's rule isn't role agent's",
+      *refused(pg, "pve", "DELETE", "/nodes/pve-1/qemu/106/snapshot/x"))
+for args in (("POST", "/nodes/pve-1/qemu/101/status/start"), ("POST", "/nodes/pve-1/qemu/101/status/start", "{}"),
+             ("DELETE", "/nodes/pve-1/qemu/999"), ("DELETE", "/nodes/pve-1/qemu/108"),
+             ("DELETE", "/nodes/pve-1/qemu/105/snapshot/new")):
+    check(f"installed: a write it didn't make a rule ({' '.join(args)}) refused", *refused(pg, "pve", *args))
+doc = "targets:\n  pve:\n    type: proxmox-ve\n    url: https://pve.invalid\n" + "".join(
+    "    " + l + "\n" for l in out.splitlines() if l and not l.startswith("#"))
+w = writes.resolve(config.parse(doc, "s.yaml", later=True).targets["pve"].writes, {},
+                   {"agent", "vm", "probe", "scoped"}, "agent")
+X = "/nodes/pve-1/qemu/106/snapshot/x"
+check("the other role's rule allows that role only", w.refusal("DELETE", X, None, "scoped") is None
+      and w.refusal("DELETE", X, None, "agent") is not None, w.refusal("DELETE", X, None, "scoped"))
+
+rc, out, err, audit = sg.run("allow", "suggest", "hass", "--since", "7 days ago", "--journal-file", fixture, env=LOCAL)
+check("suggest hass: its DELETE a rule; the ws type only commented out, needing values:",
+      rc == 0 and active(out) == ['- "DELETE /states/sensor.old"'] and "\n  ws:" not in out
+      and '#   - {type: "call_service", values: {<key>: <pattern>}}' in out and "get_states" not in out, (rc, out, err))
+check("suggest hass: supervisor/api may be a read, so no rule, said",
+      "WS type:supervisor/api: may be a read" in out and '"supervisor/api"' not in out, out)
+check("suggest hass: a literal {x} segment isn't made a {name} rule",
+      "DELETE /events/{x}: not a rule (a { or }" in out and '"DELETE /events' not in out, out)
+check("suggest hass: a webhook id (redacted) said, no rule", "POST /webhook/…: a webhook id" in out, out)
+hg = install(out, "hass", "home-assistant")
+check("installed hass: the write seen goes", *sent(hg, "hass", "DELETE", "/states/sensor.old"))
+check("installed hass: the ws type seen isn't allowed (no bare type rule)",
+      *refused(hg, "hass", "ws", '{"type":"call_service","domain":"lock","service":"unlock"}'))
+check("installed hass: no event is allowed (the {x} line)", *refused(hg, "hass", "DELETE", "/events/door"))
+
+rc, out, err, audit = sg.run("allow", "suggest", "udm", "--since", "today", "--journal-file", fixture, env=LOCAL)
+check("suggest udm: backup is the call it sends, body and value exact, beside a REST POST to the same path (sorted "
+      "with a body and without); backups (a read) left out",
+      rc == 0 and active(out) == [f'- {{method: POST, path: "{B}", body: [cmd], values: {{cmd: "backup"}}}}']
+      and f'#   - {{method: POST, path: "{B}", body: [<key>, …]}}' in out and "BACKUPS" not in out
+      and "BACKUP " not in out, (rc, out, err))
+doc = "targets:\n  udm:\n    type: unifi-network\n    url: https://udm.invalid\n" + "".join(
+    "    " + l + "\n" for l in out.splitlines() if l and not l.startswith("#"))
+w = writes.resolve(config.parse(doc, "u.yaml", later=True).targets["udm"].writes, {}, {"agent"}, "agent")
+check("udm's rule allows the backup call and nothing like it",
+      w.refusal("POST", B, {"cmd": "backup"}, "agent") is None and w.refusal("POST", B, {"cmd": "x"}, "agent")
+      and w.refusal("POST", B, None, "agent") and w.refusal("POST", B, {"cmd": "backup", "x": 1}, "agent"), out)
+
+# a write the printed rules wouldn't allow stops it, nothing printed (load_back made to lose every rule)
+p = subprocess.run([sys.executable, "-I", "-c", """if 1:
+    import sys
+    sys.path.insert(0, sys.argv[1])
+    from labgate import cli, setup, writes
+    setup.load_back = lambda text, t: writes.resolve(writes.Spec(rules=[writes.rule("POST /nothing")]), {},
+                                                     {"agent"}, "agent")
+    sys.exit(cli.main(sys.argv[2:]))""", os.path.join(sg.dir, "lib"), "allow", "suggest", "pve", "--since", "today",
+                    "--journal-file", fixture], capture_output=True, text=True,
+                   env={"PATH": os.environ.get("PATH", ""), "HOME": sg.home})
+check("suggest: a seen write the printed rules wouldn't allow fails, nothing printed",
+      p.returncode != 0 and p.stdout == ""
+      and "wouldn't allow DELETE /nodes/pve-1/qemu/105/snapshot/old" in p.stderr,
+      (p.returncode, p.stdout[:200], p.stderr))
+
+empty = os.path.join(T, "empty.txt")
+open(empty, "w").write(line(1, "agent", "pve", "GET", "/version", "200") + "\n")
+rc, out, err, audit = sg.run("allow", "suggest", "pve", "--since", "today", "--journal-file", empty, env=LOCAL)
+check("suggest with no writes seen: no writes: block, read-only said", rc == 0 and "\nwrites:" not in out
+      and "keeps the target read-only" in out, (rc, out))
+for args, want in ((("suggest", "pve"), 2), (("suggest", "pve", "--since", "-1h"), 2),
+                   (("suggest", "pve", "--since", "a;b"), 2), (("list",), 2),
+                   (("suggest", "pve", "--since", "today", "--uid", "hl"), 2),
+                   (("suggest", "nosuch", "--since", "today", "--journal-file", empty), 1)):
+    rc, out, err, audit = sg.run("allow", *args, env=LOCAL)
+    check(f"allow {' '.join(args)}: exit {want}", rc == want and out == "", (rc, out, err))
+
+print("all passed" if not fails else f"{fails} failed")
+sys.exit(1 if fails else 0)
+PY

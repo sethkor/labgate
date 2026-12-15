@@ -1,0 +1,602 @@
+{
+  "format": "labgate-help",
+  "version": 1,
+  "gateway": {
+    "name": "gw",
+    "program": "labgate-api",
+    "aliases": [],
+    "labgate": "0.1.0"
+  },
+  "role": "agent",
+  "posts": "writes",
+  "invocation": {
+    "argv_prefix": [],
+    "quoting": "shlex",
+    "end_of_options": "--",
+    "body_stdin_token": "@-",
+    "exit": {
+      "0": "done, HTTP status below 400",
+      "1": "HTTP 400 or more (stderr: HTTP <status>), or the device couldn't be reached",
+      "2": "usage",
+      "3": "refused by the gateway, nothing sent (journal event=refused)",
+      "255": "ssh itself failed, not the gateway"
+    }
+  },
+  "options": [
+    {
+      "name": "jq",
+      "flag": "--jq",
+      "type": "string",
+      "description": "jq filter on the JSON before printing"
+    },
+    {
+      "name": "max",
+      "flag": "--max",
+      "type": "integer",
+      "minimum": 0,
+      "default": 20000,
+      "description": "truncate to N characters, 0 = no limit"
+    },
+    {
+      "name": "raw",
+      "flag": "--raw",
+      "type": "boolean",
+      "default": false,
+      "description": "no HTTP <status> line on stderr"
+    }
+  ],
+  "targets": [
+    {
+      "name": "udm",
+      "title": "UniFi Dream Machine",
+      "access": {
+        "methods": [
+          "GET",
+          "HEAD",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE"
+        ],
+        "path_guards": [
+          "no-percent",
+          "no-webhook-segment"
+        ],
+        "reads": [
+          {
+            "methods": [
+              "GET"
+            ],
+            "path": "/.*",
+            "deny_segments": [
+              "dl"
+            ]
+          },
+          {
+            "methods": [
+              "HEAD"
+            ],
+            "path": "/.*"
+          },
+          {
+            "methods": [
+              "POST"
+            ],
+            "path": "/proxy/network/api/s/[A-Za-z0-9_-]+/stat/report/[A-Za-z0-9._/-]+",
+            "guards": [
+              "no-dotdot-or-double-slash"
+            ]
+          }
+        ],
+        "writes": {
+          "mode": "announced"
+        }
+      },
+      "verbs": [
+        {
+          "name": "call",
+          "argv": [
+            "udm"
+          ],
+          "effect": "depends",
+          "read_when": "access",
+          "output": "json",
+          "jq": true,
+          "description": "REST call, e.g. GET /proxy/network/integration/v1/sites",
+          "params": [
+            {
+              "name": "method",
+              "type": "string",
+              "position": 0,
+              "required": true,
+              "enum": [
+                "GET",
+                "HEAD",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE"
+              ]
+            },
+            {
+              "name": "path",
+              "type": "string",
+              "position": 1,
+              "required": true,
+              "pattern": "(?!-)\\S{1,2000}",
+              "description": "relative to the API root; a leading / is added if missing; may carry a query string"
+            },
+            {
+              "name": "body",
+              "type": "json",
+              "position": 2,
+              "required": false,
+              "encoding": "stdin-json"
+            }
+          ]
+        },
+        {
+          "name": "backup",
+          "argv": [
+            "udm",
+            "backup"
+          ],
+          "params": [],
+          "effect": "write",
+          "output": "json",
+          "jq": true,
+          "timeout_s": 600,
+          "description": "take an on-demand backup and wait for it"
+        },
+        {
+          "name": "backups",
+          "argv": [
+            "udm",
+            "backups"
+          ],
+          "params": [],
+          "effect": "read",
+          "output": "json",
+          "jq": true,
+          "description": "every backup on the UDM, newest first"
+        }
+      ]
+    },
+    {
+      "name": "unvr",
+      "title": "UniFi Protect (UNVR)",
+      "access": {
+        "methods": [
+          "GET",
+          "HEAD",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE"
+        ],
+        "path_guards": [
+          "no-percent",
+          "no-webhook-segment"
+        ],
+        "reads": [
+          {
+            "methods": [
+              "GET",
+              "HEAD"
+            ],
+            "path": "/.*"
+          }
+        ],
+        "writes": {
+          "mode": "announced"
+        }
+      },
+      "verbs": [
+        {
+          "name": "call",
+          "argv": [
+            "unvr"
+          ],
+          "effect": "depends",
+          "read_when": "access",
+          "output": "json",
+          "jq": true,
+          "description": "REST call, e.g. GET /proxy/protect/integration/v1/meta/info",
+          "params": [
+            {
+              "name": "method",
+              "type": "string",
+              "position": 0,
+              "required": true,
+              "enum": [
+                "GET",
+                "HEAD",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE"
+              ]
+            },
+            {
+              "name": "path",
+              "type": "string",
+              "position": 1,
+              "required": true,
+              "pattern": "(?!-)\\S{1,2000}",
+              "description": "relative to the API root; a leading / is added if missing; may carry a query string"
+            },
+            {
+              "name": "body",
+              "type": "json",
+              "position": 2,
+              "required": false,
+              "encoding": "stdin-json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "home-assistant",
+      "title": "Home Assistant",
+      "access": {
+        "methods": [
+          "GET",
+          "HEAD",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE"
+        ],
+        "path_guards": [
+          "no-percent",
+          "no-webhook-segment"
+        ],
+        "reads": [
+          {
+            "methods": [
+              "GET",
+              "HEAD"
+            ],
+            "path": "/.*"
+          },
+          {
+            "methods": [
+              "POST"
+            ],
+            "path": "/template",
+            "guards": [
+              "no-dotdot-or-double-slash"
+            ]
+          }
+        ],
+        "writes": {
+          "mode": "announced"
+        }
+      },
+      "verbs": [
+        {
+          "name": "call",
+          "argv": [
+            "home-assistant"
+          ],
+          "effect": "depends",
+          "read_when": "access",
+          "output": "json",
+          "jq": true,
+          "description": "REST call under /api, e.g. GET /states/sun.sun",
+          "params": [
+            {
+              "name": "method",
+              "type": "string",
+              "position": 0,
+              "required": true,
+              "enum": [
+                "GET",
+                "HEAD",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE"
+              ]
+            },
+            {
+              "name": "path",
+              "type": "string",
+              "position": 1,
+              "required": true,
+              "pattern": "(?!-)\\S{1,2000}",
+              "description": "relative to the API root; a leading / is added if missing; may carry a query string"
+            },
+            {
+              "name": "body",
+              "type": "json",
+              "position": 2,
+              "required": false,
+              "encoding": "stdin-json"
+            }
+          ]
+        },
+        {
+          "name": "ws",
+          "argv": [
+            "home-assistant",
+            "ws"
+          ],
+          "effect": "depends",
+          "output": "json",
+          "jq": true,
+          "description": "one WebSocket request; its result",
+          "params": [
+            {
+              "name": "message",
+              "type": "json",
+              "position": 0,
+              "required": true,
+              "encoding": "json-word",
+              "description": "a JSON object with a string type; the gateway sets id"
+            }
+          ],
+          "read_when": [
+            {
+              "field": "type",
+              "in": [
+                "get_states",
+                "get_config",
+                "get_services",
+                "get_panels",
+                "render_template",
+                "search/related",
+                "auth/current_user",
+                "recorder/list_statistic_ids",
+                "recorder/get_statistics_metadata",
+                "recorder/statistics_during_period",
+                "history/history_during_period",
+                "logbook/get_events",
+                "repairs/list_issues",
+                "config_entries/get",
+                "config/entity_registry/get",
+                "manifest/list"
+              ]
+            },
+            {
+              "field": "type",
+              "pattern": "config/[a-z_]+/list"
+            },
+            {
+              "all": [
+                {
+                  "field": "type",
+                  "equals": "supervisor/api"
+                },
+                {
+                  "field": "method",
+                  "equals_ci": "get"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pve",
+      "title": "Proxmox VE (any node answers for the cluster)",
+      "access": {
+        "methods": [
+          "GET",
+          "HEAD",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE"
+        ],
+        "path_guards": [
+          "no-percent",
+          "no-webhook-segment"
+        ],
+        "reads": [
+          {
+            "methods": [
+              "GET",
+              "HEAD"
+            ],
+            "path": "/.*"
+          }
+        ],
+        "writes": {
+          "mode": "announced"
+        }
+      },
+      "verbs": [
+        {
+          "name": "call",
+          "argv": [
+            "pve"
+          ],
+          "effect": "depends",
+          "read_when": "access",
+          "output": "json",
+          "jq": true,
+          "description": "REST call under /api2/json, the answer's data, e.g. GET /cluster/resources",
+          "params": [
+            {
+              "name": "method",
+              "type": "string",
+              "position": 0,
+              "required": true,
+              "enum": [
+                "GET",
+                "HEAD",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE"
+              ]
+            },
+            {
+              "name": "path",
+              "type": "string",
+              "position": 1,
+              "required": true,
+              "pattern": "(?!-)\\S{1,2000}",
+              "description": "relative to the API root; a leading / is added if missing; may carry a query string"
+            },
+            {
+              "name": "body",
+              "type": "json",
+              "position": 2,
+              "required": false,
+              "encoding": "stdin-json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pbs",
+      "title": "Proxmox Backup Server",
+      "access": {
+        "methods": [
+          "GET",
+          "HEAD",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE"
+        ],
+        "path_guards": [
+          "no-percent",
+          "no-webhook-segment"
+        ],
+        "reads": [
+          {
+            "methods": [
+              "GET",
+              "HEAD"
+            ],
+            "path": "/.*"
+          }
+        ],
+        "writes": {
+          "mode": "announced"
+        }
+      },
+      "verbs": [
+        {
+          "name": "call",
+          "argv": [
+            "pbs"
+          ],
+          "effect": "depends",
+          "read_when": "access",
+          "output": "json",
+          "jq": true,
+          "description": "REST call under /api2/json, the answer's data, e.g. GET /version",
+          "params": [
+            {
+              "name": "method",
+              "type": "string",
+              "position": 0,
+              "required": true,
+              "enum": [
+                "GET",
+                "HEAD",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE"
+              ]
+            },
+            {
+              "name": "path",
+              "type": "string",
+              "position": 1,
+              "required": true,
+              "pattern": "(?!-)\\S{1,2000}",
+              "description": "relative to the API root; a leading / is added if missing; may carry a query string"
+            },
+            {
+              "name": "body",
+              "type": "json",
+              "position": 2,
+              "required": false,
+              "encoding": "stdin-json"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "name": "check",
+      "argv": [
+        "check"
+      ],
+      "params": [],
+      "effect": "read",
+      "output": "text",
+      "jq": false,
+      "description": "every enabled target's credential and every certificate"
+    },
+    {
+      "name": "classify",
+      "argv": [
+        "classify"
+      ],
+      "effect": "read",
+      "output": "json",
+      "jq": true,
+      "description": "the gateway's own verdict on a call, nothing sent: {effect, allowed, why}",
+      "params": [
+        {
+          "name": "target",
+          "type": "string",
+          "position": 0,
+          "required": true,
+          "enum": [
+            "udm",
+            "unvr",
+            "home-assistant",
+            "pve",
+            "pbs"
+          ]
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "position": 1,
+          "required": true,
+          "enum": [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "position": 2,
+          "required": true,
+          "pattern": "(?!-)\\S{1,2000}"
+        }
+      ]
+    },
+    {
+      "name": "help",
+      "argv": [
+        "help",
+        "--json"
+      ],
+      "params": [],
+      "effect": "read",
+      "output": "json",
+      "jq": true,
+      "description": "this document"
+    }
+  ]
+}

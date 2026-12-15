@@ -1,0 +1,327 @@
+#!/usr/bin/env bash
+# labgate's device write allowlists (docs/design.md "writes:"): labgate.yaml's per-target writes: end to
+# end through hl installed on its own (tests/stubhttp.py's Gateway) against one stub HTTPS device standing in for pve,
+# hass and udm. Absent refuses every write (REST, hass ws, udm backup) before anything is sent and allows every read;
+# open allows any write; one-line and full-form rules ({name} one segment, match, body, values, roles); .., ., //, %,
+# \ and a query refused first; an unknown preset or role, roles: [admin] and ws: on a type without WebSocket refuse
+# every call; a hass ws rule; check's writes line. Parsing details on labgate.writes directly. No network beyond
+# 127.0.0.1. Needs python3-yaml and openssl. Run: tests/test-labgate-writes.sh
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+timeout 600 python3 -I - "$PWD/tests" "$PWD/lib" "$T" <<'PY'
+import json, os, sys
+sys.dont_write_bytecode = True
+TESTS, LIB, T = sys.argv[1:4]
+sys.path.insert(0, TESTS)
+sys.path.insert(0, LIB)
+import stubhttp
+from labgate import config, writes
+fails = 0
+def check(name, cond, got=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + name + ("" if cond or got is None else f"\n     got: {str(got)[:400]}"))
+    fails += 0 if cond else 1
+
+def audit_has(audit, *fields):
+    """An audit line with every field (key=value)."""
+    return any(all(f in line.split() for f in fields) for line in audit.splitlines())
+
+SECRETS = {"PVE_TOKEN_ID": "agent@pve!t", "PVE_TOKEN_SECRET": "s-pve", "HASS_TOKEN": "tok-hass",
+           "UDM_API_KEY": "udm-key"}
+n = 0
+def gateway(targets, notify="notify: none\n", plugins=False):
+    """A fresh install with labgate.yaml's targets: section (text, indented two spaces) and every device key; plugins:
+    the tests' demo plugin in lib/plugins/ (a rule may name a plugin's role: scoped, from demo.py)."""
+    global n
+    n += 1
+    return stubhttp.Gateway(os.path.join(T, f"gw{n}"), f"gateway: {{name: gw}}\n{notify}targets:\n{targets}",
+                            SECRETS, plugins=plugins)
+
+def refused(gw, target, *args, want="", role="agent"):
+    """hl refuses the call: exit 3, nothing reaches the stub, a not-allowed refusal against target naming
+    labgate.yaml's targets.<target>.writes, and want in the message."""
+    k, w = len(stub.requests), len(stub.ws_messages)
+    rc, out, err, audit = gw.run(target, *args, stub=stub, role=role)
+    return (rc == 3 and len(stub.requests) == k and len(stub.ws_messages) == w
+            and audit_has(audit, "event=refused", "reason=not-allowed", f"target={target}")
+            and f"targets.{target}.writes" in err and want in err), (rc, err, audit, stub.requests[k:])
+
+def sent(gw, target, *args, role="agent"):
+    """hl sends the call: rc 0 and one more request (or WebSocket message) at the stub."""
+    k, w = len(stub.requests), len(stub.ws_messages)
+    rc, out, err, audit = gw.run(target, *args, stub=stub, role=role)
+    return (rc == 0 and (len(stub.requests) > k or len(stub.ws_messages) > w)), (rc, out, err, audit)
+
+def bad_config(gw, want):
+    """Every call refused at load (a read too), reason=bad-config, naming labgate.yaml, its line and want."""
+    k = len(stub.requests)
+    rc, out, err, audit = gw.run("pve", "GET", "/version", stub=stub)
+    return (rc == 3 and len(stub.requests) == k and audit_has(audit, "event=refused", "reason=bad-config")
+            and gw.config + ":" in err and want in err), (rc, err, audit)
+
+stub = stubhttp.Stub().start()
+ok = {"data": None}
+stub.answer("GET", r"/api2/json/version", body={"data": {"version": "9.1"}})
+stub.answer("HEAD", r"/api2/json/version")
+for m in ("POST", "PUT", "DELETE"):
+    stub.answer(m, r"/api2/json/.*", body=ok)
+stub.answer("POST", r"/api/template", body="ok".encode())
+stub.answer("POST", r"/api/services/.*", body=[])
+stub.answer("POST", r"/proxy/network/api/s/default/stat/report/.*", body={"data": []})
+stub.answer("POST", r"/proxy/network/api/s/default/cmd/backup", body={"data": []})
+stub.answer("GET", r"/proxy/network/api/s/default/stat/sysinfo", body={"data": [{"version": "9.1.1"}]})
+stub.ws(lambda m: {"id": m.get("id"), "type": "result", "success": True, "result": []})
+URL = stub.url
+
+# --- absent: read-only ---------------------------------------------------------------------------------------------
+ro = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}']}}\n  hass: {{type: home-assistant, url: '{URL}'}}\n"
+             f"  udm: {{type: unifi-network, url: '{URL}'}}\n")
+for args in (("POST", "/nodes/pve-1/qemu/101/status/start"), ("PUT", "/nodes/pve-1/qemu/101/config", '{"a":1}'),
+             ("DELETE", "/nodes/pve-1/qemu/101")):
+    check(f"absent: pve {args[0]} refused, nothing sent", *refused(ro, "pve", *args, want="read-only"))
+check("absent: hass POST other than /template refused", *refused(ro, "hass", "POST", "/services/light/turn_on"))
+check("absent: hass ws call_service refused, no WebSocket message",
+      *refused(ro, "hass", "ws", '{"type":"call_service","domain":"light","service":"turn_on"}'))
+check("absent: udm backup refused, cmd/backup not sent", *refused(ro, "udm", "backup"))
+check("absent: GET is a read", *sent(ro, "pve", "GET", "/version"))
+check("absent: HEAD is a read", *sent(ro, "pve", "HEAD", "/version"))
+check("absent: hass POST /template is a read", *sent(ro, "hass", "POST", "/template", '{"template":"{{ 1 }}"}'))
+check("absent: a udm read POST (stat/report) is a read",
+      *sent(ro, "udm", "POST", "/proxy/network/api/s/default/stat/report/daily.site", '{"attrs":["time"]}'))
+check("absent: hass ws get_states is a read", *sent(ro, "hass", "ws", '{"type":"get_states"}'))
+check("absent: udm backups is a read", *sent(ro, "udm", "backups"))
+check("absent: role admin isn't limited", *sent(ro, "pve", "POST", "/nodes/pve-1/qemu/101/status/start", role="admin"))
+rc, out, err, audit = ro.run("check", stub=stub)
+check("absent: check has no writes line", rc == 0 and not any(l.startswith("writes ") for l in out.splitlines()), out)
+
+# --- open: any write -----------------------------------------------------------------------------------------------
+op = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}'], writes: open}}\n"
+             f"  hass: {{type: home-assistant, url: '{URL}', writes: open}}\n")
+ok_, got = sent(op, "pve", "DELETE", "/nodes/pve-1/qemu/101")
+check("open: any write goes", ok_, got)
+check("open: with notify: none its start line says reason=unnotified",
+      audit_has(got[3], "event=call", "status=start", "reason=unnotified", "target=pve"), got[3])
+check("open: a path with % goes as before (no rule checks)", *sent(op, "pve", "POST", "/nodes/pve%31/qemu/101/x"))
+check("open: hass ws call_service goes", *sent(op, "hass", "ws", '{"type":"call_service","domain":"lock"}'))
+rc, out, err, audit = op.run("check", stub=stub)
+check("open, notify: none: check warns, after the notify: none line, naming the open targets",
+      rc == 0 and out.splitlines()[0].startswith("notify: none") and out.splitlines()[1:2] == [
+    "writes WARNING: open on pve hass and notify: none: any write goes and nobody is told (the audit log only)"], out)
+sl = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}'], writes: open}}\n"
+             f"  hass: {{type: home-assistant, url: '{URL}'}}\n",
+             notify=f"notify:\n  slack: {{webhook_file: {T}/no-webhook}}\n")
+rc, out, err, audit = sl.run("check", stub=stub)
+check("open, a notifier: check flags it first", rc == 0 and out.splitlines()[:1] == [
+    "writes open: pve: any write goes, posted first"], out)
+
+# --- rules: one line and the full form -------------------------------------------------------------------------------
+rules = gateway(f"""  pve:
+    type: proxmox-ve
+    url: ['{URL}']
+    writes:
+      rules:
+        - POST /nodes/{{node}}/qemu/{{vmid}}/status/start
+        - method: POST
+          path: /nodes/{{node}}/qemu/{{vmid}}/snapshot
+          match: {{vmid: '1[0-9]{{2}}'}}
+          body: [snapname, vmstate, description]
+          values: {{snapname: 'auto-[0-9]+', vmstate: 'true|1'}}
+          note: the nightly snapshots
+        - method: DELETE
+          path: /nodes/{{node}}/qemu/{{vmid}}/snapshot/{{snap}}
+          roles: [agent, scoped]
+        - {{method: PUT, path: '/nodes/{{node}}/qemu/{{vmid}}/config', body: [description]}}
+  hass:
+    type: home-assistant
+    url: '{URL}'
+    writes:
+      rules: [POST /services/light/turn_on]
+      ws:
+        - {{type: call_service, values: {{domain: light}}}}
+""", plugins=True)
+S = "/nodes/pve-1/qemu/101/snapshot"
+check("one-line rule: allowed", *sent(rules, "pve", "POST", "/nodes/pve-1/qemu/101/status/start"))
+k = len(stub.requests)
+rc, out, err, _ = rules.run("pve", "POST", "/nodes/pve-1/qemu/101/status/start", stub=stub,
+                            env={"HL_RESTRICTED": "", "HL_ROLE": ""})
+check("a run outside labgate-ssh (no HL_RESTRICTED, no HL_ROLE) is the caller role: the rule allows it",
+      rc == 0 and len(stub.requests) == k + 1, (rc, err))
+k = len(stub.requests)
+rc, out, err, _ = rules.run("pve", "POST", "/nodes/pve-1/qemu/101/status/stop", stub=stub,
+                            env={"HL_RESTRICTED": "", "HL_ROLE": "admin"})
+check("HL_ROLE=admin outside labgate-ssh isn't admin: a write no rule allows is refused",
+      rc == 3 and len(stub.requests) == k and "targets.pve.writes" in err, (rc, err))
+check("one-line rule: no body allowed", *refused(rules, "pve", "POST", "/nodes/pve-1/qemu/101/status/start", "{}",
+                                                 want="the rule allows no body"))
+check("one-line rule: another path refused", *refused(rules, "pve", "POST", "/nodes/pve-1/qemu/101/status/stop",
+                                                      want="no rule in writes: allows it"))
+check("{name} can't cross a /: a vmid of two segments refused",
+      *refused(rules, "pve", "POST", "/nodes/pve-1/qemu/10/1/status/start", want="no rule"))
+check("full form: allowed (body keys listed, values matched)",
+      *sent(rules, "pve", "POST", S, '{"snapname":"auto-1","vmstate":true,"description":"x"}'))
+check("values: a number matches as JSON writes it", *sent(rules, "pve", "POST", S, '{"snapname":"auto-2","vmstate":1}'))
+check("match: a vmid it doesn't match refused", *refused(rules, "pve", "POST", "/nodes/pve-1/qemu/201/snapshot",
+                                                         '{"snapname":"auto-1","vmstate":true}',
+                                                         want="{vmid} isn't a value the rule allows"))
+check("body: a key it doesn't list refused", *refused(rules, "pve", "POST", S,
+                                                      '{"snapname":"auto-1","vmstate":true,"x":1}', want="body key x"))
+check("values: a value it doesn't match refused", *refused(rules, "pve", "POST", S, '{"snapname":"x","vmstate":true}',
+                                                           want="snapname isn't a value the rule allows"))
+check("values: not a full match refused", *refused(rules, "pve", "POST", S, '{"snapname":"auto-1x","vmstate":true}',
+                                                   want="snapname isn't a value"))
+check("values: a key it narrows must be there", *refused(rules, "pve", "POST", S, '{"snapname":"auto-1"}',
+                                                         want="no vmstate, which the rule needs"))
+check("values: a list never matches", *refused(rules, "pve", "POST", S, '{"snapname":"auto-1","vmstate":[true]}',
+                                               want="vmstate isn't a value"))
+check("values: the string yes refused", *refused(rules, "pve", "POST", S,
+                                                                  '{"snapname":"auto-1","vmstate":"yes"}'))
+check("body: a body that isn't an object refused", *refused(rules, "pve", "POST", S, "[1]", want="JSON object"))
+check("roles: listed, the caller role allowed", *sent(rules, "pve", "DELETE", S + "/auto-1"))
+check("a flow-mapping rule with a quoted {name} path loads and allows",
+      *sent(rules, "pve", "PUT", "/nodes/pve-1/qemu/101/config", '{"description":"x"}'))
+check("role admin isn't limited by rules",
+      *sent(rules, "pve", "POST", "/nodes/pve-1/qemu/101/status/stop", role="admin"))
+for name, path in (("a query string", "/nodes/pve-1/qemu/101/status/start?x=1"),
+                   ("%", "/nodes/pve%31/qemu/101/status/start"), ("//", "/nodes//pve-1/qemu/101/status/start"),
+                   ("\\", "/nodes/pve\\1/qemu/101/status/start")):
+    check(f"{name} refused before any rule", *refused(rules, "pve", "POST", path, want="no query string, %, \\ or //"))
+for name, path in (("..", "/nodes/pve-1/qemu/101/status/../status/start"), (".", "/nodes/pve-1/./qemu/101/status/start")):
+    check(f"{name} refused before any rule", *refused(rules, "pve", "POST", path, want="no . or .. in a write's path"))
+check("hass: its REST rule allows", *sent(rules, "hass", "POST", "/services/light/turn_on"))
+check("hass ws rule: call_service for domain light allowed",
+      *sent(rules, "hass", "ws", '{"type":"call_service","domain":"light","service":"turn_on"}'))
+check("hass ws rule: the message sent as it was", stub.ws_messages[-1].get("domain") == "light"
+      and stub.ws_messages[-1].get("service") == "turn_on", stub.ws_messages[-1:])
+check("hass ws rule: domain lock refused", *refused(rules, "hass", "ws", '{"type":"call_service","domain":"lock"}',
+                                                    want="domain isn't a value the rule allows"))
+check("hass ws rule: no domain refused", *refused(rules, "hass", "ws", '{"type":"call_service","service":"x"}',
+                                                  want="no domain, which the rule needs"))
+check("hass ws rule: another type refused", *refused(rules, "hass", "ws", '{"type":"config/area_registry/create"}',
+                                                     want="no ws rule in writes: allows it"))
+check("hass ws: a read still goes", *sent(rules, "hass", "ws", '{"type":"get_states"}'))
+rc, out, err, audit = rules.run("check", stub=stub)
+check("rules: check has no writes line", rc == 0 and not any(l.startswith("writes ") for l in out.splitlines()), out)
+
+# --- refused at load: every call, a read too --------------------------------------------------------------------------
+pv = f"  pve:\n    type: proxmox-ve\n    url: ['{URL}']\n"
+check("an unknown preset refuses every call, naming the line",
+      *bad_config(gateway(pv + "    writes: [vm-power]\n"), "targets.pve.writes: no preset 'vm-power'"))
+check("an unknown preset under presets: likewise",
+      *bad_config(gateway(pv + "    writes:\n      presets: [lights]\n"), "no preset 'lights'"))
+check("a rule naming a role the gateway hasn't refuses every call",
+      *bad_config(gateway(pv + "    writes:\n      rules:\n        - {method: POST, path: /x, roles: [nobody]}\n"),
+                  "role nobody isn't one this gateway has"))
+check("a plugin's role (scoped) without its plugin (demo.py) is one the gateway hasn't",
+      *bad_config(gateway(pv + "    writes:\n      rules:\n        - {method: POST, path: /x, roles: [scoped]}\n"),
+                  "role scoped isn't one this gateway has"))
+def with_plugin(gw, src):
+    """gw with one more plugin file in its lib/plugins/ (0644), for the left-out cases."""
+    f = os.path.join(gw.dir, "lib", "plugins", "zz.py")
+    with open(f, "w") as fh: fh.write(src)
+    os.chmod(f, 0o644)
+    return gw
+def loads(gw):
+    """A call isn't refused for labgate.yaml (bad-config): the rules loaded."""
+    rc, out, err, audit = gw.run("pve", "GET", "/version", stub=stub)
+    return "reason=bad-config" not in audit, (rc, err, audit)
+ROLE_RULE = pv + "    writes:\n      rules:\n        - {method: POST, path: /x, roles: [tester]}\n"
+TYPO_RULE = pv + "    writes:\n      rules:\n        - {method: POST, path: /x, roles: [tesster]}\n"
+HALF = ("from labgate.plugins import Role\nPLUGIN_API = 1\ndef register(api):\n"
+        "    api.role('tester', Role(('tester-only', 'no')))\n    raise RuntimeError('half-way')\n")
+check("a rule naming a left-out plugin's role (claimed before it failed) still loads",
+      *loads(with_plugin(gateway(ROLE_RULE), HALF)))
+check("... a typo of it, with that plugin's register having run, refuses every call",
+      *bad_config(with_plugin(gateway(TYPO_RULE), HALF), "role tesster isn't one this gateway has"))
+check("... and one whose api.role was refused (claimed when asked for) loads too",
+      *loads(with_plugin(gateway(ROLE_RULE), "from labgate.plugins import Role\nPLUGIN_API = 1\n"
+                                             "def register(api):\n    api.role('tester', Role('bad'))\n")))
+check("... a plugin's name or target isn't a role: roles: [zz] refuses every call",
+      *bad_config(with_plugin(gateway(pv + "    writes:\n      rules:\n"
+                                           "        - {method: POST, path: /x, roles: [zz]}\n"), HALF),
+                  "role zz isn't one this gateway has"))
+blind = with_plugin(gateway(TYPO_RULE), "raise RuntimeError('on import')\n")
+check("... any name while a plugin whose register never ran is left out (what it adds isn't known)", *loads(blind))
+rc, out, err, _ = blind.run("check", stub=stub)
+check("... and check warns about the names nothing has",
+      "writes WARNING: targets.pve.writes names role tesster, which nothing has" in out, (rc, out, err))
+def plugin_target(name):
+    """A plugin adding one target called name: (left out?, check's output)."""
+    gw = with_plugin(gateway(pv), "from labgate.targets import Target\nPLUGIN_API = 1\ndef register(api):\n"
+                                  f"    api.target({name!r}, Target(None, None, None, None))\n")
+    rc, out, err, _ = gw.run("check", stub=stub)
+    return "plugin zz: left out" in out, (rc, out, err)
+for bad_name in ("a_b", "x", "Box", "9box"):
+    left, why = plugin_target(bad_name)
+    check(f"a plugin target named {bad_name!r} (not config.TARGET_NAME) leaves its plugin out", left, why)
+left, why = plugin_target("zz-box")
+check("... and one named like labgate.yaml's targets (zz-box) loads", not left, why)
+check("roles: [admin] in a rule refuses every call",
+      *bad_config(gateway(pv + "    writes:\n      rules:\n        - {method: POST, path: /x, roles: [admin]}\n"),
+                  "role admin isn't limited by writes:"))
+check("ws: on a type without WebSocket refuses every call",
+      *bad_config(gateway(pv + "    writes:\n      ws: [call_service]\n"), "unknown key targets.pve.writes.ws"))
+check("a bad one-line rule refuses every call",
+      *bad_config(gateway(pv + "    writes:\n      rules: [POST nodes]\n"), "targets.pve.writes.rules"))
+stub.stop()
+
+# --- labgate.writes and config directly ------------------------------------------------------------------------------
+PV = "targets:\n  proxmox-ve:\n    writes:\n"   # line 3 is writes:, 4 its first entry
+def resolve(text, presets=None):
+    t = config.parse(PV + text, "f.yaml").targets["proxmox-ve"]
+    return writes.resolve(t.writes, presets or {}, {"agent", "scoped"}, "agent")
+w = resolve("      rules: ['POST /a/{x}']\n")
+R = lambda path, role="agent": w.refusal("POST", path, None, role)
+check("roles default to the caller role: another role refused",
+      R("/a/1") is None and "role scoped" in R("/a/1", "scoped"))
+check("{name}: only [A-Za-z0-9._:-]", R("/a/v1.2:3_x-y") is None and R("/a/x y") and R("/a/"))
+w = resolve("      presets: [vm-power]\n", {"vm-power": {"rules": ["POST /nodes/{node}/qemu/{vmid}/status/start"]}})
+check("a preset's rules come from its module's PRESETS", R("/nodes/a/qemu/1/status/start") is None
+      and R("/nodes/a/qemu/1/status/stop") is not None)
+check("absent resolves read-only, open any write", writes.resolve(None, {}, set(), "agent") is writes.READ_ONLY
+      and writes.resolve("open", {}, set(), "agent").refusal("DELETE", "/x?y", {"a": 1}, "?") is None)
+w = resolve("      rules: ['POST /nodes/{node}/qemu/{vmid}/status/start']\n")
+check("the fixed segments first: another path is no rule, not a {name} that doesn't match",
+      R("/nodes/bad!x/lxc/1/status/stop") == "no rule in writes: allows it"
+      and "{node}" in R("/nodes/bad!x/qemu/1/status/start"))
+t = config.parse(PV + "      rules: ['POST /a']\n", "f.yaml").targets["proxmox-ve"]
+writes.resolve(t.writes, {}, {"agent"}, "agent")
+check("resolve leaves the Spec's rules as loaded (roles filled in on copies)", t.writes.rules[0].roles is None)
+check("an empty writes: says it allows nothing, not that there's no line",
+      "allows nothing" in resolve("      presets: []\n").refusal("POST", "/a", None, "agent"))
+w = resolve("      rules:\n        - {method: PUT, path: /c, body: [d]}\n"
+            "        - {method: PUT, path: /v, body: [d], values: {d: x}}\n")
+check("body: listed: no body is allowed too, unless values: needs a key",
+      w.refusal("PUT", "/c", None, "agent") is None and "no d" in w.refusal("PUT", "/v", None, "agent"))
+def bad(name, text, want, prefix=PV):
+    try:
+        config.parse(prefix + text, "f.yaml")
+    except config.ConfigError as e:
+        check(name, str(e).startswith(want), e)
+        return
+    check(name, False, "loaded")
+RULES = "f.yaml:4: targets.proxmox-ve.writes.rules"
+bad("a method in lower case", "      rules: [post /x]\n", RULES)
+bad("a path not starting /", "      rules: [POST x]\n", RULES)
+bad("a path with a query string", "      rules: ['POST /x?y=1']\n", RULES)
+bad("a {name} twice", "      rules: ['POST /{a}/{a}']\n", RULES)
+bad("match: a name not in the path", "      rules:\n        - {method: POST, path: /x, match: {y: '.*'}}\n", "f.yaml:5")
+bad("match: a pattern Python can't read", "      rules:\n        - {method: POST, path: '/{y}', match: {y: '('}}\n",
+    "f.yaml:5")
+bad("values: without body:", "      rules:\n        - {method: POST, path: /x, values: {a: b}}\n", "f.yaml:5")
+bad("values: a key body: doesn't list", "      rules:\n        - {method: POST, path: /x, body: [a], values: {b: c}}\n",
+    "f.yaml:5")
+bad("an unknown key in the full form", "      rules:\n        - {method: POST, path: /x, when: always}\n", "f.yaml:5")
+bad("an unknown key under writes:", "      rules: [POST /x]\n      allow: [x]\n",
+    "f.yaml:5: unknown key targets.proxmox-ve.writes.allow")
+bad("writes: a word but open", "", "f.yaml:3: targets.proxmox-ve.writes: open, a list",
+    prefix="targets:\n  proxmox-ve:\n    writes: yes\n")
+bad("a ws rule's values on type", "      ws:\n        - {type: x, values: {type: y}}\n", "f.yaml:5",
+    prefix="targets:\n  home-assistant:\n    writes:\n")
+bad("an unquoted {name} in a flow mapping isn't YAML", "      rules:\n        - {method: POST, path: /a/{x}}\n",
+    "f.yaml:5: not valid YAML")
+
+print("all passed" if not fails else f"{fails} failed")
+sys.exit(1 if fails else 0)
+PY

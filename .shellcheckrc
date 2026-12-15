@@ -1,0 +1,4 @@
+# SC2317 ("command appears to be unreachable"): the tests define functions that are only called indirectly (traps,
+# helpers passed by name, stubs on PATH), which shellcheck 0.10 (Debian 13's, on a private copy's own runners) reports
+# and GitHub's older shellcheck doesn't. An info-level finding that is wrong for this code, so it's off everywhere.
+disable=SC2317

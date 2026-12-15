@@ -1,0 +1,40 @@
+#cloud-config
+# labgate on a VM: user-data for a Debian 12 or 13 cloud image (genericcloud). cloud-init writes your keys,
+# downloads the pinned release, checks its sha256 and runs install.sh. Fill in the three <...> values first:
+#   - LABGATE_VERSION and LABGATE_SHA256: from the release page (or the tag you've reviewed);
+#   - the authorized_keys lines: packaging/config/authorized_keys.example explains them.
+# On Proxmox VE: qm set <vmid> --cicustom user=local:snippets/labgate-user-data.yaml (the file in a snippets storage).
+#
+# Note: install.sh makes the VM a dedicated gateway: after it runs, only the `labgate` user may log in over SSH,
+# so the image's default user can't. Use the VM's console for administration, or add --shared-host to the
+# install.sh line below if you need to (it then doesn't restrict sshd to the gateway user).
+package_update: true
+package_upgrade: true
+packages:
+  - ca-certificates
+  - curl
+
+write_files:
+  - path: /root/labgate-keys
+    owner: root:root
+    permissions: '0600'
+    content: |
+      restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" ssh-ed25519 <the agent's public key> agent@example
+      restrict,pty,from="192.0.2.20",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 <your admin public key> admin@example
+
+runcmd:
+  - - bash
+    - -c
+    - |
+      set -euo pipefail
+      LABGATE_VERSION='<vX.Y.Z>'
+      LABGATE_SHA256='<the tarball sha256 from the release page>'
+      [[ $LABGATE_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $LABGATE_SHA256 =~ ^[0-9a-f]{64}$ ]] ||
+        { echo "labgate: fill in LABGATE_VERSION and LABGATE_SHA256 in user-data" >&2; exit 1; }
+      cd "$(mktemp -d)"
+      curl -fsSL --proto '=https' -o labgate.tar.gz \
+        "https://github.com/sethkor/labgate/releases/download/$LABGATE_VERSION/labgate-$LABGATE_VERSION.tar.gz"
+      echo "$LABGATE_SHA256  labgate.tar.gz" | sha256sum -c -
+      mkdir src && tar -xzf labgate.tar.gz -C src --strip-components=1
+      ./src/install.sh --keys /root/labgate-keys
+      rm -rf "$PWD" /root/labgate-keys

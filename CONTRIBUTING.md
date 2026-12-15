@@ -1,0 +1,74 @@
+# Contributing
+
+Thanks for your interest. labgate starts with a narrow front door, and this page says why.
+
+## Issues and questions
+
+- **Bugs** and **integration requests**: through the [issue forms](https://github.com/sethkor/labgate/issues/new/choose)
+  only (blank issues are off). Redact addresses, host names, MACs, keys and tokens from anything you paste.
+- **Questions**, ideas and show-and-tell: [Discussions](https://github.com/sethkor/labgate/discussions).
+- **Vulnerabilities**: privately, never in an issue: [SECURITY.md](SECURITY.md).
+
+## Pull requests
+
+For now, **pull requests are limited to collaborators**. Outside pull requests will open up later, after the first
+integration's release; until then, an integration request or a discussion is the way to propose a change.
+
+Why: changes here are reviewed with the help of an AI agent, and an outside diff is untrusted input to that
+reviewer (prompt injection) until its review setup is settled. labgate holds device keys, so the review has to be
+trustworthy before outside code goes through it.
+
+When they do open:
+
+- **One integration or change per pull request**, with tests and docs in the same PR.
+- **Standard library and PyYAML only.** The gateway is Python 3 (Debian 12's 3.11 and up) and Debian's
+  `python3-yaml` for `labgate.yaml`, nothing else and nothing from pip, so it installs with `apt` and is easy to
+  audit.
+- **No site data:** run `tools/scan-site-data.sh --history .` (and with `--denylist` your own site's patterns,
+  kept outside the repo; see `tools/denylist.example`). Examples use documentation addresses (RFC 5737
+  `192.0.2.0/24`, RFC 3849 `2001:db8::/32`) and `example.com`/`example.org`.
+- **CI must pass:** shellcheck, Python compile and lint (Python 3.11 and 3.13), the tests (`tests/run.sh`) in Debian
+  12 and 13 containers, the install test on Debian 12 and 13, the try-only Docker image, the site-data scan, and
+  zizmor on the workflows and `dependabot.yml` (`.github/workflows/zizmor.yml`). CodeQL
+  (`.github/workflows/codeql.yml`) also analyses the Python; its findings go to the Security tab, and it isn't a
+  required check.
+
+## Releasing (maintainers)
+
+Releases come only from `main`, and only the repository owner makes one: a signed version tag on `main`'s head,
+then **Actions → Release → Run workflow** on `main` with that version. `.github/workflows/release.yml` does the
+rest. A tag push on its own releases nothing.
+
+0. Once, before the first release: a PR adding your signing key's public half to `.github/allowed_signers`
+   (below). Until there's one, every tag is refused.
+1. Merge a PR that sets `VERSION` to the new `X.Y.Z` (and says what upgrading needs, if anything, in README.md's
+   "Upgrading").
+2. On your own machine, tag `main`'s head (that merge, with nothing merged after it) with an SSH key listed in
+   `.github/allowed_signers`, and push the tag:
+   `git -c gpg.format=ssh -c user.signingkey=<your key> tag -s vX.Y.Z -m "labgate vX.Y.Z" <merge commit>`, then
+   `git push origin vX.Y.Z`. Keep that key off GitHub, protected by a passphrase, and out of any ssh-agent an
+   automated session (CI, a coding agent) can reach: a signature is the one thing a consumer checks that a stolen
+   GitHub login alone can't make.
+3. **Actions → Release → Run workflow**, branch `main`, version `vX.Y.Z`. The workflow refuses unless you started
+   it, on `main`, and `tools/verify-release-tag.sh` passes (vX.Y.Z, matching `VERSION`, signed by an allowed key, on
+   `main`'s first-parent history) with the tag on the commit the run is for. Then it runs the CI checks again on that
+   commit and publishes the tarball (without CI, tests or the dev tooling), `SHA256SUMS`, and a build provenance
+   attestation of the tarball, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json` (README.md, "Install", says how to
+   check both). If `main` moved between the tag and the run, it refuses: tag the new head with a new version.
+
+Fix a mistake with a new version, not by editing the release: with the repository's immutable releases setting on
+(it should be), a published release can't be changed at all. Because a release is a Run workflow on `main`, its
+provenance names `refs/heads/main` and this workflow, which the pinned `gh attestation verify` in README.md checks: a
+release made any other way (a workflow on a pushed branch, say) fails that check. A `v*` tag ruleset blocking updates
+and deletions keeps a published tag where it is.
+
+Adding or replacing a key is a PR to `.github/allowed_signers` (`ssh-keygen`'s format: `<name> namespaces="git"
+<public key>` per line), merged before the first tag it signs, after a PR adding the key's base64 to
+`tools/site-data-allow` (the site-data scan reports key material, and reads `main`'s allowlist, never a branch's).
+Consumers that check the signature keep their own copy of the key, so tell them too.
+
+## Licence of contributions
+
+labgate is under the [Apache License 2.0](LICENSE). By contributing, you agree your contribution is licensed under
+it (section 5); there's no separate contributor agreement. If you change an existing file, keep its notices and
+note the change (section 4).

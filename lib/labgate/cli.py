@@ -1,0 +1,539 @@
+"""labgate-api: a compact API client for a homelab's devices (UniFi Network, Protect and Access, Home Assistant,
+Proxmox VE, Proxmox Backup Server), run on the gateway that holds their keys.
+
+Usage:
+  labgate-api <target> <METHOD> <path> [body] [--jq FILTER] [--max N] [--raw] [--]
+  labgate-api <home-assistant target> ws '<json message>' [--jq FILTER]  # Home Assistant WebSocket API
+  labgate-api check                                  # test every credential and every certificate
+  labgate-api help [--json]                          # what this role may run here (--json: labgate-help version 1)
+  labgate-api classify <target> <METHOD> <path>      # the gateway's verdict on a call, nothing sent: effect, allowed, why
+  labgate-api <unifi-network target> backup          # take an on-demand UniFi Network backup (waits for it)
+  labgate-api <unifi-network target> backups         # list the console's backups, automatic and on-demand (a read)
+  labgate-api --actions                              # the actions timer only: the plugins' fixed actions
+  labgate-api --fetch-secrets                        # the boot fetch only: the secret-refs file's references into /run/labgate
+  labgate-api setkey <NAME>                          # prompt (hidden; needs a terminal: ssh -t) and save a key to secrets.env
+  labgate-api delkey <NAME>                          # remove a key from secrets.env (asks to confirm)
+  labgate-api init [--out <path>]                    # on the gateway only: write a new labgate.yaml from questions
+  labgate-api allow suggest <target> --since <when>  # on the gateway only: writes: rules for the writes the journal saw
+
+targets: labgate.yaml's, by the names it gives them (by default their types: unifi-network, unifi-protect,
+         unifi-access (read-only), home-assistant, proxmox-ve, proxmox-backup), then the plugins'; HL_TARGETS in
+         secrets.env can enable fewer
+body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgate-ssh)
+--jq:    filter the output with jq before printing (saves tokens)
+--max:   truncate output to N chars (default 20000, 0 = no limit)
+--:      ends the options: every word after it is a path, body or argument, even one starting with -
+exit:    0 done, 1 HTTP 400 or more or the device couldn't be reached, 2 usage, 3 refused (nothing sent)
+
+Credentials come from the secrets file labgate.yaml names (default ~/.config/labgate/secrets.env, KEY=value lines,
+chmod 600), every value the key itself. A key can instead come from a secrets manager: a NAME=<source>:<ref> line in
+the secret-refs file beside labgate.yaml, for a source labgate.yaml's secret_sources defines, read by the boot fetch
+(--fetch-secrets) into /run/labgate; check says whether each one was fetched.
+Paths are relative to each target's API root, e.g.
+  labgate-api proxmox-ve GET /cluster/resources --jq '.[]|{id,status}'
+  labgate-api home-assistant GET /states/sun.sun
+  labgate-api unifi-network GET /proxy/network/integration/v1/sites
+"""
+# labgate.cli: labgate-api's run: the registry built (the core's device targets, then lib/plugins/), the option
+# parser, main()'s dispatch, check, --actions and --slack-flush. The entry, labgate-api, only imports this and calls
+# run(). This docstring is the usage text (labgate-api --help). Nothing imports this module but the entry: every
+# other module is below it. A name's patch point (tests) is its own module's attribute; every import at the top
+# (install.sh swaps lib/ under running calls).
+import contextlib, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, time
+
+from labgate import certs, config, gateway, http, keys, plugins, policy, secrets, setup, targets, writes
+from labgate import help as helpdoc   # not the builtin help
+from labgate.targets import typemap
+
+
+# --jq is the client's text, run by jq on the gateway. jq has no eval: a module, a file or the
+# environment is reached only through these words, so a filter naming one is refused before the call (bad-jq: exit 2,
+# posted through labgate-ssh). jq then runs with an environment of only HOME, the empty directory (unset, jq would read
+# the user's ~/.jq through getpwuid), which is also its cwd
+# and its only -L, a time limit, an address-space limit and an output limit (its stdout and stderr go to unnamed
+# temporary files under RLIMIT_FSIZE, so labgate-api never holds more than that of jq's output); past any of them it's killed
+# and the answer says so.
+JQ_WORDS = re.compile(r"\$(?:ENV|__loc__|__prog_args)\b"
+                      r"|\b(?:import|include|modulemeta|get_search_list|env|input_filename)\b")
+JQ_TIMEOUT = 10                      # seconds
+JQ_MEMORY = 128 * 1024 * 1024        # RLIMIT_AS, bytes
+JQ_OUTPUT = 32 * 1024 * 1024         # RLIMIT_FSIZE on its output files, bytes (SIGXFSZ past it)
+
+
+def jq_refusal(jq):
+    """Why a --jq filter is refused (the first word it names), or None. A word inside a string or a comment counts
+    too: the check fails closed, and `.["env"]`-style keys are rare in the devices' answers."""
+    m = JQ_WORDS.search(jq or "")
+    return m and m.group(0)
+
+
+def refuse_bad_jq(jq):
+    """bad-jq for a filter jq_refusal names, else nothing: exit 2 (a usage reason) but posted through labgate-ssh (a
+    security refusal), because it's checked once, right after the options, before every other refusal: a journal-only
+    bad-jq there would let a caller add `--jq env` to silence the post of whatever it would otherwise have been
+    refused. Before anything is read or sent."""
+    bad = jq_refusal(jq)
+    if bad:
+        policy.refuse("bad-jq", f"{gateway.PROG}: --jq may not use {bad} here (no modules, files or environment; "
+                                "refused, nothing sent)")
+
+
+def run_jq(jq, text):
+    """jq -c <filter> on text, sandboxed (JQ_WORDS' comment): its output, its error, or a line saying which limit
+    stopped it. Never raises for jq's sake; jq not installed reads as jq's own error would."""
+    exe = shutil.which("jq") or "/usr/bin/jq"
+    def limits():
+        resource.setrlimit(resource.RLIMIT_AS, (JQ_MEMORY, JQ_MEMORY))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (JQ_OUTPUT, JQ_OUTPUT))
+    narrow = "narrow the call or the filter"   # a big answer can pass the memory limit whatever the filter
+    with tempfile.TemporaryDirectory(prefix="hl-jq-") as empty, tempfile.TemporaryFile() as out, \
+            tempfile.TemporaryFile() as errf:
+        try:
+            p = subprocess.run([exe, "-L", empty, "-c", jq], input=text.encode(), stdout=out, stderr=errf,
+                               env={"HOME": empty},
+                               cwd=empty, timeout=JQ_TIMEOUT, preexec_fn=limits)
+        except subprocess.TimeoutExpired:   # run() kills it first
+            return f"{gateway.PROG}: --jq stopped: past its {JQ_TIMEOUT} s time limit (killed); {narrow}"
+        except OSError as e:
+            return f"{gateway.PROG}: --jq couldn't run jq ({type(e).__name__})"
+        if p.returncode == -signal.SIGXFSZ:
+            return (f"{gateway.PROG}: --jq stopped: its output passed {JQ_OUTPUT // (1024 * 1024)} MB (killed); "
+                    f"{narrow}")
+        out.seek(0); errf.seek(0)
+        stdout = out.read(JQ_OUTPUT).decode(errors="replace")
+        err = errf.read(JQ_OUTPUT).decode(errors="replace").strip()
+    if p.returncode < 0 or "out of memory" in err.lower() or "cannot allocate" in err.lower():
+        return (f"{gateway.PROG}: --jq stopped: past its {JQ_MEMORY // (1024 * 1024)} MB memory limit "
+                f"({'signal ' + str(-p.returncode) if p.returncode < 0 else 'out of memory'}); {narrow}")
+    return stdout.strip() or err
+
+
+def emit(status, out, jq, limit, raw):
+    text = out if isinstance(out, str) else json.dumps(out, separators=(",", ":"))
+    if jq and not isinstance(out, str):
+        text = run_jq(jq, text)
+    if limit and len(text) > limit:
+        text = text[:limit] + f"\n…[truncated {len(text) - limit} chars; narrow with --jq]"
+    if not raw and status >= 400:
+        print(f"HTTP {status}", file=sys.stderr)
+    print(text)
+    return 0 if status < 400 else 1
+
+
+def check(env, ts):
+    """The secret sources (source_check, on a gateway that uses one), each enabled target's probe (its Target's), then
+    the plugins' lines (a plugin's own), then the certificates. A target whose credential can't be read
+    says why, not probed. With notify: none it says first that nobody is alerted."""
+    if not policy.notifying():
+        print("notify: none: nothing is posted (writes, admin calls, refusals, certificate and key warnings): "
+              "the start line of each write, admin call, setkey and delkey made over ssh is marked "
+              "reason=unnotified in the audit log")
+    opened = [n for n in ts if policy.TARGETS[n].writes is not None and policy.TARGETS[n].writes.open]
+    if opened:   # writes: open is the easy start, not the end: flagged; a warning without a notifier
+        print(f"writes open: {' '.join(opened)}: any write goes, posted first" if policy.notifying() else
+              f"writes WARNING: open on {' '.join(opened)} and notify: none: any write goes and nobody is told (the "
+              "audit log only)")
+    for name, unknown in policy.UNKNOWN_RULE_ROLES.items():   # loaded only while a plugin is left out
+        print(f"writes WARNING: targets.{name}.writes names role {' '.join(sorted(unknown))}, which nothing has (a "
+              "left-out plugin may add it; else a typo, refused once nothing is left out)")
+    for line in secrets.source_check(env):
+        print(line)
+    conns = {}
+    for name in ts:
+        # it reads its own credentials (per box, say): none connected first
+        if policy.TARGETS[name].probe_fn:
+            conns[name] = None
+            continue
+        try:
+            conns[name] = ts[name]
+        except secrets.SecretUnavailable as e:
+            conns[name] = e
+    for name, c in conns.items():
+        if c is not None and not isinstance(c, Exception) and getattr(c[3], "hl_insecure", False):
+            print(f"{name:5} WARNING: {c[3].hl_override}=1, its certificate is NOT verified")
+    for name, c in conns.items():
+        if isinstance(c, Exception):
+            print(f"{name:5} error: {c}")
+            continue
+        if policy.TARGETS[name].probe_fn:
+            got = policy.TARGETS[name].probe_fn(env)   # a line, or a list of them (one per box, say)
+            for line in (got if isinstance(got, list) else [got]):
+                print(f"{name:5} {line}")
+            continue
+        m, p = policy.TARGETS[name].probe
+        try:
+            status, _ = http.rest(*c, m, p, None)
+            print(f"{name:5} {'ok' if status < 400 else f'HTTP {status}'}")
+        except Exception as e:
+            print(f"{name:5} error: {e}")
+    for fn in policy.PLUGINS.check_lines:
+        try:   # a plugin's own line: its fault is its line, never check's
+            got = fn(env, ts)
+        except (Exception, SystemExit) as e:
+            got = f"plugin check line error: {type(e).__name__}: {policy._clean(e)[:200]}"
+        for line in (got if isinstance(got, list) else [got]):
+            print(line)
+    for name, why in policy.PLUGINS.left_out.items():
+        print(f"plugin {name}: left out, {why}")
+    for kind, text in certs.cert_statuses(env, time.time()):
+        print(f"cert  {text}")
+
+
+def slack_flush():
+    """labgate-api --slack-flush, run every minute by labgate-slack.timer as labgate-api: summaries of ended windows, then the
+    spooled posts, oldest first, marked late. Slack unreachable: stop and keep them all, however long that lasts.
+    A post Slack itself refuses (it's up) is skipped for now and dropped after 10 refusals, logged."""
+    policy._notifier().flush()
+    certs.cert_flush()
+    return 0
+
+# Fixed actions: what labgate-api does by itself, from an actions timer (run as the gateway user, restricted, with the
+# caller role), each in fixed code with its own check against the service's API, and no model anywhere in them. The
+# core ships none (and no timer): a plugin adds rows (api.action). (target, command, at most every N seconds): run
+# when that target is enabled on this instance, each row once its interval has passed (gateway's ACTIONS_STATE), so
+# a gateway with no plugin actions runs none and reads no secret. A credential from the secret-refs file comes from
+# the boot fetch's copy: no row runs a secret source.
+ACTIONS_SLACK = 30   # seconds early a row may run: the timer's own jitter must not skip a tick
+
+
+def run_actions(ts):
+    """labgate-api --actions: each ACTIONS row whose target is enabled and whose interval has passed since it last ran, in order;
+    one JSON line of their answers. A row's last start is kept in gateway.ACTIONS_STATE (unreadable: every row is due,
+    so a lost file costs one extra run, never a skipped one). Exit 1 when any answered 400 or more. A credential that
+    can't be read refuses that row (fail closed, posted); the other rows still run."""
+    if os.environ.get("SSH_CONNECTION"):   # a client runs the commands themselves, not this
+        policy.refuse("actions-timer", f"{gateway.PROG}: --actions is for the actions timer only")
+    try:
+        with open(gateway.ACTIONS_STATE) as f:
+            last = json.load(f)
+        last = last if isinstance(last, dict) else {}
+    except (OSError, ValueError):
+        last = {}
+    rc, out, now = 0, {}, time.time()
+    rows = []
+    for target, word, every in policy.PLUGINS.actions:   # the plugins' rows (api.action), in order
+        if not callable(every):
+            rows.append((target, word, f"{target} {word}", every, None))
+        elif target in ts:
+            try:   # one row per key; a plugin's bad file stops its own rows, never another plugin's
+                rows += [(target, word, key, secs, prepare) for key, secs, prepare in every()]
+            except SystemExit as e:
+                out[target], rc = {"error": policy.exit_text(e)[:300]}, 1
+            except Exception as e:   # a plugin's bug stops its rows alone
+                out[target], rc = {"error": type(e).__name__}, 1
+    for target, word, key, every, prepare in rows:
+        prev = last.get(key)
+        if target not in ts or (isinstance(prev, (int, float)) and 0 <= now - prev < every - ACTIONS_SLACK):
+            continue
+        last[key] = now   # before it runs: a row that's refused or fails (it fails alone) still waits its interval
+        try:
+            os.makedirs(gateway.STATE_DIR, mode=0o700, exist_ok=True)
+            with open(os.open(gateway.ACTIONS_STATE + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                json.dump(last, f)
+            os.replace(gateway.ACTIONS_STATE + ".new", gateway.ACTIONS_STATE)
+        except OSError:
+            pass   # runs anyway: more often than its interval, never less
+        try:   # one row's refusal or failure (posted, logged) ends that row, not the run: the next box still runs
+            if prepare:   # its refusal too: a failed row, not the run's exit 3
+                prepare()
+            status, res = policy.TARGETS[target].commands[word](word, ts)
+        except SystemExit as e:
+            status, res = 500, {"error": policy.exit_text(e)[:300]}
+        except Exception as e:   # a bug in one row's command: that row fails, the next still runs
+            status, res = 500, {"error": type(e).__name__}
+        out[key] = res
+        rc |= status >= 400
+    policy.audit("call", target="actions", status=f"done:{len(out)}")
+    print(json.dumps(out, separators=(",", ":")))
+    return int(rc)
+
+
+# The plugins (labgate.plugins): lib/plugins/*.py beside labgate-api, root 0644 in a root 0755
+# directory, loaded at this module's import, once the core's targets are in. A plugin imports the core's
+# modules (never this one). Each adds its targets (after the core's, in plugin
+# name order), refusal reasons, notification kinds, actions, check lines and settings. A plugin that can't be used is
+# left out alone: the core and the other plugins keep working, a call to its
+# target or role is refused naming it (plugin_refused), check lists it and it's posted once (plugins_report).
+# The plugins first, with every name labgate.yaml's targets: and the core take (a writes: rule may name a
+# plugin's role, so the roles are known before the targets are made). Then the core's device targets: one per
+# labgate.yaml targets: entry, in file order, each made by its type's module under the name the file gives it; then
+# the plugins' targets after them.
+policy.PLUGINS = plugins.load(gateway.PLUGIN_DIR, gateway.OWNER, None,
+                       {"target": set(gateway.CFG.targets) | gateway.VERBS,
+                        "role": policy.ROLES, "group kind": set(policy.GROUP_ICONS)})
+policy.ROLES |= set(policy.PLUGINS.roles)
+TYPE_MODULES = typemap.TYPE_MODULES
+for _name, _t in gateway.CFG.targets.items():
+    try:
+        policy.TARGETS[_name] = TYPE_MODULES[_t.type].make(_t)
+    except writes.RuleError as e:   # writes: names a preset its module hasn't, or a role this gateway hasn't
+        gateway.CONFIG_ERROR = gateway.CONFIG_ERROR or f"{gateway.CONFIG_FILE}:{e.line}: {e}"
+policy.TARGETS.update(policy.PLUGINS.targets)
+policy.SECURITY_REFUSALS |= policy.PLUGINS.refusals
+policy.GROUP_ICONS.update(policy.PLUGINS.group_kinds)
+policy.TIMER_KINDS |= policy.PLUGINS.timer_kinds
+# the plugins' own settings, now they've said which they take; a left-out one's are skipped
+if not gateway.CONFIG_ERROR:
+    try:
+        gateway.CFG.add_plugins(policy.PLUGINS.config_keys, skip=set(policy.PLUGINS.left_out),
+                                skip_all="*" in policy.PLUGINS.left_out)
+    except config.ConfigError as e:
+        gateway.CONFIG_ERROR = str(e)
+
+
+def main(argv):
+    """One run's dispatch (_main): its exit code. A refusal (policy.Refused, exit 3, or 2 for usage) prints its
+    message to stderr here, once, as it ends the run."""
+    try:
+        return _main(argv)
+    except SystemExit as e:   # by attribute, not class: the tests' labgatecore loads a fresh copy of the modules
+        if isinstance(getattr(e, "message", None), str):
+            with contextlib.suppress(OSError):   # a dropped ssh session (BrokenPipeError) mustn't replace the exit
+                print(e.message, file=sys.stderr)
+        raise
+
+
+def _main(argv):
+    if argv[:1] == ["init"] and not gateway.restricted():   # on the gateway, before any labgate.yaml
+        return setup.init(argv[1:])
+    if gateway.CONFIG_ERROR:   # labgate.yaml can't be used: every call refused, first, naming the file and line
+        policy.refuse("bad-config", f"{gateway.PROG}: {gateway.CONFIG_ERROR}")
+    if "|" in (gateway.role() or ""):   # HL_ROLE and LABGATE_ROLE differ: neither is taken, restricted or not
+        policy.refuse("unknown-role", f"{gateway.PROG}: role {policy._clean(gateway.role())[:20]} isn't one "
+                                      f"{gateway.PROG} knows")
+    if gateway.restricted() and gateway.role() not in policy.ROLES:   # fail closed, first
+        # A role a left-out plugin asked for: refused naming it. A role nobody claimed: unknown-role, unless a plugin
+        # whose register never ran (or an unreadable directory) is left out, when it may be one that plugin would have
+        # added (a role its register adds, when the plugin fails on import): refused naming the left-out plugins.
+        # Every role refusal is posted, whichever reason (a stray or forged key's probe), unlike a target's left-out
+        # refusal. Never run as the caller role.
+        if gateway.role() in policy.PLUGINS.role_claims or policy.PLUGINS.blind:
+            policy.plugin_refused(gateway.role(""), post=True)
+        policy.refuse("unknown-role",
+                      f"{gateway.PROG}: role {policy._clean(gateway.role(''))[:20]} isn't one {gateway.PROG} knows")
+    # init and allow: an admin on the gateway only, never from an SSH key (admin's and a
+    # plugin role's included, before its prefix), before anything else they'd read
+    if argv[:1] in (["init"], ["allow"]):
+        if gateway.restricted():
+            policy.refuse("setup-not-local", f"{gateway.PROG}: {argv[0]} is for an admin on the gateway itself, "
+                                             "not over ssh")
+        return setup.allow(argv[1:])
+    # --fetch-secrets is the boot fetch's: through labgate-ssh, as the first word, refused before the option loop and
+    # whatever comes after it (an option without a value, --help, --box, --slack-flush), after only the role checks
+    # above (refusals too). A later first word (`--raw --fetch-secrets`) is refused
+    # the same below, once the options are parsed.
+    if argv[:1] == ["--fetch-secrets"] and gateway.restricted():
+        policy.refuse("fetch-secrets-restricted", f"{gateway.PROG}: --fetch-secrets is for the boot fetch only")
+    # A plugin's role (labgate.plugins.Role): through labgate-ssh its prefix goes first (`rollback 110` from a role
+    # with prefix vm is `vm rollback 110`), so its words are parsed as any call's
+    role = policy.PLUGINS.roles.get(gateway.role())
+    if role is not None and role.prefix and gateway.restricted():
+        argv = [role.prefix] + list(argv)
+    if argv[:1] != ["--fetch-secrets"]:   # the fetch posts nothing before its reads: no Slack thread while sources run
+        policy.plugins_report()
+    target_opts = {o: (n, fn) for n, t in policy.TARGETS.items() for o, fn in t.options.items()}   # a plugin target's --box, say
+    opts = {"--jq": None, "--max": str(gateway.DEFAULT_MAX), **{o: None for o in target_opts}}
+    raw, args, i, given = False, [], 0, set()
+    ended = len(argv)   # where the options ended: at a -- the loop took as one (not an option's value), else the end
+    while i < len(argv):
+        a = argv[i]
+        if a in opts:
+            if i + 1 >= len(argv) or (a == "--max" and not argv[i + 1].isdigit()):
+                policy.audit("refused", target=a, reason="usage")
+                print(f"{gateway.PROG}: {a} needs a value" + (" (a number)" if a == "--max" else ""), file=sys.stderr)
+                print(usage(), file=sys.stderr); return 2
+            opts[a] = argv[i + 1]; given.add(a); i += 2; continue
+        if a == "--":   # the end of the options: what follows is words, so a path may start with - (--jq)
+            args += argv[i + 1:]
+            ended = i
+            break
+        if a == "--raw":
+            raw = True
+        elif a in ("-h", "--help"):
+            print(usage()); return 0
+        else:
+            args.append(a)
+        i += 1
+    refuse_bad_jq(opts["--jq"])   # before anything is read or sent; posted, so it never hides a later refusal
+    # The plugins' roles, before anything reads secrets.env: a role with a prefix runs its commands and nothing else;
+    # then another role's prefix is that role's alone (`vm …` from the caller role: vm-role); then a role without one
+    # runs its commands or a REST call to its plugin's own targets, nothing else
+    if role is not None and role.prefix:
+        return _role_call(role, args, argv, opts, raw)
+    for name, r in policy.PLUGINS.roles.items():
+        if r.prefix and args[:1] == [r.prefix] and gateway.role() != name:
+            policy.refuse(f"{name}-role", f"{gateway.PROG}: {r.prefix} is only for the {name} key")
+    # help [--json] and classify (labgate.help): what this role may run, and the gateway's verdict on a call,
+    # nothing sent; a plugin role's too (its own targets' call), unless its Role has help=False. A role with a prefix
+    # never gets here: its one command took the call above (`vm help` is that role's own).
+    # The enabled targets read secrets.env (HL_TARGETS, a key a target needs), never a credential; a Role with
+    # reads_secrets=False gets them from the instance's default alone.
+    if args[:1] in (["help"], ["classify"]):
+        if gateway.restricted() and "--slack-flush" in argv:   # refused wherever it is through labgate-ssh, here too
+            policy.refuse("slack-flush-restricted", f"{gateway.PROG}: --slack-flush is for the gateway's timer only")
+        names = policy.enabled_targets(secrets.load_env() if role is None or role.reads_secrets else {})
+        # the whole document unless --max was given (a client parsing it can't use a cut one)
+        limit = int(opts["--max"]) if "--max" in given else 0
+        who = (gateway.role() if role is not None else gateway.role("") if gateway.restricted()
+               else gateway.CALLER_ROLE, role)   # the role this run's calls are judged as
+        return emit(*helpdoc.answer(args, names, who, opts["--jq"]), opts["--jq"], limit, raw)
+    if role is not None:
+        done = _role_call(role, args, argv, opts, raw)
+        if done is not None:
+            return done
+    # Through labgate-ssh refused wherever it is, after -- too (the safe direction); on the gateway itself only as an
+    # option, before --: `labgate-api pve GET -- --slack-flush` sends that path
+    # (`--jq -- --slack-flush`: that -- is --jq's value, so the flush, as before)
+    if "--slack-flush" in (argv if gateway.restricted() else argv[:ended]):
+        if gateway.restricted():   # only labgate-slack.timer, never a client
+            policy.refuse("slack-flush-restricted", f"{gateway.PROG}: --slack-flush is for the gateway's timer only")
+        return slack_flush()
+    for o, (name, fn) in target_opts.items():   # each once a run, None when not given: it checks and sets its target's
+        try:   # its refusal (SystemExit) stands; a bug in it stops only calls to its own target
+            fn(opts[o], args)
+        except Exception as e:
+            if args[:1] == [name]:
+                policy.refuse("plugin-error",
+                              f"{gateway.PROG}: {name}'s {o} option failed ({type(e).__name__}; refused, nothing sent)",
+                       name)
+    if args[:1] == ["--fetch-secrets"]:   # the boot fetch only
+        # through labgate-ssh refused with anything else too, before the usage check (`--raw --fetch-secrets` must
+        # be posted, not refused usage); a later word (a search query) is only a word
+        if gateway.restricted():
+            policy.refuse("fetch-secrets-restricted",
+                          f"{gateway.PROG}: --fetch-secrets is for the boot fetch only")
+        if argv != ["--fetch-secrets"]:
+            policy.refuse("usage", f"{gateway.PROG}: --fetch-secrets takes nothing else")
+        return secrets.fetch_secrets()
+    if args[:1] == ["setkey"] and len(args) == 2:
+        return keys.setkey(args[1])
+    if args[:1] == ["delkey"] and len(args) == 2:
+        return keys.delkey(args[1])
+    env = secrets.load_env()
+    ts = targets.connections(env)
+    if args == ["--actions"]:
+        return run_actions(ts)
+    if args[:1] == ["check"]:
+        policy.announce_admin("check")
+        check(env, ts)
+        policy.audit("call", target="check", status="done"); return 0
+    if args and args[0] not in policy.TARGETS and policy.plugin_claim(args[0]):   # maybe a left-out plugin's target
+        policy.plugin_refused(args[0])
+    if args and args[0] in policy.TARGETS and args[0] not in ts:
+        policy.refuse_disabled(args[0], env)
+    if args and args[0] in ts and policy.TARGETS[args[0]].precheck:   # e.g. a mailbox's own verbs
+        policy.TARGETS[args[0]].precheck(args)
+    if len(args) == 2 and args[0] in ts and args[1] in policy.TARGETS[args[0]].commands:   # udm backup, udm backups
+        targets.connect(ts, args[0])
+        return emit(*policy.TARGETS[args[0]].commands[args[1]](args[1], ts), opts["--jq"], int(opts["--max"]), raw)
+    if len(args) < 3 or args[0] not in ts:
+        # Only a short word as target=: a token pasted in the wrong place mustn't land in the journal
+        first = args[0] if args else ""
+        policy.audit("refused", target=first if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,15}", first) else "?",
+                     reason="usage")
+        print(usage(), file=sys.stderr); return 2
+
+    target, method, path = args[0], args[1], args[2]
+    if len(args) > 3 and policy.TARGETS[target].methods.get(method.lower()):   # hass ws, a plugin's verbs: one argument
+        policy.refuse("usage", f"{gateway.PROG}: {target} {method.lower()} takes one argument (quote it: "
+                        f"\"{target} {method.lower()} '…'\" over ssh)", target)
+    # help --json's access.methods: nothing else is sent, on any target, before its body is read or its own
+    # gate asked; a security refusal (posted), as an odd method on a read-only or rules target was before
+    if not policy.TARGETS[target].methods.get(method.lower()) and method.upper() not in writes.METHODS:
+        policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {policy._clean(method)[:20]} isn't a method "
+                                     f"{gateway.PROG} sends, only {', '.join(writes.METHODS)} (refused, nothing sent)",
+                      target)
+    body = None
+    if len(args) > 3:
+        src = args[3]
+        try:
+            if src in ("@-", "@/dev/stdin"):
+                body = json.load(sys.stdin)
+            elif src.startswith("@"):
+                # Through labgate-ssh a body must not come from a file on the gateway: it could be the secrets.
+                if gateway.restricted():
+                    policy.refuse("file-body", f"{gateway.PROG}: @file bodies are disabled here; pipe the JSON "
+                                               "and use @-")
+                body = json.load(open(src[1:]))
+            else:
+                body = json.loads(src)
+        except json.JSONDecodeError:
+            policy.refuse("bad-body", f"{gateway.PROG}: body is not valid JSON")
+
+    gate = policy.TARGETS[target].allowed   # on the path as it's sent (main adds a leading / below)
+    sent = path if path.startswith("/") else "/" + path
+    why = gate and not policy.TARGETS[target].methods.get(method.lower()) and gate(method.upper(), sent, body)
+    if why:   # before its credentials: a refused call reads none
+        policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, nothing sent)", target)
+    if not policy.TARGETS[target].methods.get(method.lower()):   # labgate.yaml's writes:, before its credentials
+        policy.check_write(target, method, sent, body)
+    elif method.lower() == "ws" and policy.TARGETS[target].ws_read:   # hass ws: its message (hass_ws_call checks again,
+        try:   # and refuses one that isn't JSON)
+            policy.check_write(target, "WS", "", msg=json.loads(path))
+        except json.JSONDecodeError:
+            pass
+    # its credentials first (the boot fetch's copy for a secret-refs key): a failure refuses before anything is sent
+    conn = targets.connect(ts, target)
+    owner = policy.TARGETS[target].owner
+    why = owner and not policy.TARGETS[target].methods.get(method.lower()) and owner(conn, method.upper(), sent, body)
+    if why:   # e.g. a plugin target's own check: its own read went, the call itself didn't
+        policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, the edit wasn't sent)", target)
+    special = policy.TARGETS[target].methods.get(method.lower())   # hass ws
+    if special:
+        status, out = special(env, path)
+    else:
+        if not path.startswith("/"):
+            path = "/" + path
+        logged = (target, method.upper(), policy.path_only(path))
+        policy.announce_call(*logged)
+        with policy.no_hangup():
+            try:
+                status, out = http.rest(*ts[target], method, path, body)
+            except Exception as e:
+                policy.audit("call", *logged, status=f"error:{type(e).__name__}")
+                sys.exit(f"{gateway.PROG}: {type(e).__name__}: {e}")
+            policy.audit("call", *logged, status=status)
+    return emit(status, out, opts["--jq"], int(opts["--max"]), raw)
+
+
+def _role_call(role, args, argv, opts, raw):
+    """A plugin role's call (labgate.plugins.Role): one of its commands (its exit code), None for a REST call to one
+    of its plugin's own targets (main goes on with it), else refused (role.only). Its targets must still be a
+    plugin's: never a labgate.yaml target of that name (refused at load, gateway; checked here in case the plugin
+    directory couldn't be listed then)."""
+    if args[:1] and args[0] in role.commands:
+        return emit(*role.commands[args[0]](args, argv), opts["--jq"], int(opts["--max"]), raw)
+    if len(args) >= 3 and args[0] in role.targets and args[0] in policy.PLUGINS.targets \
+            and args[0] not in gateway.CFG.targets:
+        return None
+    policy.refuse(*role.only)
+
+
+def usage():
+    """The usage text (this module's docstring), naming the program as it was run: labgate-api's exactly as written."""
+    if gateway.PROG == "labgate-api":
+        return __doc__
+    grow = len(gateway.PROG) - len("labgate-api")
+
+    def line(m):   # the name in place of labgate-api, a usage line's # comment kept in its column where its padding allows
+        text = f"{m.group(1)}{gateway.PROG}{m.group(2)}"
+        pad = re.search(r"( +)(# .*)$", text)
+        if pad and len(pad.group(1)) > 1:
+            text = text[:pad.start()] + " " * max(1, len(pad.group(1)) - grow) + pad.group(2)
+        return text
+    return re.sub(r"(?m)^( *)labgate-api(:? .*)$", line, __doc__)
+
+
+def run(argv):
+    """labgate-api's whole run (the entry's): main(argv)'s exit code. The program's name in messages is gateway.PROG, which the
+    entry sets from its argv[0] (labgate-api, or a link's name)."""
+    try:
+        return main(argv)
+    except BaseException as e:
+        # Anything that ends the run before a line was written (bad options, secrets.env mode, a bad url…)
+        # is still logged, so no run through labgate-ssh goes unrecorded (usage errors log refused/usage in main; --help
+        # and a clean exit stay unlogged).
+        if not policy._LOGGED and not (isinstance(e, SystemExit) and e.code in (0, None)):
+            policy.audit("refused", reason=f"error:{type(e).__name__}")
+        raise
+

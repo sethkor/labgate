@@ -1,0 +1,48 @@
+name: Integration request
+description: Ask for a new target (a device or service the gateway should front)
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Integrations land one at a time, each tested and documented before the next, so a request may wait.
+        Sponsoring doesn't change the order. Don't paste credentials, addresses or anything else from your network.
+  - type: input
+    id: product
+    attributes:
+      label: Device or service
+      placeholder: "Product name and model, software version"
+    validations:
+      required: true
+  - type: input
+    id: api-docs
+    attributes:
+      label: API documentation
+      description: A link to the vendor's API docs, or the community's if there are none
+    validations:
+      required: true
+  - type: dropdown
+    id: auth
+    attributes:
+      label: How the API authenticates
+      options:
+        - API key or token
+        - Username and password (session login)
+        - OAuth
+        - Client certificate
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: calls
+    attributes:
+      label: What an agent should be able to do
+      description: The reads and writes you need, and which of them should be refused. Writes are posted to Slack before they run.
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Testing
+      options:
+        - label: I have this device and can test a pre-release build against it

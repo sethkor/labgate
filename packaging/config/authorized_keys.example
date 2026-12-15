@@ -1,0 +1,19 @@
+# /etc/ssh/authorized_keys/labgate: who may call the gateway, and as which role. install.sh --keys FILE checks every
+# line before installing it: `restrict`, command="/usr/local/bin/labgate-ssh <role>" and from= are required;
+# only the admin role may add `pty` (setkey prompts for the key), and the only others allowed are expiry-time= and
+# verify-required. restrict first, each option once, and no backslash in a value. Public keys only: these aren't
+# secrets.
+#
+# from= is the agent machine's own address (or its subnet), so a stolen key is useless elsewhere. Addresses and
+# networks only (192.0.2.10, 192.0.2.0/24, 2001:db8::/48), negated ones too: install.sh refuses a host name or a
+# pattern (* or ?) always, since sshd can match those against the client's reverse DNS name. A network wider than
+# a /8 (IPv4) or /16 (IPv6), or over an IPv6 prefix that holds IPv4 addresses (6to4, Teredo, NAT64) and wider than
+# a /8 of those, counts as no from= at all, which install.sh refuses unless --allow-any-source. Negated entries
+# (!addr) only take addresses away, and a from= needs one that isn't negated. No leading zeros (010 is octal to
+# sshd). That check catches mistakes; it doesn't make from= narrow: that's yours. The addresses here are
+# documentation ones (RFC 5737): use yours.
+#
+# The agent's key: API calls only (role agent: gateway.caller_role in labgate.yaml)
+restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" ssh-ed25519 <the agent's public key> agent@example
+# Your own admin key, kept off the agent machine: also setkey and delkey (ssh -t), see docs/admin-keys.md
+restrict,pty,from="192.0.2.20",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 <your admin public key> admin@example

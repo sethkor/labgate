@@ -1,0 +1,16 @@
+# labgate: Slack summaries of grouped security events, and posts held back by a Slack or internet outage.
+# Installed by install.sh. Runs as the service user (its secrets and state are under its home).
+[Unit]
+Description=labgate: Slack summaries and late posts
+
+[Service]
+Type=oneshot
+User=labgate
+Group=labgate
+ExecStart=/usr/local/bin/labgate-api --slack-flush
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/labgate
+PrivateTmp=yes
+TimeoutStartSec=120

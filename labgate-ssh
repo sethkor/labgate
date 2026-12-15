@@ -1,0 +1,69 @@
+#!/usr/bin/python3 -I
+"""Forced command for SSH logins to the gateway: runs labgate-api with the client's arguments, nothing else.
+
+install.sh puts it in /etc/labgate and links /usr/local/bin/labgate-ssh to it. Every key in the gateway user's
+authorized_keys names it with the key's role, and install.sh refuses a key without restrict, a role or from=
+(packaging/config/authorized_keys.example):
+  restrict,from="<agent address>",command="/usr/local/bin/labgate-ssh agent" ...      # API calls only
+  restrict,pty,from="<admin address>",command="/usr/local/bin/labgate-ssh admin" ...  # also setkey (ssh -t), delkey
+(from= takes addresses and networks only: install.sh refuses a host name or a pattern there.)
+
+Clients run e.g.  ssh gw proxmox-ve GET /version --jq .version
+(a leading "labgate-api" is accepted and dropped). No shell is ever started.
+"""
+import os, shlex, sys
+
+HL = "/usr/local/bin/labgate-api"
+role = sys.argv[1] if len(sys.argv) > 1 else ""   # no role on the key's line: labgate-api refuses it (unknown-role)
+# labgate-api's test-only audit file, under both its names: never from a client
+os.environ.pop("HL_AUDIT_FILE", None)
+os.environ.pop("LABGATE_AUDIT_FILE", None)
+# Both names (LABGATE_* are the public ones, HL_* the older ones), the same value in each, so a client's own
+# LABGATE_ROLE can never differ from or stand in for the key's role
+for _prefix in ("HL", "LABGATE"):
+    os.environ[f"{_prefix}_RESTRICTED"] = "1"
+    os.environ[f"{_prefix}_ROLE"] = role   # labgate-api checks setkey again itself, and refuses a role it doesn't know
+
+
+# Exit codes as labgate-api's (labgate.policy): 3 refused, nothing sent; 2 for a usage reason (the set from
+# labgate-api, which has it from its lib; this one if it can't be loaded or is older: install.sh's swap)
+USAGE_REASONS = frozenset({"unparsable"})
+
+
+def refused(reason, message):
+    """Log the refusal with labgate-api's audit logger (one format, one sequence), then print the message and exit 3
+    (2 for usage)."""
+    usage = USAGE_REASONS
+    try:
+        import importlib.machinery, importlib.util
+        loader = importlib.machinery.SourceFileLoader("hl_audit", HL)
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("hl_audit", loader))
+        loader.exec_module(mod)
+        usage = getattr(mod, "USAGE_REASONS", None) or USAGE_REASONS
+        mod.post_refusal(reason, mod.audit("refused", reason=reason))   # setkey/delkey from a non-admin key post
+    except Exception:
+        pass
+    try:   # a dropped ssh session (BrokenPipeError) mustn't replace the exit code
+        print(message, file=sys.stderr)
+    except OSError:
+        pass
+    sys.exit(2 if reason in usage else 3)
+
+
+try:
+    args = shlex.split(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+except ValueError as e:
+    refused("unparsable", f"labgate-ssh: can't parse command: {e}")
+if args[:1] == ["labgate-api"]:
+    args = args[1:]
+if not args:
+    args = ["--help"]
+# A plugin role's prefix (a role whose key runs `<verb> <arg>` as `labgate-api <prefix> <verb> <arg>`) is the core's
+# to add (labgate.plugins.Role), as is what each role may run.
+# Anywhere, not just first: labgate-api strips options (--raw, --jq F, --max N) before it looks for setkey/delkey.
+# So any argument that is exactly setkey or delkey is refused for non-admin, even as a path or after --; harmless.
+# "--" (the end of labgate-api's options) is passed through as any word is.
+for cmd in ("setkey", "delkey"):
+    if cmd in args and role != "admin":
+        refused(f"{cmd}-not-admin", f"labgate-ssh: {cmd} is only allowed from the admin key")
+os.execv(HL, ["labgate-api"] + args)

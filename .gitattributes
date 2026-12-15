@@ -1,0 +1,4 @@
+# No export-ignore here: GitHub's own tarball of the repository honours it too, and OpenSSF Scorecard reads the
+# repository through that tarball, so it would see no workflows or dependabot.yml. The release tarball leaves CI and
+# tests out with pathspecs instead (release.yml, the build step).
+*.sh text eol=lf

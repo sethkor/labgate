@@ -1,0 +1,463 @@
+# Checks for every pull request and every push to main, and again for each release (release.yml, workflow_call). No
+# secrets, a read-only token: pull requests from forks run here too, so nothing in this file may need more (never
+# pull_request_target). GitHub-hosted runners, except that a
+# private copy may send the jobs that need neither a container nor Docker (shellcheck, site-data, Python 3.13) to its
+# own runners by setting the repository variable CI_RUNS_ON to their labels as JSON, e.g.
+# ["self-hosted","linux","x64"]: runners that are ephemeral, unprivileged and cut off from the private network, since
+# every pull request's own code runs there, with shellcheck, git, curl, gpg and python3 3.13 with its venv module, and
+# HTTPS to PyPI and S3. A public repository must have no self-hosted runner at all (a fork's pull request can name one
+# itself), so no variable either. Those runners' shellcheck may be newer than GitHub's, so it may warn where GitHub's
+# doesn't.
+# Actions are pinned by full commit SHA (Dependabot keeps them current).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:   # release.yml runs these again on the commit it releases
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run; a run on main isn't cancelled while it runs (only the newest
+# one waits). A release's checks have a group of their own (in a called workflow github.workflow is the caller's,
+# Release), so a push to main can't cancel them
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  shellcheck:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: bash -n and shellcheck every shell script
+        run: |
+          mapfile -t scripts < <(git ls-files '*.sh')
+          printf '%s\n' "${scripts[@]}"
+          for s in "${scripts[@]}"; do bash -n "$s"; done
+          shellcheck --version
+          shellcheck "${scripts[@]}"
+      - name: shellcheck the cloud-init script
+        run: |
+          python3 - <<'PY' > "$RUNNER_TEMP/user-data.sh"
+          import re
+          text = open("packaging/cloud-init/user-data.yaml").read()
+          body = text.split("    - |\n", 1)[1]
+          print("#!/usr/bin/env bash")
+          print("\n".join(line[6:] for line in body.splitlines()))
+          PY
+          bash -n "$RUNNER_TEMP/user-data.sh"
+          shellcheck "$RUNNER_TEMP/user-data.sh"
+
+  python:
+    # The 3.13 leg on CI_RUNS_ON's runners when it's set, as Debian 13's system python3 in a venv (setup-python has no
+    # Debian builds); the 3.11 leg always on GitHub's.
+    runs-on: ${{ matrix.python == '3.13' && fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Debian 12's and 13's Python: the gateway runs on the system python3 (standard library and Debian's
+        # python3-yaml; the tests run there, in the tests job)
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: ${{ matrix.python }}
+      - name: The system python3 in a venv (a self-hosted runner)
+        if: runner.environment != 'github-hosted'
+        env:
+          WANT: ${{ matrix.python }}
+        run: |
+          have=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          [[ $have == "$WANT" ]] || { echo "::error::this runner's python3 is $have, not $WANT"; exit 1; }
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Compile every Python file
+        run: |
+          # The entry labgate-api and the wrapper labgate-ssh are Python without a .py suffix
+          mapfile -t py < <(git ls-files '*.py'; git ls-files labgate-api labgate-ssh)
+          printf '%s\n' "${py[@]}"
+          (( ${#py[@]} == 0 )) || python -m py_compile "${py[@]}"
+      - name: Lint (ruff, pinned in requirements-dev.txt)
+        run: |
+          python -m pip install --disable-pip-version-check -q -r requirements-dev.txt
+          ruff check --output-format=github .
+      - name: MCP adapter tests (a fake ssh on PATH, nothing connects) and the plugin's copy of it
+        run: |
+          cmp mcp/labgate_mcp.py plugin/server/labgate_mcp.py
+          python -I -m unittest discover -s mcp/tests -t mcp -v
+
+  tests:
+    # Every test (tests/run.sh): the gateway's suites against local HTTPS stubs (no real device), the installer's key
+    # checks and the site-data scanner's, on Debian's own python3 and python3-yaml, as the gateway runs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        debian: ["12", "13"]
+    container: debian:${{ matrix.debian }}
+    defaults:
+      run:
+        shell: bash -e {0}   # no pipefail: grep -q may close a pipe early
+    steps:
+      # git first: without it checkout downloads the archive instead of cloning
+      - name: Packages
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends git python3 python3-yaml jq openssl openssh-client \
+            ca-certificates tzdata procps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests
+        run: bash tests/run.sh
+
+  install:
+    # install.sh for real, as root, in a clean Debian 12 and 13 (no systemd in a container: the part it skips
+    # there is reload_services), twice, so the second run proves it's idempotent; once on a dedicated gateway (the
+    # default) and once with --shared-host.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        debian: ["12", "13"]
+        host: [dedicated, shared]
+    container: debian:${{ matrix.debian }}
+    defaults:
+      run:
+        shell: bash -e {0}   # no pipefail: grep -q may close a pipe early
+    steps:
+      # git first: without it checkout downloads the archive instead of cloning
+      - name: git
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install twice
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          apt-get update -q && apt-get install -y -q --no-install-recommends openssh-client
+          ssh-keygen -q -t ed25519 -N "" -C ci -f /tmp/k
+          echo "restrict,from=\"192.0.2.10\",command=\"/usr/local/bin/labgate-ssh agent\" $(cut -d' ' -f1,2 /tmp/k.pub) ci" > /tmp/keys
+          args=(--keys /tmp/keys)
+          if [ "$HOST" = shared ]; then args+=(--shared-host); fi
+          ./install.sh "${args[@]}"
+          ./install.sh "${args[@]}" | tee /tmp/second
+          grep -q 'sshd_config.d/50-labgate.conf unchanged' /tmp/second
+          if grep -q '^labgate-install: wrote' /tmp/second; then echo "the second run changed something" >&2; exit 1; fi
+      - name: Check the result
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          sshd -t
+          id labgate
+          test "$(stat -c '%a %U:%G' /etc/labgate)" = "755 root:root"
+          test "$(stat -c '%a %U:%G' /etc/labgate/lib/plugins)" = "755 root:root"
+          test "$(stat -c '%a %U:%G' /etc/labgate/lib/labgate)" = "755 root:root"
+          test "$(stat -c '%a %U:%G' /etc/labgate/lib/labgate/cli.py)" = "644 root:root"
+          test "$(stat -c '%a %U:%G' /etc/labgate/labgate-api)" = "755 root:root"
+          test "$(stat -c '%a %U:%G' /etc/labgate/labgate-ssh)" = "755 root:root"
+          test "$(readlink /usr/local/bin/labgate-api)" = /etc/labgate/labgate-api
+          test "$(stat -c '%a %U:%G' /etc/labgate/labgate.yaml)" = "644 root:root"
+          cmp /etc/labgate/labgate.yaml packaging/config/labgate.yaml.example
+          test ! -e /etc/labgate/labgate.env
+          test "$(stat -c '%a %U:%G' /var/lib/labgate/.config/labgate)" = "700 labgate:labgate"
+          test "$(stat -c '%a %U:%G' /var/lib/labgate/.config/labgate/secrets.env)" = "600 labgate:labgate"
+          test "$(stat -c '%a %U:%G' /var/lib/labgate/.local/state/labgate)" = "700 labgate:labgate"
+          test "$(stat -c '%a %U:%G' /etc/ssh/authorized_keys/labgate)" = "644 root:root"
+          test -z "$(find /etc/labgate -name __pycache__)"
+          T="sshd -T -C host=client,addr=192.0.2.10"
+          $T,user=labgate | grep -qx 'disableforwarding yes'
+          $T,user=labgate | grep -qx 'permituserrc no'
+          $T,user=labgate | grep -qx 'maxauthtries 3'
+          # labgate leaves UseDNS to the site (from= is addresses only, so a reverse name can't widen a key)
+          if grep -qi usedns /etc/ssh/sshd_config.d/50-labgate.conf; then echo 'the drop-in sets UseDNS' >&2; exit 1; fi
+          if [ "$HOST" = dedicated ]; then
+            $T,user=someone | grep -qx 'allowusers labgate'
+            $T,user=someone | grep -qx 'maxauthtries 3'
+            sshd -T | grep -qx 'logingracetime 20'
+            sshd -T | grep -qx 'maxstartups 5:50:20'
+          else
+            # --shared-host: other users keep sshd's defaults, and may log in
+            if $T,user=someone | grep -q '^allowusers'; then echo 'AllowUsers set on a shared host' >&2; exit 1; fi
+            $T,user=someone | grep -qx 'maxauthtries 6'
+            sshd -T | grep -qx 'logingracetime 120'
+            sshd -T | grep -qx 'maxstartups 10:30:100'
+          fi
+      - name: The installed gateway answers through its forced command
+        run: |
+          # As sshd would run the key's command: labgate-ssh agent, as the gateway user, the words in
+          # SSH_ORIGINAL_COMMAND. The example config's one target is read-only and unreachable here.
+          call() { env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/var/lib/labgate SSH_CONNECTION="192.0.2.10 5 192.0.2.2 22" \
+                   SSH_ORIGINAL_COMMAND="$1" /usr/sbin/runuser -u labgate -- /usr/local/bin/labgate-ssh agent; }
+          call help | tee /tmp/help
+          grep -q '^unifi-network: UniFi Network' /tmp/help
+          call 'help --json' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["format"] == "labgate-help" and d["gateway"]["program"] == "labgate-api" and d["role"] == "agent", d'
+          call 'classify unifi-network POST /proxy/network/api/s/default/cmd/devmgr' | tee /tmp/classify
+          grep -q '"allowed":false' /tmp/classify
+          rc=0; call 'setkey X' 2>/tmp/err || rc=$?
+          test "$rc" = 3 && grep -q 'only allowed from the admin key' /tmp/err
+          rc=0; call 'unifi-network PUT /x' 2>/tmp/err || rc=$?
+          test "$rc" = 3 && grep -q 'read-only' /tmp/err
+      - name: Refuses from= host names and patterns, even with --allow-any-source
+        run: |
+          # A from= entry sshd could match against the client's reverse DNS name: a pattern or a host name
+          k=$(cut -d' ' -f1,2 /tmp/k.pub)
+          for from in '1.*' 'agent.example.com' '192.0.2.1?' '*'; do
+            printf 'restrict,from="%s",command="/usr/local/bin/labgate-ssh agent" %s ci\n' "$from" "$k" > /tmp/badkeys
+            for any in "" --allow-any-source; do
+              if ./install.sh --check-keys $any --keys /tmp/badkeys > /tmp/out 2>&1; then
+                cat /tmp/out; echo "accepted from=\"$from\" $any" >&2; exit 1
+              fi
+              grep -q "isn't an address or a network" /tmp/out
+              echo "ok: refused from=\"$from\" $any"
+            done
+          done
+      - name: Refuses unsafe secrets and state paths, changing nothing
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          args=(); if [ "$HOST" = shared ]; then args+=(--shared-host); fi
+          mkdir -m 0755 /tmp/victim
+          # Owners, modes, link targets and contents of everything a bad path could reach
+          snap() { { find / -maxdepth 1 -printf '%p %m %U:%G %y %l\n'
+                     find /etc /var/lib/labgate /tmp/victim -xdev -printf '%p %m %U:%G %y %l\n'
+                     find /etc /var/lib/labgate /tmp/victim -xdev -type f -exec sha256sum {} +; } | sort; }
+          refused() {  # refused <what> <install.sh args...>: it fails, saying why, and nothing on disk changed
+            local what=$1; shift
+            snap > /tmp/before
+            if ./install.sh "${args[@]}" "$@" > /tmp/out 2>&1; then cat /tmp/out; echo "installed with $what" >&2; exit 1; fi
+            cat /tmp/out
+            grep -q 'refusing\|gateway.secrets_file\|gateway.state_dir' /tmp/out
+            snap > /tmp/after
+            diff /tmp/before /tmp/after || { echo "refused $what, but changed the above" >&2; exit 1; }
+            echo "ok: refused $what"
+          }
+          conf() { printf 'gateway: {%s}\n' "$1" > /tmp/bad.yaml; }
+          conf 'state_dir: /etc';                  refused 'state_dir /etc' --config /tmp/bad.yaml
+          refused 'state_dir /etc (dry run)' --dry-run --config /tmp/bad.yaml
+          conf 'state_dir: /';                     refused 'state_dir /' --config /tmp/bad.yaml
+          conf 'secrets_file: /secrets.env';       refused 'secrets_file /secrets.env' --config /tmp/bad.yaml
+          conf 'state_dir: ~/../../../etc';        refused 'state_dir ~/../../../etc' --config /tmp/bad.yaml
+          conf 'state_dir: /var/lib/labgate';      refused 'state_dir the home itself' --config /tmp/bad.yaml
+          conf 'secrets_file: ~/.local/state/labgate/secrets.env'; refused 'secrets_file in state_dir' --config /tmp/bad.yaml
+          # Symlinks the gateway user could plant in its own home: one on the way to a configured path, and the
+          # default state dir and secrets file swapped for links to root's files (no --config: the kept labgate.yaml)
+          ln -s /tmp/victim /var/lib/labgate/.local/state/link
+          conf 'state_dir: ~/.local/state/link/s'; refused 'a symlinked dir on the way' --config /tmp/bad.yaml
+          rm /var/lib/labgate/.local/state/link
+          mv /var/lib/labgate/.local/state/labgate /tmp/state-aside
+          ln -s /tmp/victim /var/lib/labgate/.local/state/labgate
+          refused 'a symlinked state dir'
+          rm /var/lib/labgate/.local/state/labgate; mv /tmp/state-aside /var/lib/labgate/.local/state/labgate
+          s=/var/lib/labgate/.config/labgate/secrets.env
+          : > /etc/labgate-victim; chmod 0644 /etc/labgate-victim
+          mv "$s" /tmp/secrets-aside; ln -s /etc/labgate-victim "$s"
+          refused 'a symlinked secrets file'
+          rm "$s"; ln /etc/labgate-victim "$s"
+          refused 'a hard-linked secrets file'
+          rm "$s"; mv /tmp/secrets-aside "$s"
+          mv /var/lib/labgate/.local /tmp/local-aside; ln -s /tmp/victim /var/lib/labgate/.local
+          refused 'a symlinked ~/.local'
+          rm /var/lib/labgate/.local; mv /tmp/local-aside /var/lib/labgate/.local
+          test "$(stat -c '%a %U:%G' /tmp/victim)" = "755 root:root"
+          test "$(stat -c '%a %U:%G' /etc/labgate-victim)" = "644 root:root"
+          # And the defaults, put back, still install, unchanged
+          ./install.sh "${args[@]}" | tee /tmp/again
+          if grep -q '^labgate-install: wrote' /tmp/again; then echo "the rerun changed something" >&2; exit 1; fi
+      - name: The gateway user can't turn root's writes outside its home
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          args=(); if [ "$HOST" = shared ]; then args+=(--shared-host); fi
+          h=/var/lib/labgate s=/var/lib/labgate/.config/labgate/secrets.env
+          # As the gateway user, the way install.sh runs it (as_user: its own session, no terminal, PATH alone)
+          asgw() { bash -c 'source ./install.sh; as_user "$@"' _ "$@"; }
+          # 0. What as_user leaves its child, from a shell that has a terminal (script(1)): no controlling terminal,
+          # no terminal on any descriptor, a session of its own, an environment of PATH alone, only printable
+          # ASCII, tab and newline kept of its output (C0, DEL, C1 and UTF-8's C2 9B dropped), its exit status carried
+          script -qec "bash tests/as-user-probe.sh ./install.sh labgate" /dev/null 2>&1 | tr -d '\r' | tee /tmp/probe
+          grep -q '^outer tty: /dev/' /tmp/probe
+          grep -qx 'outer tostop: tostop' /tmp/probe   # and its output still came through (no SIGTTOU stop)
+          grep -qx 'child ctty: none' /tmp/probe
+          grep -qx 'child tty_nr: 0' /tmp/probe
+          grep -qx 'child sid differs: yes' /tmp/probe
+          if grep -q 'a tty' /tmp/probe; then echo "a terminal on the child's descriptors" >&2; exit 1; fi
+          test "$(sed -n '/^--- child env$/,/^--- end env$/p' /tmp/probe | sed '1d;$d')" = "PATH=/usr/sbin:/usr/bin:/sbin:/bin"
+          grep -qx $'ctl:a\\[2Jbcde\tf' /tmp/probe
+          grep -qx 'status: 3' /tmp/probe
+          mkdir -m 0755 /etc/labgate-victim.d /tmp/victim2
+          # Everything outside the gateway user's home: owners, modes, types, link targets and file contents
+          outside() { { find / -maxdepth 1 -printf '%p %m %U:%G %y %l\n'
+                        find /etc /tmp/victim /tmp/victim2 -xdev -printf '%p %m %U:%G %y %l\n'
+                        find /etc /tmp/victim /tmp/victim2 -xdev -type f -exec sha256sum {} +; } | sort; }
+          same_outside() {  # same_outside <what>: nothing outside the home changed since /tmp/outside-before
+            outside > /tmp/outside-after
+            diff /tmp/outside-before /tmp/outside-after || { echo "$1: changed the above, outside the home" >&2; exit 1; }
+            echo "ok: $1: nothing outside the home changed"
+          }
+          # 1. A .labgate-new link where the secrets file was: the next run writes the
+          # secrets file as the gateway user, never through the link
+          asgw rm "$s"
+          asgw ln -s /etc/labgate-victim.d "$s.labgate-new"
+          outside > /tmp/outside-before
+          ./install.sh "${args[@]}" | tee /tmp/out
+          grep -q "^labgate-install: wrote $s\$" /tmp/out
+          test -z "$(ls -A /etc/labgate-victim.d)"
+          test "$(stat -c '%a %U:%G %F %h' "$s")" = "600 labgate:labgate regular file 1"
+          same_outside 'a planted secrets.env.labgate-new'
+          asgw rm "$s.labgate-new"
+          # 2. ~/.config swapped for a link to a root directory after the checks ran. own_paths, called
+          # directly so the early check can't refuse it first: root's fix_own refuses the link...
+          check_paths_skipped() { bash -c 'source ./install.sh; SECRETS_PATH=$1 STATE_PATH=$2; '"$1"'; own_paths' _ \
+            "$s" "$h/.local/state/labgate"; }
+          for target in /etc /tmp/victim2; do
+            asgw mv "$h/.config" "$h/.config.real"; asgw ln -s "$target" "$h/.config"
+            outside > /tmp/outside-before
+            if check_paths_skipped : > /tmp/out 2>&1; then cat /tmp/out; echo "own_paths passed a linked ~/.config" >&2; exit 1; fi
+            cat /tmp/out; grep -q "$h/.config is a symlink: refusing" /tmp/out
+            same_outside "the home's .config linked to $target"
+            # ...and with that check gone too, the gateway user's own install -d and create still can't reach it
+            if check_paths_skipped 'fix_own() { :; }' > /tmp/out 2>&1; then cat /tmp/out; echo "made it through a linked ~/.config" >&2; exit 1; fi
+            cat /tmp/out; grep -qE "labgate couldn't (make|create)" /tmp/out
+            same_outside "the home's .config linked to $target, without fix_own"
+            asgw rm "$h/.config"; asgw mv "$h/.config.real" "$h/.config"
+          done
+          # 3. The race itself: a gateway-user process swaps ~/.config and a link to /etc atomically (renameat2,
+          # RENAME_EXCHANGE: never missing), 0.5 s a directory, 0.2 s a link, while install.sh runs again and again.
+          # Each run must install or refuse (saying so), at least one of each, and nothing outside the home change.
+          outside > /tmp/outside-before
+          rm -f /tmp/stop-flip
+          asgw python3 -I -c '
+          import ctypes, os, time
+          libc = ctypes.CDLL(None, use_errno=True)
+          os.chdir("/var/lib/labgate")
+          os.symlink("/etc", ".config.lnk")
+          def swap():
+              if libc.renameat2(-100, b".config", -100, b".config.lnk", 2) != 0:  # AT_FDCWD, RENAME_EXCHANGE
+                  raise OSError(ctypes.get_errno(), "renameat2")
+          linked, n = False, 0
+          while not os.path.exists("/tmp/stop-flip"):
+              swap()
+              linked, n = not linked, n + 1
+              time.sleep(0.2 if linked else 0.5)
+          if linked:
+              swap()
+          os.unlink(".config.lnk")
+          print(f"flipper: {n} swaps")
+          ' > /tmp/flipper.out 2>&1 &
+          flip=$!
+          sleep 1
+          installed=0 refused=0
+          for i in $(seq 60); do
+            if ./install.sh "${args[@]}" > "/tmp/race-$i" 2>&1; then
+              installed=$((installed + 1))
+            else
+              refused=$((refused + 1))
+              grep -q 'refusing' "/tmp/race-$i" || { cat "/tmp/race-$i"; echo "run $i failed without refusing" >&2; exit 1; }
+            fi
+            if [ "$i" -ge 10 ] && [ "$installed" -gt 0 ] && [ "$refused" -gt 0 ]; then break; fi
+          done
+          touch /tmp/stop-flip; wait "$flip"
+          cat /tmp/flipper.out
+          grep -h '^labgate-install: ' /tmp/race-* | sed 's/[0-9]\+/N/g' | sort | uniq -c
+          echo "race: $installed installed, $refused refused"
+          if [ "$installed" -eq 0 ] || [ "$refused" -eq 0 ]; then echo "the race needs both outcomes" >&2; exit 1; fi
+          test -d "$h/.config" && test ! -L "$h/.config" && test ! -e "$h/.config.lnk"
+          same_outside 'install.sh racing a flipping ~/.config'
+          # And the home as the installer makes it, again
+          ./install.sh "${args[@]}"
+          test "$(stat -c '%a %U:%G' "$h/.config/labgate")" = "700 labgate:labgate"
+          test "$(stat -c '%a %U:%G' "$s")" = "600 labgate:labgate"
+          ./install.sh "${args[@]}" | tee /tmp/again
+          if grep -q '^labgate-install: wrote' /tmp/again; then echo "the rerun changed something" >&2; exit 1; fi
+          # 4. A secrets file directly in the home (the home is root's to make, not fix_own's): installs, and again
+          printf 'gateway: {secrets_file: ~/secrets.env}\n' > /tmp/home-secrets.yaml
+          ./install.sh "${args[@]}" --config /tmp/home-secrets.yaml | tee /tmp/out
+          grep -q "^labgate-install: wrote $h/secrets.env\$" /tmp/out
+          test "$(stat -c '%a %U:%G %F' "$h/secrets.env")" = "600 labgate:labgate regular file"
+          ./install.sh "${args[@]}" --config /tmp/home-secrets.yaml | tee /tmp/out
+          grep -q "^labgate-install: $h/secrets.env kept" /tmp/out
+          ./install.sh "${args[@]}" --config packaging/config/labgate.yaml.example
+      - name: Refuses a Proxmox VE host
+        run: |
+          mkdir /etc/pve
+          if ./install.sh --dry-run; then echo "ran on a fake Proxmox VE host" >&2; exit 1; fi
+
+  docker:
+    # The README's try-it path, end to end as far as it goes without a device: build the try-only image, start it
+    # with throwaway agent and admin keys and a labgate.yaml whose console is a closed local port, then help, help
+    # --json, setkey through a terminal (admin), a call (agent; it can't reach a device: exit 1), check, and a refused
+    # write (agent: the target is read-only).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the try-only image
+        run: docker build -f packaging/docker/Dockerfile -t labgate-try .
+      - name: Try it
+        run: |
+          set -x
+          ssh-keygen -q -t ed25519 -N '' -f ./try-agent
+          ssh-keygen -q -t ed25519 -N '' -f ./try-admin
+          { printf 'restrict,command="/usr/local/bin/labgate-ssh agent" %s\n' "$(cut -d' ' -f1,2 try-agent.pub)"
+            printf 'restrict,pty,command="/usr/local/bin/labgate-ssh admin" %s\n' "$(cut -d' ' -f1,2 try-admin.pub)"; } > try-keys
+          sed 's|https://unifi.home.arpa|https://127.0.0.1:9|' packaging/config/labgate.yaml.example > try.yaml
+          grep -q '^    url: https://127.0.0.1:9$' try.yaml || { echo "the example's url changed: the sed above missed it" >&2; exit 1; }
+          docker run --rm -d --name labgate-try -p 127.0.0.1:2222:22 \
+            -v "$PWD/try-keys:/run/labgate/authorized_keys:ro" -v "$PWD/try.yaml:/run/labgate/labgate.yaml:ro" labgate-try
+          opts=(-p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes)
+          gw() { ssh -i try-agent "${opts[@]}" labgate@127.0.0.1 "$@"; }
+          admin() { ssh -i try-admin "${opts[@]}" labgate@127.0.0.1 "$@"; }
+          for _ in $(seq 30); do gw help >/dev/null 2>&1 && break; sleep 1; done
+          gw help | tee help.txt
+          grep -q '^unifi-network: UniFi Network' help.txt
+          admin help | grep -q 'setkey'
+          gw help --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["role"] == "agent" and [t["name"] for t in d["targets"]] == ["unifi-network"], d'
+          # The value only once the prompt is up: getpass flushes what the terminal already holds (TCSAFLUSH)
+          { sleep 5; printf 'a-fake-key\n'; sleep 5; } |
+            timeout 60 ssh -tt -i try-admin "${opts[@]}" labgate@127.0.0.1 setkey UNIFI_NETWORK_API_KEY | tee setkey.txt
+          grep -q 'UNIFI_NETWORK_API_KEY saved' setkey.txt
+          rc=0; gw unifi-network GET /proxy/network/integration/v1/sites --jq '.data[].name' >out.txt 2>err.txt || rc=$?
+          cat out.txt err.txt
+          test "$rc" = 1   # no device on 127.0.0.1:9: the call goes out with the key and can't connect
+          gw check | tee check.txt
+          grep -q '^notify: none' check.txt
+          grep -q '^unifi-network error' check.txt
+          rc=0; gw unifi-network PUT /proxy/network/api/s/default/rest/user/x 2>err.txt || rc=$?
+          cat err.txt
+          test "$rc" = 3   # separate commands: a failed test left of && wouldn't stop the step (set -e)
+          grep -q 'read-only' err.txt
+          docker logs labgate-try 2>&1 | grep -q 'TRY-ONLY'
+      - name: Clean up
+        if: always()
+        run: docker rm -f labgate-try || true
+
+  site-data:
+    # The public tree and its whole history hold no addresses, MACs, key material or tokens. A site's own
+    # denylist (its host and domain names) is never in this repo: maintainers run it locally before pushing.
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The allowlist is main's (tools/site-data-allow: what is meant to be published), so a branch can't allow itself
+      - name: Scan the tree and every commit
+        run: |
+          git show origin/main:tools/site-data-allow > "$RUNNER_TEMP/allow" 2>/dev/null || : > "$RUNNER_TEMP/allow"
+          tools/scan-site-data.sh --history --allow "$RUNNER_TEMP/allow" .

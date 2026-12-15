@@ -1,0 +1,68 @@
+name: Bug report
+description: labgate does something wrong (for questions, use Discussions; for vulnerabilities, see SECURITY.md)
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Only the **latest release** is supported. **Redact everything you paste**:
+        addresses, host names, MACs, keys, tokens and anything else about your network. This issue is public.
+  - type: input
+    id: version
+    attributes:
+      label: labgate version
+      description: "`cat /etc/labgate/VERSION` on the gateway"
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it's installed
+      options:
+        - Proxmox LXC (packaging/proxmox/create-lxc.sh)
+        - VM through cloud-init (packaging/cloud-init)
+        - install.sh on Debian
+        - Docker (try-only)
+    validations:
+      required: true
+  - type: dropdown
+    id: debian
+    attributes:
+      label: Debian version
+      options:
+        - "13"
+        - "12"
+        - Docker image (Debian 13)
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Target
+      description: Which integration, and the device's software version if you know it
+      placeholder: "udm, UniFi OS 4.x / Network 9.x"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: The command you ran on the client (redacted), what it did and what it should have done
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output (redacted)
+      description: The command's output, and the gateway's log around it (`journalctl -t <gateway name> --since -10min`; the name is GATEWAY_NAME, by default the host name)
+      render: shell
+    validations:
+      required: true
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Redaction
+      options:
+        - label: I've removed addresses, host names, MACs, keys and tokens from everything above
+          required: true

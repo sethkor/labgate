@@ -1,0 +1,16 @@
+# A site denylist for tools/scan-site-data.sh: one case-insensitive Python regex per line, # for comments.
+# Copy it OUTSIDE the repo (e.g. ~/.config/labgate/denylist) and fill in your own site: the real list names your
+# domain, hosts and people, so it is site data and must never be committed here.
+#
+#   tools/scan-site-data.sh --history --denylist ~/.config/labgate/denylist .
+#
+# Your domain(s), with or without subdomains
+example\.net
+# Host and node names, as whole words
+\b(gw-api|gw-ops|node[0-9]+)\b
+# Guest IDs you'd recognise (a hypervisor's VM/CT numbers), only where they appear as IDs
+\b(ct|vm|vmid)[ =:]?(900|901)\b
+# People's names and handles, other than the public account the repo belongs to
+\balex example\b
+# Wi-Fi names, VLAN names, room or street names
+\bmy-hidden-ssid\b

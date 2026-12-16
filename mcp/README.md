@@ -154,6 +154,8 @@ allow it.
 
 ## Tests
 
+In a clone of the repository: the release tarball leaves `mcp/tests/` out.
+
 ```bash
 cd mcp && python3 -m unittest
 ```

@@ -180,7 +180,9 @@ flowchart LR
 - **A gateway per bot account** (dotted above) is a pattern you apply yourself, not code in this repository. If your
   agent opens pull requests, sends mail or posts reviews through an account of its own, put that account's token on
   a separate small gateway with a forced command and a few fixed verbs, just as labgate does for device keys. The
-  agent then never holds the token, and a compromise of one gateway doesn't reach the other's keys.
+  agent then never holds the token, and a compromise of one gateway doesn't reach the other's keys. What such a
+  gateway holds and refuses, a PR gate for AI reviews, and a read-only cloud gateway:
+  [docs/bot-gateways.md](docs/bot-gateways.md).
 
 You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP address works too.
 
@@ -201,6 +203,8 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Extending labgate](docs/extending.md): more devices of a known type, plugins for new ones, and getting one built in
 - [Admin keys](docs/admin-keys.md): a dedicated admin key per gateway, kept away from the agent
 - [Slack alerts](docs/slack.md): the app and webhook for the audit posts, and `notify: none`
+- [Bot-account and cloud gateways](docs/bot-gateways.md): a pattern, not code: a gateway for an agent's own GitHub
+  account, a PR gate for AI reviews, and read-only cloud access
 
 ## Support
 

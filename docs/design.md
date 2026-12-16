@@ -309,8 +309,10 @@ caller in 5 minutes) and the device answer cap (`max_response_mib`), the notifie
 secrets. A root-owned `max-writes-per-window` file beside it, one number from 0 to 999, sets one gateway's own
 budget over the file's value (a bad file is ignored).
 
-- **Strict:** an unknown key, a bad value, a key set twice, anchors, aliases, tags, a second document, or a file
-  over 64 KiB refuses every call, naming the file and line.
+- **Strict:** an unknown key, a bad value, a key set twice, anchors, aliases, tags, a second document, nesting more
+  than 32 deep, or a file over 64 KiB refuses every call, naming the file and line. `tests/test_fuzz.py` checks
+  with generated files (Hypothesis) that any file refuses rather than crashes, as far as the core's settings go (a
+  plugin's own checks of its `plugins.<name>` keys aren't fuzzed).
 - It must be a regular file owned by root and not writable by group or other.
 - `labgate-api init`, run on the gateway itself (never over SSH), asks for the settings on a terminal and writes a
   read-only file. It writes only once the file loads as the gateway will load it, and never over an existing file.

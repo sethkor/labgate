@@ -51,6 +51,18 @@ class Workflows(unittest.TestCase):
             with self.subTest(path):
                 self.assertIn(f"':(exclude){path}'", archive[0])
 
+    def test_the_site_data_scan_runs_mains_scanner_and_allowlist(self):
+        # A pull request that weakens tools/scan_site_data.py or adds to tools/site-data-allow can't pass its own scan:
+        # CI runs main's copies, and never falls back to the checkout's scanner
+        with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+        run = "\n".join(s.get("run", "") for s in doc["jobs"]["site-data"]["steps"])
+        self.assertIn('git show origin/main:tools/scan_site_data.py > "$RUNNER_TEMP/scan_site_data.py"\n', run)
+        self.assertIn("git show origin/main:tools/site-data-allow", run)
+        self.assertIn('python3 -I "$RUNNER_TEMP/scan_site_data.py" --history', run)
+        self.assertNotIn("tools/scan-site-data.sh", run)
+        self.assertEqual(run.count("tools/scan_site_data.py"), 1, "main's copy only: no fallback to the checkout's")
+
 
 if __name__ == "__main__":
     unittest.main()

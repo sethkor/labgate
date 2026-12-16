@@ -312,6 +312,7 @@ def nightly(word, ts):
     return http.rest(base, headers, unwrap, ctx, "POST", path, None)
 
 TARGET.commands["nightly"] = nightly          # or commands={"nightly": nightly} in Target(...)
+TARGET.help["hidden"] = {"nightly": "the actions timer's"}   # kept out of help's list for the agent
 
 def register(api):
     ...
@@ -353,8 +354,9 @@ Each run's results go to the journal: `journalctl -u labgate-actions`. The Docke
 ([README](../README.md#try-it-in-10-minutes-docker-try-only)) runs no timers, so actions don't run there.
 
 **How often an action runs.** The timer is only a tick. At each tick the gateway runs every action whose target is
-enabled and whose `every` has passed since it last ran (give or take a few seconds). An action can't run more often
-than the tick, so make the tick at least as frequent as your shortest `every`. The last run of each action is kept
+enabled and whose `every` has passed since it last ran (up to 30 seconds early, so the timer's own small delays
+don't skip a run). An action can't run more often than the tick, so make the tick at least as frequent as your
+shortest `every`. The last run of each action is kept
 in `actions-last.json` in the state directory (`gateway.state_dir`). If that file is lost or can't be read, every
 action is due: you get one extra run, never a missed one.
 
@@ -385,7 +387,7 @@ def register(api):
     api.action(NAME, "nightly", nightly_rows)            # in place of the 24 * 3600 line
 ```
 
-Add `import time` and `from datetime import datetime` too. The `+ 60` covers the few seconds early a row may run;
+Add `import time` and `from datetime import datetime` too. The `+ 60` covers the up to 30 seconds early a row may run;
 keep it over 30, or the job can run twice. The hour is in `gateway.timezone` (UTC unless you set it). A gateway
 that's down at 07:00 runs the job at its first tick after, the same day; if it's down until after midnight, that
 day's run is skipped.

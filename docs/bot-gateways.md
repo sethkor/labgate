@@ -50,8 +50,9 @@ ssh bot@botgw.example.com comment example-org/example-repo 12 < comment.md
 editing other people's text, changing repository settings, starting release workflows, and setting or removing labels
 that record a person's decision. Why not just a narrow token? GitHub's token permissions are coarse: one that can open
 a pull request can also close anyone's, and one that can push can often merge. The gateway draws the line where you
-want it. Add a branch rule that needs a person's approval as well, and give the bot account write access, not admin,
-with no way to bypass that rule, so even a leaked token can't merge on its own.
+want it. Back it with a branch rule that needs an approval from a code owner (you, never the bot account), and give
+the bot account write access, not admin, with no way to bypass that rule. A plain "needs one approval" isn't enough:
+any account with write access can approve someone else's pull request, the bot's included.
 
 **Public repositories:** everything the agent writes is published at once. Agents copy what they've seen, such as a
 host name from a log, so have the gateway check each title and body against a list of your site's names and refuse

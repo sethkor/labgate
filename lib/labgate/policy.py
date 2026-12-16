@@ -460,6 +460,14 @@ def plugin_refused(name, post=False):
            f"so it may be one of theirs ({whys}; refused, nothing sent)", logged, post=post)
 
 
+def other_targets(own):
+    """The targets this gateway has besides own: labgate.yaml's device targets (with a url) and every loaded plugin's
+    target but own. A plugin that must have a gateway to itself (gh: a bot account's token, a trust domain of its
+    own) refuses its calls while this isn't empty."""
+    devices = [n for n, t in gateway.CFG.targets.items() if t.urls]
+    return devices + [n for n in PLUGINS.targets if n != own]
+
+
 def plugins_report():
     """Post each left-out plugin once (and again if why changes), from whichever run first sees it; a plugin that
     loads again is dropped from the record silently. Best effort: a record that can't be read or written means at

@@ -25,6 +25,7 @@ context stays small). No shell, no forwarding, no free-form access: every SSH ke
 | Proxmox VE | `proxmox-ve` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
 | Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
 | AWS, read-only (a gateway of its own) | the `aws` plugin | None (read-only) | [docs/aws.md](docs/aws.md); tested against a stand-in AWS CLI |
+| GitHub, as a bot account (a gateway of its own) | the `gh` plugin | A few fixed writes: issues, comments, labels, its own pull requests | [docs/github.md](docs/github.md); tested against a stand-in GitHub API |
 
 Every target but UniFi Access is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it
 may make (or `open`). Each one's settings are in [the example config](packaging/config/labgate.yaml.example).
@@ -182,11 +183,14 @@ flowchart LR
   labgate's planned ops gateway, published on its own.
 - **An AWS gateway** is labgate again, on a guest of its own with the `aws` plugin: read-only AWS for the agent,
   with a short-lived certificate in place of a stored key ([docs/aws.md](docs/aws.md)).
-- **A gateway per bot account** (dotted above) is a pattern you apply yourself, not code in this repository. If your
-  agent opens pull requests, sends mail or posts reviews through an account of its own, put that account's token on
-  a separate small gateway with a forced command and a few fixed verbs, just as labgate does for device keys. The
-  agent then never holds the token, and a compromise of one gateway doesn't reach the other's keys. What such a
-  gateway holds and refuses, and a PR gate for AI reviews: [docs/bot-gateways.md](docs/bot-gateways.md).
+- **A GitHub gateway** is labgate again, on a guest of its own with the `gh` plugin: the agent's own GitHub account
+  makes a few fixed writes (issues, comments, labels, its own pull requests), and never merges or approves; the token
+  stays on the gateway ([docs/github.md](docs/github.md)).
+- **A gateway per bot account** (dotted above) is otherwise a pattern you apply yourself, not code in this
+  repository. If your agent sends mail or posts reviews through an account of its own, put that account's token on a
+  separate small gateway with a forced command and a few fixed verbs, just as labgate does for device keys. The agent
+  then never holds the token, and a compromise of one gateway doesn't reach the other's keys. What such a gateway
+  holds and refuses, and a PR gate for AI reviews: [docs/bot-gateways.md](docs/bot-gateways.md).
 
 You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP address works too.
 
@@ -209,8 +213,11 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Slack alerts](docs/slack.md): the app and webhook for the audit posts, and `notify: none`
 - [AWS, read-only](docs/aws.md): a gateway of its own for your AWS accounts, with no AWS key on the agent machine
   and a short-lived certificate in place of a stored key
-- [Bot-account and cloud gateways](docs/bot-gateways.md): a pattern, not code: a gateway for an agent's own GitHub
-  account, a PR gate for AI reviews, and read-only cloud access (shipped for AWS: [docs/aws.md](docs/aws.md))
+- [GitHub, through a bot account](docs/github.md): a gateway of its own for the agent's GitHub account, with the
+  token on the gateway and a few fixed writes
+- [Bot-account and cloud gateways](docs/bot-gateways.md): the pattern behind these: a gateway for an agent's own
+  GitHub account (shipped: [docs/github.md](docs/github.md)), a PR gate for AI reviews, and read-only cloud access
+  (shipped for AWS: [docs/aws.md](docs/aws.md))
 
 ## Support
 

@@ -129,6 +129,12 @@ class VerifyReleaseTag(unittest.TestCase):
         self.tag("v0.1.0", summary=" ")
         self.assertRefused("v0.1.0", "has no summary of changes")
 
+    def test_a_summary_without_a_blank_line_before_it_is_refused(self):
+        # git reads every line before the first blank one as the subject, so this message has no body
+        self.git("-c", "gpg.format=ssh", "-c", f"user.signingkey={self.keys['release'][0]}", "tag", "-s",
+                 "-m", "labgate v0.1.0\nFixed a thing.", "v0.1.0", self.merge)
+        self.assertRefused("v0.1.0", "after the first line and a blank line")
+
     def test_a_missing_tag_is_refused(self):
         self.assertRefused("v0.1.0", "isn't an annotated tag")
 

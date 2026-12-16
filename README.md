@@ -157,7 +157,7 @@ what that one holds ([design](docs/design.md#one-gateway-per-trust-domain)):
 
 ```mermaid
 flowchart LR
-  A[Agent machine<br/>no keys of its own] -- "ssh: device API calls" --> L[labgate<br/>holds device API keys]
+  A[Agent machine<br/>SSH keys only, no device<br/>or bot tokens] -- "ssh: device API calls" --> L[labgate<br/>holds device API keys]
   L --> D[Router, NVR, Home Assistant,<br/>Proxmox VE, Backup Server]
   P[You, with your<br/>authenticator app] -- "6-digit code" --> B[pvebreakglass<br/>on the Proxmox nodes]
   B -- "root SSH certificate,<br/>one hour, one address" --> N[Proxmox VE nodes]

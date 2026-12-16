@@ -160,7 +160,8 @@ class GhPlugin(unittest.TestCase):
                      {"title": "t", "head": "x", "base": "main", "draft": True},
                      {"title": "t", "head": "../x", "base": "main"}):
             self.refused(gw, "POST", f"{R}/pulls", body=body)
-        self.refused(gw, "POST", f"{P}/pulls", body={"title": "t", "head": "x", "base": "main"}, why="may only be master")
+        self.refused(gw, "POST", f"{P}/pulls", body={"title": "t", "head": "x", "base": "main"},
+                     why="may only be master")
 
     def test_admin_and_other_roles_make_no_calls(self):
         gw = self.gateway()
@@ -279,6 +280,10 @@ class GhPlugin(unittest.TestCase):
         for ref in ("main", "refs/heads/x", "HEAD", "a" * 40):
             self.refused(gw, "POST", f"{R}/actions/workflows/open-pr.yml/dispatches", body={"ref": ref})
         self.refused(gw, "POST", f"{P}/actions/runs/5/rerun")
+        gw = self.gateway(extra="    rerun: [example-org/other]\n    dispatch: {example-org/other: [open-pr.yml]}\n")
+        self.refused(gw, "POST", "/repos/example-org/other/actions/runs/5/rerun", why="listed repositories")
+        self.refused(gw, "POST", "/repos/example-org/other/actions/workflows/open-pr.yml/dispatches",
+                     body={"ref": "x"}, why="listed repositories")
 
     def test_invitations(self):
         gw = self.gateway(extra="    accept_invitations: true\n")

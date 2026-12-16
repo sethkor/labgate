@@ -53,9 +53,14 @@ key can push, nothing more); the rule below keeps those pushes off the default b
 commits before they're pushed ([tools/scan-site-data.sh](../tools/scan-site-data.sh)): the gateway only scans the
 text it sends.
 
-In each repository, set Settings, Actions, General, **Workflow permissions** to read-only. A branch the agent pushes
-can change a workflow, and that copy runs with the repository's built-in token: read-only, it can't make the writes
-the gateway refuses.
+**The push key is the weak spot.** A branch the agent pushes can add a workflow, and a workflow can ask GitHub for
+write access of its own, so the agent could make writes the gateway refuses that way. If that matters to you, close
+it with one of these:
+
+- don't give the agent a push key: it only opens issues and comments, or pushes to a fork of its own;
+- or, with push access: a ruleset that stops the bot changing `.github/workflows/` (push rulesets, where your GitHub
+  plan has them), a tag rule so only you create tags, and your Actions secrets in environments limited to the
+  default branch.
 
 Protect each repository's default branch with a rule that requires a pull request and **a code owner's approval**,
 where you are the code owner, and give the bot no way to bypass it. A plain "one approval" isn't enough: any account
@@ -120,12 +125,12 @@ Each is off until you set it:
 ```yaml
 plugins:
   gh:
-    rerun: [example-org/app]              # re-run a failed workflow run or job
+    rerun: [example-org/app]              # re-run any workflow run or job in these repositories
     dispatch:                             # start these workflows on a branch (never the default branch)
       example-org/app: [checks.yml]
     accept_invitations: true              # `gh invitations` accepts invitations to the listed repositories
 ```
 
-Only turn on `rerun` and `dispatch` for workflows that check code, never ones that deploy or release: a re-run
-replays its commit, and `dispatch` runs the copy of the workflow file on the branch the agent names, which the agent
+`rerun` covers every workflow in the repository, so only turn it on where no workflow deploys or releases: a re-run
+replays its commit with the rights of whoever started it. Name only workflows that check code in `dispatch`: and `dispatch` runs the copy of the workflow file on the branch the agent names, which the agent
 may have changed. An invitation with Admin access is never accepted; you accept that one yourself.

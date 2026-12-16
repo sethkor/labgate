@@ -35,7 +35,8 @@ from labgate.targets import Target
 
 PLUGIN_API = 1
 NAME = "gh"
-TOKEN = "GITHUB_TOKEN"  # noqa: S105 (a secrets.env key's name, not a value): the bot's fine-grained token, in secrets.env (setkey GITHUB_TOKEN)
+# the bot's token, in secrets.env (setkey GITHUB_TOKEN)
+TOKEN = "GITHUB_TOKEN"  # noqa: S105 (a secrets.env key's name, not a value)
 API = "https://api.github.com"
 
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
@@ -138,7 +139,8 @@ def _dispatch(path, node, key):
 def settings():
     """plugins.gh, read at each call (checked once the plugins have loaded, labgate.cli)."""
     s = gateway.CFG.plugins.get(NAME, {})
-    return {"bot": s.get("bot"), "repos": s.get("repos", {}), "protected_labels": s.get("protected_labels", frozenset()),
+    return {"bot": s.get("bot"), "repos": s.get("repos", {}),
+            "protected_labels": s.get("protected_labels", frozenset()),
             "denylist": s.get("denylist"), "api_url": s.get("api_url", API), "rerun": s.get("rerun", ()),
             "dispatch": s.get("dispatch", {}), "accept_invitations": s.get("accept_invitations", False)}
 
@@ -356,7 +358,7 @@ def owner_check(conn, method, path, body=None):
     repo, rest = split(path)
     if repo is None:
         return None
-    if not s["repos"][repo]["public"]:   # a repository GitHub says is public is scanned, whatever the config says
+    if method not in ("GET", "HEAD") and not s["repos"][repo]["public"]:   # public on GitHub, unmarked: refused
         status, out = get(conn, f"/repos/{path.split('/')[2]}/{path.split('/')[3]}")
         if status != 200 or _obj(out).get("private") is not True:
             return (f"{method} {path}: GitHub doesn't say {repo} is private (status {status}): mark it public: true "
@@ -513,7 +515,8 @@ def precheck(args):
     s = settings()
     if not s["bot"] or not s["repos"]:
         policy.refuse("gh-not-configured", f"{gateway.PROG}: gh isn't set up on this gateway: plugins.gh needs bot "
-                                           f"and repos in {gateway.CONFIG_FILE} (docs/github.md; refused, nothing sent)",
+                                           f"and repos in {gateway.CONFIG_FILE} (docs/github.md; refused, "
+                                           "nothing sent)",
                       NAME)
 
 
@@ -575,8 +578,8 @@ def help_access(role):
         for name, m, p, keys in WRITES:
             if (name == "rerun" and not s["rerun"]) or (name == "dispatch" and not s["dispatch"]):
                 continue
-            allow.append({"methods": [m], "path": base + p,
-                          "guards": ["no-webhook-segment"] if name == "unlabel" else ["no-percent", "no-webhook-segment"],
+            guards = ["no-webhook-segment"] if name == "unlabel" else ["no-percent", "no-webhook-segment"]
+            allow.append({"methods": [m], "path": base + p, "guards": guards,
                           "body_keys": sorted(keys)})
     return {"methods": ["GET", "HEAD", "POST", "PATCH", "DELETE"], "path_guards": ["no-dotdot-or-double-slash"],
             "reads": [reads] if ours else [], "writes": {"mode": "allowlist", "allow": allow}}

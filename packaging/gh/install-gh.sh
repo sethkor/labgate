@@ -27,7 +27,7 @@ install -m 0644 -o root -g root "$here/gh.py" "$LABGATE_DIR/lib/plugins/gh.py"
 if [[ ! -e $LABGATE_DIR/targets ]]; then
   echo gh > "$LABGATE_DIR/targets"
   chmod 0644 "$LABGATE_DIR/targets"
-elif ! grep -qxF gh "$LABGATE_DIR/targets"; then
+elif ! grep -qE '(^|[ ,])gh([ ,]|$)' "$LABGATE_DIR/targets"; then
   echo "install-gh.sh: WARNING: $LABGATE_DIR/targets doesn't name gh: gh calls are refused until it does" >&2
 fi
 echo "install-gh.sh: the gh plugin installed at $LABGATE_DIR/lib/plugins/gh.py; next: docs/github.md"

@@ -120,8 +120,8 @@ command the agent can, including `ssh` with the agent key.
 | | Make more writes than its budget: past it a write is refused `write-budget` before anything is sent (posted to the alerts channel, exit 3) until 5 minutes after its first write |
 | Make calls from the agent's host for as long as it holds the key and the source address matches `from=` | Set, replace or remove a credential: `setkey` and `delkey` are refused for every role but admin, and that refusal posts |
 | | Use the key from another address (`from=`) |
-| | Run the gateway's own maintenance (the Slack flush, the timers' jobs, setup): refused from any SSH client |
-| | Start the timed actions: `--actions` is refused from any SSH client. Each action is fixed plugin code, run as the caller role, never admin, so its writes pass `writes:`, count and post like a client's. A plugin's action carries that plugin's risk; its command refuses a client itself if it's for the timer only ([timed actions](extending.md#timed-actions-jobs-the-gateway-runs-by-itself)) |
+| | Run the gateway's own maintenance (the Slack flush, the timers' jobs, timed actions included, setup): refused from any SSH client |
+| | Start the timed actions (`--actions`). Each action is fixed plugin code, run as the caller role, never admin, so its writes must pass `writes:`. A plugin's action carries that plugin's risk, and its command must refuse a client itself if it's for the timer only ([timed actions](extending.md#timed-actions-jobs-the-gateway-runs-by-itself)) |
 | | Change `authorized_keys`, `labgate.yaml` or the webhook: all are root-owned, and no role can change them |
 | | Choose its role: the role comes from the key line, and a role the gateway doesn't know is refused |
 

@@ -99,7 +99,9 @@ jobs:
 
   tests:
     # Every test (tests/run.sh): the gateway's suites against local HTTPS stubs (no real device), the installer's key
-    # checks and the site-data scanner's, on Debian's own python3 and python3-yaml, as the gateway runs.
+    # checks and the site-data scanner's, on Debian's own python3 and python3-yaml, as the gateway runs; and the
+    # loader's and writes: matching's fuzz tests (test_fuzz.py) with Debian's python3-hypothesis, a test-only
+    # package (the gateway doesn't need it), from apt like the rest rather than pip.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -114,8 +116,8 @@ jobs:
       - name: Packages
         run: |
           apt-get update -q
-          apt-get install -y -q --no-install-recommends git python3 python3-yaml jq openssl openssh-client \
-            ca-certificates tzdata procps
+          apt-get install -y -q --no-install-recommends git python3 python3-yaml python3-hypothesis jq openssl \
+            openssh-client ca-certificates tzdata procps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

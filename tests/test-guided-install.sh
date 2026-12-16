@@ -263,8 +263,8 @@ refused "never on the command line" "no key file" "${base[@]}" --agent-address 1
 refused "shows the private key on the terminal" "a generated key with no terminal to show it on" "${base[@]}" \
   --agent-address 192.0.2.10 --generate-agent-key --no-admin-key --device-type unifi-network \
   --device-url https://192.0.2.1 --device-key-file "$T/devkey"
-STUB_TAKEN=77 refused "ID 77 is already used by a guest in this cluster" "a container ID taken (by any guest)" \
-  "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --vmid 77
+STUB_TAKEN=777 refused "ID 777 is already used by a guest in this cluster" "a container ID taken (by any guest)" \
+  "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --vmid 777
 refused "a fixed --ip needs --gw" "a fixed address without its router" "${base[@]}" "${good[@]}" \
   --agent-address 192.0.2.10 --ip 192.0.2.60/24
 refused "only for unifi-access|for unifi-access only" "a certificate pin for another type" "${base[@]}" "${good[@]}" \

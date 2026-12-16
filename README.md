@@ -64,7 +64,8 @@ release**: a version tag and the tarball's sha256 from the [releases page](https
 **On Proxmox VE**, `create-lxc.sh` makes the container once, and you upgrade it in place with each release's
 `install.sh`. To rebuild it from a recipe instead, tested before it ships and refreshed on the same identity, use
 [pvebakery](https://github.com/sethkor/pvebakery), an image pipeline for Proxmox VE, starting from its
-[labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate).
+[labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate) (an example to adapt, not yet run
+on a real node).
 
 Then:
 

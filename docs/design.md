@@ -16,6 +16,19 @@ Licence: Apache-2.0. Threat model: [threat-model.md](threat-model.md).
 Both come from one codebase and share the audit, sequence-number and notification code. Each is deployed as **its
 own guest**.
 
+## What's installed where
+
+- **Root-owned, in `/etc/labgate`** (linked from `/usr/local/bin`): the entry `labgate-api`, the forced-command
+  wrapper `labgate-ssh`, the code `lib/labgate/`, your own plugins `lib/plugins/` and `labgate.yaml`.
+- **Owned by the gateway user** (`labgate`, home `/var/lib/labgate`): only its secrets
+  (`~/.config/labgate/secrets.env`, `gateway.secrets_file`) and its state (`~/.local/state/labgate`,
+  `gateway.state_dir`).
+- **Those two paths must be below that home (`~/...`) and apart from each other.** `install.sh` refuses anything
+  else, a `..` or a symlink on the way, before it changes anything, then has the gateway user make them itself
+  (root makes only the home). The gateway refuses a path outside its home at every call.
+- **Roles:** `agent` (the caller, `gateway.caller_role`) and `admin`; plugins can add more. `help --json` lists
+  exactly what a role may run, for tools like an MCP adapter.
+
 ## One gateway per trust domain
 
 The split is the security feature. Each gateway holds one kind of power, and a guest that held both would give an

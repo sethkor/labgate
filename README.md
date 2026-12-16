@@ -9,15 +9,25 @@
 A small, auditable gateway that lets an AI agent work on your homelab's devices without ever holding their
 credentials.
 
-The first gateway, an API gateway (`labgate-api`), fronts device APIs (UniFi Network first; more integrations land
-one at a time). The agent runs `ssh gw <target> <METHOD> <path>`; the gateway checks the call against the caller's
+The agent runs `ssh gw <target> <METHOD> <path>`. The gateway (`labgate-api`) checks the call against the caller's
 role, posts writes to Slack before it makes them, makes the call with a key only it holds, and returns the answer
 (narrowed with `--jq`, so the agent's context stays small). No shell, no forwarding, no free-form access: every SSH
 key has a forced command and a role.
 
-> Status: early, before the first release. Every device module is in the core (UniFi Network, Protect and Access,
-> Home Assistant, Proxmox VE, Proxmox Backup Server); UniFi Network is the first to be documented and supported
-> end to end, the others follow one at a time.
+## Supported devices
+
+| Device | Target type | Agent writes | Docs |
+|---|---|---|---|
+| UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | Documented end to end (the [try](#try-it-in-10-minutes-docker-try-only) uses it) |
+| UniFi Protect | `unifi-protect` | Only those `writes:` allows | Works; setup guide to come |
+| UniFi Access | `unifi-access` | None (read-only) | Works; setup guide to come |
+| Home Assistant | `home-assistant` | Only those `writes:` allows | Works; setup guide to come |
+| Proxmox VE | `proxmox-ve` | Only those `writes:` allows | Works; setup guide to come |
+| Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | Works; setup guide to come |
+
+Every target is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it may make. Each
+one's settings are in [the example config](packaging/config/labgate.yaml.example). Other device types can be
+added as plugins in `/etc/labgate/lib/plugins/` (how: [`lib/labgate/plugins.py`](lib/labgate/plugins.py)).
 
 ## Why
 
@@ -66,14 +76,17 @@ ssh -i try-agent -p 2222 labgate@127.0.0.1 unifi-network GET /proxy/network/inte
 docker rm -f labgate-try && rm -f try-agent* try-admin* try-keys try.yaml   # the key went with the container
 ```
 
-Make the calls with the `agent` key, as a real agent would: the example's targets are read-only for it (no
-`writes:`), so a write is refused. The `admin` key (with `pty`, for `setkey`) isn't limited by `writes:`, as no
-admin key is: a write it makes is sent. The console's address is a DNS name or an IP address (`https://192.0.2.1`).
-With an IP address the console's certificate won't name it and the call is refused until you trust it or, for the
-try only, `setkey UNIFI_NETWORK_TLS_INSECURE` with the value `1` (encrypted, not verified; `check` warns). The try
-container posts nothing (`notify: none`), it has no timers (no systemd) and accepts keys from any address. For
-devices with names and certificates that verify the normal way, see
-[docs/names-and-certificates.md](docs/names-and-certificates.md).
+Things to know while trying it:
+
+- **Use the `agent` key for calls**, as a real agent would. The example config gives it no `writes:`, so any write
+  it tries is refused.
+- **The `admin` key is for `setkey`.** `writes:` doesn't limit admin keys, so a write made with it is sent.
+- **The console's address** can be a DNS name or an IP address (`https://192.0.2.1`). With an IP address its
+  certificate won't match, so calls are refused. For the try only, `setkey UNIFI_NETWORK_TLS_INSECURE` with the
+  value `1` skips the check (still encrypted; `check` warns). The proper fix:
+  [docs/names-and-certificates.md](docs/names-and-certificates.md).
+- **The try container is cut down:** it posts nothing (`notify: none`), runs no timers and accepts keys from any
+  address.
 
 ## Install
 
@@ -90,12 +103,11 @@ release**: a version tag and the tarball's sha256 from the [releases page](https
 
 Then:
 
-1. **Keys:** one per caller, each with a role and `from=` its own address (`install.sh` takes addresses and
-   networks only, no host names or patterns like `*`, and refuses a key without `from=`, or with a network like
-   `0.0.0.0/0` or anything wider than a /8 or /16: a check for mistakes, not a guarantee that yours is narrow).
-   The format and the checks `install.sh` makes:
-   [packaging/config/authorized_keys.example](packaging/config/authorized_keys.example). Keep
-   your admin key off the agent machine: [docs/admin-keys.md](docs/admin-keys.md).
+1. **Keys:** one per caller, each with a role and `from=` the caller's own address. `from=` takes addresses and
+   networks, not host names or `*`. `install.sh` refuses a key with no `from=` or a very wide one (`0.0.0.0/0`,
+   anything wider than a /8 or /16); that catches mistakes, but keeping it narrow is up to you. Format:
+   [packaging/config/authorized_keys.example](packaging/config/authorized_keys.example). Keep your admin key off
+   the agent machine: [docs/admin-keys.md](docs/admin-keys.md).
 2. **Config:** `/etc/labgate/labgate.yaml` (root-owned 0644; every setting with its default:
    [packaging/config/labgate.yaml.example](packaging/config/labgate.yaml.example), or `labgate-api init` on the
    gateway writes one from questions). Each target under `targets:` is on when it has a `url:`, read-only unless
@@ -110,14 +122,8 @@ Then:
    1Password is the one we test and run). They're kept in the gateway user's `~/.config/labgate/secrets.env` (mode 0600,
    `gateway.secrets_file`) and never leave the gateway.
 
-What's installed where: the entry `labgate-api`, the forced-command wrapper `labgate-ssh`, the code
-`lib/labgate/` and your own plugins `lib/plugins/` all live in `/etc/labgate`, root-owned (linked from
-`/usr/local/bin`); the gateway user (`labgate`, home `/var/lib/labgate`) owns only its secrets and its state
-(`~/.local/state/labgate`, `gateway.state_dir`). `gateway.secrets_file` and `gateway.state_dir` must be below that
-home (`~/...`), apart from each other: `install.sh` refuses anything else, a `..` or a symlink on the way before
-it changes anything, then has the gateway user make them itself (root makes only the home), and the gateway refuses
-a path outside its home at every call. Roles: `agent` (the caller, `gateway.caller_role`) and `admin`;
-plugins can add more. `help --json` lists exactly what a role may run, for tools like an MCP adapter.
+Roles: `agent` (the caller) and `admin`; plugins can add more. `help --json` lists exactly what a role may run.
+What's installed where and who owns it: [docs/design.md](docs/design.md#whats-installed-where).
 
 Where to run it (its own guest, not the agent's machine, not the hypervisor) and why:
 [docs/placement.md](docs/placement.md). How it works inside: [docs/design.md](docs/design.md).
@@ -125,21 +131,8 @@ Where to run it (its own guest, not the agent's machine, not the hypervisor) and
 **Upgrading:** run the new release's `install.sh` the same way; it's idempotent and keeps your config, keys and
 secrets.
 
-**Checking a release's provenance** (optional, anywhere with the [GitHub CLI](https://cli.github.com/)): each release
-has a build provenance attestation of its tarball, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json`. Check it pinned
-to the release workflow on `main`: without `--signer-workflow` and `--source-ref`, `gh` accepts provenance any
-workflow in the repository made, a branch's too.
-
-```sh
-v=X.Y.Z
-curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/labgate-v$v.tar.gz
-curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/labgate-v$v.tar.gz.sigstore.json
-gh attestation verify labgate-v$v.tar.gz --bundle labgate-v$v.tar.gz.sigstore.json -R sethkor/labgate \
-  --signer-workflow sethkor/labgate/.github/workflows/release.yml --source-ref refs/heads/main
-```
-
-The release's tag is signed with the maintainer's SSH key too (`git verify-tag` in a clone, against a copy of the
-key you keep yourself; CONTRIBUTING.md, "Releasing").
+**Checking a release** (optional): its provenance attestation and signed tag,
+[docs/verify-release.md](docs/verify-release.md).
 
 ## Docs
 
@@ -148,6 +141,7 @@ key you keep yourself; CONTRIBUTING.md, "Releasing").
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't
 - [Names and certificates](docs/names-and-certificates.md): internal names, a private CA, and publicly-trusted device
   certificates from a registered domain without publishing addresses or making devices reachable
+- [Verifying a release](docs/verify-release.md): the tarball's provenance and the signed tag
 - [Admin keys](docs/admin-keys.md): a dedicated admin key per gateway, kept away from the agent
 - [Slack alerts](docs/slack.md): the app and webhook for the audit posts, and `notify: none`
 

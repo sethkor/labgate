@@ -147,9 +147,10 @@ def settings():
 
 def fold(name):
     """A label name as compared with protected_labels: NFKD with combining marks dropped, trimmed, casefolded
-    (GitHub trims and ignores case), so an accented or fullwidth look-alike of a protected label counts as it."""
+    (GitHub trims and ignores case), and format characters (zero-width, bidi) dropped, so an accented, fullwidth or
+    padded look-alike of a protected label counts as it."""
     d = unicodedata.normalize("NFKD", name)
-    return "".join(c for c in d if not unicodedata.combining(c)).strip().casefold()
+    return "".join(c for c in d if not unicodedata.combining(c) and unicodedata.category(c) != "Cf").strip().casefold()
 
 
 def protected(name, s):
@@ -346,12 +347,21 @@ def get(conn, path):
 def owner_check(conn, method, path, body=None):
     """Target.owner: None when this write may go, else why not. An edit (PATCH of an issue, comment or pull request)
     reaches only the bot's text, read from GitHub first; closing an issue goes whoever wrote it, unless it has a
-    protected label or is a pull request; closing a pull request is pr_close's; an invitation is invitation_check's."""
+    protected label or is a pull request; closing a pull request is pr_close's; an invitation is invitation_check's.
+    First, for any write to a repository not marked public: GitHub must say it's private (GET of the repository),
+    else refused, so a repository made public later is never written to unscanned."""
     s = settings()
     if method == INVITATION[1] and re.fullmatch(INVITATION[2], path):
         return invitation_check(conn, path, s)
     repo, rest = split(path)
-    if method != "PATCH" or repo is None:
+    if repo is None:
+        return None
+    if not s["repos"][repo]["public"]:   # a repository GitHub says is public is scanned, whatever the config says
+        status, out = get(conn, f"/repos/{path.split('/')[2]}/{path.split('/')[3]}")
+        if status != 200 or _obj(out).get("private") is not True:
+            return (f"{method} {path}: GitHub doesn't say {repo} is private (status {status}): mark it public: true "
+                    "in plugins.gh.repos, so its text is scanned")
+    if method != "PATCH":
         return None
     issue, pr = re.fullmatch(ISSUE_EDIT[2], rest), re.fullmatch(PR_EDIT[2], rest)
     if not (issue or pr or re.fullmatch(COMMENT_EDIT[2], rest)):
@@ -388,6 +398,11 @@ def pr_close(conn, path, pr, login, s):
         return f"PATCH {path}: opened by {policy._clean(login)}; gh closes only {s['bot']}'s own pull requests"
     if pr.get("state") != "open" or pr.get("merged") is not False:
         return f"PATCH {path}: not an open, unmerged pull request"
+    names = pr.get("labels")
+    hit = sorted({fold(str(_obj(lb).get("name"))) for lb in names} & s["protected_labels"]) \
+        if isinstance(names, list) else None
+    if hit is None or hit:
+        return f"PATCH {path}: labelled {', '.join(hit or ['?'])}: closing it is a person's"
     status, out = get(conn, path + "/reviews?per_page=100")
     if status != 200 or not isinstance(out, list):
         return f"PATCH {path}: couldn't read its reviews (status {status})"

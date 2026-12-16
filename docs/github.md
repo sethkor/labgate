@@ -22,7 +22,7 @@ while the gateway also has a device target or another plugin's target.
 - open a pull request from a branch into the default branch
 - edit the title or body of an issue, comment or pull request the bot wrote, and close the bot's own pull request
   while nobody has approved it
-- read `/user` and the listed repositories
+- read `/user`, `/rate_limit` and the listed repositories
 
 **What it can't do**, ever: merge, approve, reopen, edit anyone else's text, change settings, make releases, change
 files or workflows through the API, or add or remove a protected label (one only a person sets, such as `next`), or
@@ -30,21 +30,32 @@ close an issue that has one. Every write is logged on the gateway and, with Slac
 
 **Public repositories:** anything the bot writes there is published at once. Mark a repository `public: true` and the
 gateway scans each title, body and label first, with labgate's site-data scanner and your own denylist (your domain,
-host and people names), and refuses the call on a match.
+host and people names), and refuses the call on a match. The scanner also refuses private and public IP
+addresses, MAC addresses and tokens, so write a four-part version number another way (v2.1.0 build 5). A repository you don't mark
+public must be private on GitHub: the gateway checks before each write, so one made public later isn't written to
+unscanned.
 
 ## 1. Make the bot account and its token
 
 1. Make a GitHub account for the bot (a new email address, its own password and two-factor login).
 2. Add it to each repository it will work on with **Write** access, never Admin.
-3. Signed in as the bot, make a **fine-grained token** (Settings, Developer settings, Personal access tokens,
-   Fine-grained tokens): resource owner the repositories' owner, **Only select repositories** (the ones you listed),
-   and these repository permissions: Issues read and write, Pull requests read and write, Contents read-only,
-   Metadata read-only. Add Actions read and write only if you turn on `rerun` or `dispatch` below. Nothing else.
+3. Signed in as the bot, make its token (Settings, Developer settings, Personal access tokens):
+   - Repositories in an **organisation** the bot is a member of: a **fine-grained token**, resource owner the
+     organisation, **Only select repositories** (the ones you listed), and these repository permissions: Issues
+     read and write, Pull requests read and write, Contents read-only, Metadata read-only. Add Actions read and write
+     only if you turn on `rerun` or `dispatch` below. Nothing else.
+   - Repositories under **your personal account** (the bot a collaborator): fine-grained tokens can't reach those, so
+     use a **classic token** with the `repo` scope. It's much broader, which is why the gateway's fixed writes and
+     the branch rule below matter.
 
 The gateway doesn't push code. The agent pushes its branches itself, with an SSH key you add to the bot account (a
 key can push, nothing more); the rule below keeps those pushes off the default branch. In a public repository, scan
 commits before they're pushed ([tools/scan-site-data.sh](../tools/scan-site-data.sh)): the gateway only scans the
 text it sends.
+
+In each repository, set Settings, Actions, General, **Workflow permissions** to read-only. A branch the agent pushes
+can change a workflow, and that copy runs with the repository's built-in token: read-only, it can't make the writes
+the gateway refuses.
 
 Protect each repository's default branch with a rule that requires a pull request and **a code owner's approval**,
 where you are the code owner, and give the bot no way to bypass it. A plain "one approval" isn't enough: any account
@@ -116,4 +127,5 @@ plugins:
 ```
 
 Only turn on `rerun` and `dispatch` for workflows that check code, never ones that deploy or release: a re-run
-replays its commit. An invitation with Admin access is never accepted; you accept that one yourself.
+replays its commit, and `dispatch` runs the copy of the workflow file on the branch the agent names, which the agent
+may have changed. An invitation with Admin access is never accepted; you accept that one yourself.

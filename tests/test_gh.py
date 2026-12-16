@@ -37,6 +37,7 @@ class GhPlugin(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.stub.routes.clear()
         self.stub.requests.clear()
+        self.stub.answer("GET", R, body={"private": True})   # GitHub's word that the unmarked repository is private
         self.denylist = os.path.join(self.tmp, "denylist")
         with open(self.denylist, "w") as f:
             f.write("# site names\n\\bsecret-host\\b\nexample\\.net\n")
@@ -159,7 +160,7 @@ class GhPlugin(unittest.TestCase):
                      {"title": "t", "head": "x", "base": "main", "draft": True},
                      {"title": "t", "head": "../x", "base": "main"}):
             self.refused(gw, "POST", f"{R}/pulls", body=body)
-        self.refused(gw, "POST", f"{P}/pulls", body={"title": "t", "head": "x", "base": "main"}, why="only master")
+        self.refused(gw, "POST", f"{P}/pulls", body={"title": "t", "head": "x", "base": "main"}, why="may only be master")
 
     def test_admin_and_other_roles_make_no_calls(self):
         gw = self.gateway()
@@ -218,7 +219,7 @@ class GhPlugin(unittest.TestCase):
 
     def test_closing_the_bots_own_pull_request(self):
         gw = self.gateway()
-        own = {"user": {"login": BOT}, "state": "open", "merged": False}
+        own = {"user": {"login": BOT}, "state": "open", "merged": False, "labels": [{"name": "bug"}]}
         self.stub.answer("GET", f"{R}/pulls/9", body=own)
         self.stub.answer("GET", f"{R}/pulls/9/reviews", body=[{"user": {"login": "owner"}, "state": "COMMENTED"}])
         self.stub.answer("PATCH", f"{R}/pulls/9", body={"number": 9})
@@ -226,7 +227,9 @@ class GhPlugin(unittest.TestCase):
         self.stub.answer("GET", f"{R}/pulls/10/reviews", body=[{"user": {"login": "owner"}, "state": "APPROVED"},
                                                                {"user": {"login": "owner"}, "state": "COMMENTED"}])
         self.stub.answer("GET", f"{R}/pulls/11", body=dict(own, merged=True))
+        self.stub.answer("GET", f"{R}/pulls/12", body=dict(own, labels=[{"name": "next"}]))
         self.goes(gw, "PATCH", f"{R}/pulls/9", body={"state": "closed"})
+        self.refused(gw, "PATCH", f"{R}/pulls/12", body={"state": "closed"}, why="labelled next", nothing=False)
         self.refused(gw, "PATCH", f"{R}/pulls/10", body={"state": "closed"}, why="approved by owner", nothing=False)
         self.refused(gw, "PATCH", f"{R}/pulls/11", body={"state": "closed"}, why="not an open", nothing=False)
 
@@ -235,13 +238,24 @@ class GhPlugin(unittest.TestCase):
     def test_public_text_is_scanned(self):
         gw = self.gateway()
         self.stub.answer("POST", f"{P}/issues/1/comments", 201, {"id": 1})
-        for text in ("see secret-host's log", "it's at " + ".".join(("10", "1", "2", "3")), "docs on wiki.example.net",
+        for text in ("see secret-host's log", "it's at 10." + "1.2.3", "docs on wiki.example.net",
                      "token ghp_" + "a" * 36):
             self.refused(gw, "POST", f"{P}/issues/1/comments", body={"body": f"ok\n{text}"}, why="public repository")
         self.refused(gw, "POST", f"{P}/issues", body={"title": "secret-host down"}, why="public repository")
         self.goes(gw, "POST", f"{P}/issues/1/comments", body={"body": "fine: 192.0.2.1 and example.com"})
         self.stub.answer("POST", f"{R}/issues/1/comments", 201, {})
         self.goes(gw, "POST", f"{R}/issues/1/comments", body={"body": "private repo: secret-host"})   # not scanned
+
+    def test_unmarked_repository_must_be_private_on_github(self):
+        gw = self.gateway()
+        self.stub.answer("GET", R, body={"private": False})
+        self.refused(gw, "POST", f"{R}/issues/1/comments", body={"body": "x"}, why="mark it public", nothing=False)
+        self.stub.answer("GET", R, 404, {})
+        self.refused(gw, "POST", f"{R}/issues/1/comments", body={"body": "x"}, why="mark it public", nothing=False)
+
+    def test_format_characters_in_labels(self):
+        gw = self.gateway()
+        self.refused(gw, "POST", f"{R}/issues/1/labels", body={"labels": ["next\u200b"]}, why="protected")
 
     def test_public_fails_closed(self):
         gw = self.gateway(denylist=False)

@@ -61,6 +61,10 @@ release**: a version tag and the tarball's sha256 from the [releases page](https
 | **install.sh** | A Debian 12/13 machine you've set aside for it | `sudo ./install.sh --keys ./authorized_keys` from the unpacked release (`--dry-run` first shows what it changes; it needs python3-yaml to read `labgate.yaml`, so `apt-get install python3-yaml` first on a fresh machine) |
 | Docker | Trying it only | [Below](#try-it-in-10-minutes-docker-try-only) |
 
+**Guided, on Proxmox VE:** [`packaging/proxmox/labgate-install.sh`](packaging/proxmox/labgate-install.sh) does the
+Proxmox LXC path from plain questions (keys, container, first device, Slack) and ends with a first call; each
+release from the next one attaches it, pinned to that release (`--help` lists its flags for a scripted run).
+
 **On Proxmox VE**, `create-lxc.sh` makes the container once, and you upgrade it in place with each release's
 `install.sh`. To rebuild it from a recipe instead, tested before it ships and refreshed on the same identity, use
 [pvebakery](https://github.com/sethkor/pvebakery), an image pipeline for Proxmox VE, starting from its

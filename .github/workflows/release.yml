@@ -6,8 +6,9 @@
 # The tag must be vX.Y.Z, match VERSION, be signed by a key in .github/allowed_signers, have a summary of changes in its
 # message after the first line and a blank line (the top of the release notes) and point at the commit this run is for
 # (tools/verify-release-tag.sh, then main's head). The checks (ci.yml) run again on that commit; then the
-# tarball (git archive, without CI and tests: the build step's pathspecs), SHA256SUMS and a build provenance
-# attestation of the tarball, in GitHub's attestation store and attached as its Sigstore bundle,
+# tarball (git archive, without CI and tests: the build step's pathspecs), the guided installer labgate-install.sh with
+# the version and the tarball's sha256 built in (tools/pin-installer.sh), SHA256SUMS of both and a build provenance
+# attestation of both, in GitHub's attestation store and attached as its Sigstore bundle,
 # labgate-vX.Y.Z.tar.gz.sigstore.json (OpenSSF Scorecard's Signed-Releases looks at release files). Only the
 # publish job can write, and it runs nothing from the repo.
 name: Release
@@ -94,7 +95,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the tarball and SHA256SUMS
+      - name: Build the tarball, the pinned guided installer and SHA256SUMS
         env:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
@@ -106,7 +107,11 @@ jobs:
             ':(exclude).github' ':(exclude)tests' ':(exclude).gitattributes' ':(exclude).gitignore' \
             ':(exclude)requirements-dev.txt' ':(exclude)ruff.toml' ':(exclude)mcp/tests' ':(exclude).shellcheckrc' \
             | gzip -n -9 > "dist/labgate-$TAG.tar.gz"
-          (cd dist && sha256sum "labgate-$TAG.tar.gz" > SHA256SUMS && cat SHA256SUMS)
+          # The guided installer (packaging/proxmox/labgate-install.sh) with this version and the tarball's sha256
+          # built in: checking its own sha256 against SHA256SUMS pins the tarball it downloads too
+          sha=$(sha256sum "dist/labgate-$TAG.tar.gz" | cut -d' ' -f1)
+          bash tools/pin-installer.sh "$TAG" "$sha" packaging/proxmox/labgate-install.sh dist/labgate-install.sh
+          (cd dist && sha256sum "labgate-$TAG.tar.gz" labgate-install.sh > SHA256SUMS && cat SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -138,12 +143,14 @@ jobs:
           name: summary
           path: summary
       # GitHub attests only in a public repository on this plan, so a private one (staging) releases without it
-      - name: Attest the tarball's build provenance
+      - name: Attest the tarball's and the installer's build provenance
         id: attest
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/labgate-${{ needs.version.outputs.tag }}.tar.gz
+          subject-path: |
+            dist/labgate-${{ needs.version.outputs.tag }}.tar.gz
+            dist/labgate-install.sh
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,16 +159,23 @@ jobs:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           tarball=labgate-$TAG.tar.gz
-          files=("dist/$tarball" dist/SHA256SUMS)
+          files=("dist/$tarball" dist/labgate-install.sh dist/SHA256SUMS)
           if [[ -n $BUNDLE ]]; then
             cp "$BUNDLE" "dist/$tarball.sigstore.json"
             files+=("dist/$tarball.sigstore.json")
           fi
-          sha=$(cut -d' ' -f1 dist/SHA256SUMS)
+          sha=$(awk -v f="$tarball" '$2 == f {print $1}' dist/SHA256SUMS)
+          isha=$(awk '$2 == "labgate-install.sh" {print $1}' dist/SHA256SUMS)
+          [[ $sha =~ ^[0-9a-f]{64}$ && $isha =~ ^[0-9a-f]{64}$ ]] || { echo "::error::SHA256SUMS lacks a file"; exit 1; }
           {
             printf 'labgate %s\n\n%s\n\n' "$TAG" "$(cat summary/summary.md)"
             printf 'sha256 of %s:\n\n    %s\n\n' "$tarball" "$sha"
             printf 'Pin both the version and the sha256 (README.md, "Install").\n\n'
+            printf 'On Proxmox VE, the guided installer (labgate-install.sh) has this version and that sha256 built\n'
+            printf 'in. Check its own sha256 before you run it (as root on a node; it asks its questions):\n\n'
+            printf '    %s  labgate-install.sh\n\n' "$isha"
+            printf '    curl -fLO https://github.com/%s/releases/download/%s/labgate-install.sh\n' "$GH_REPO" "$TAG"
+            printf '    echo "%s  labgate-install.sh" | sha256sum -c - && bash labgate-install.sh\n\n' "$isha"
             printf "The tag is signed with the maintainer's SSH key. Check it (git verify-tag) against a copy\n"
             printf 'of the key you keep yourself, not one fetched from this repository at the same time.\n'
             if [[ -n $BUNDLE ]]; then
@@ -169,6 +183,7 @@ jobs:
               printf '    gh attestation verify %s --bundle %s.sigstore.json -R %s \\\n' "$tarball" "$tarball" "$GH_REPO"
               printf '      --signer-workflow %s/.github/workflows/release.yml \\\n' "$GH_REPO"
               printf '      --source-ref refs/heads/main\n'
+              printf '\nThe same bundle covers labgate-install.sh (the same command with its name).\n'
             fi
           } > notes.md
           gh release create "$TAG" --verify-tag --title "labgate $TAG" --notes-file notes.md "${files[@]}"

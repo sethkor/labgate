@@ -1,0 +1,795 @@
+#!/usr/bin/env bash
+# labgate's guided installer for Proxmox VE: one command on a node, as root, then plain questions, ending with a
+# working first call. It makes the SSH keys file, downloads and checks the pinned release, creates the container
+# with that release's create-lxc.sh (which runs install.sh inside it), writes labgate.yaml through `labgate-api
+# init`'s own render and checks, stores the device's key in the container the way setkey does, runs `check`, and
+# prints the agent's SSH command, an ~/.ssh/config block and a first read.
+#
+#   bash labgate-install.sh                       # asks its questions
+#   bash labgate-install.sh --non-interactive ... # every answer as a flag (--help lists them)
+#   bash labgate-install.sh --dry-run ...         # shows what it would do, changes nothing
+#
+# A release's copy (the labgate-install.sh asset) has its version and the tarball's sha256 built in
+# (tools/pin-installer.sh), so check this file's own sha256 against the release's SHA256SUMS before you run it.
+# Run from a checkout instead, it needs --version and --sha256 (or --tarball). It never pipes a download into a
+# shell, and never keeps a private key: if it makes the agent's key pair, it shows the private key once and deletes it.
+set -euo pipefail
+
+PROG=labgate-install
+REPO_URL=https://github.com/sethkor/labgate
+# Filled in by the release (tools/pin-installer.sh): the release this copy installs, and its tarball's sha256
+PINNED_VERSION=""
+PINNED_SHA256=""
+
+WRAPPER=/usr/local/bin/labgate-ssh
+TYPES=(unifi-network unifi-protect unifi-access home-assistant proxmox-ve proxmox-backup)
+VERBS=" check git setkey delkey actions init allow help classify "   # labgate-api's own words: no target's name
+CT_CONFIG=/root/labgate-guided.yaml
+CT_WEBHOOK=/root/labgate-guided-webhook
+CT_LIB=/etc/labgate/lib
+CT_HOME=/var/lib/labgate
+CT_PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+INTERACTIVE=1 DRY_RUN=0
+VERSION="" SHA256="" TARBALL=""
+AGENT_ADDRESS="" AGENT_KEY="" GEN_AGENT_KEY=0 ADMIN_KEY="" ADMIN_ADDRESS="" NO_ADMIN=0
+# shellcheck disable=SC2088   # a ~ for the home on the agent's (or admin's) machine, printed, not expanded here
+AGENT_IDENTITY="~/.ssh/labgate_gw" ADMIN_IDENTITY="~/.ssh/labgate_gw_admin"
+VMID="" CT_HOSTNAME="" STORAGE="" BRIDGE="" VLAN="" IP="" GW=""
+GATEWAY_NAME="" DEVICE_TYPE="" DEVICE_NAME="" DEVICE_ADDRESS="" DEVICE_URL="" DEVICE_SITE="" DEVICE_CERT=""
+DEVICE_TOKEN_ID="" DEVICE_KEY_FILE="" DEVICE_TLS_INSECURE=0 SLACK_FILE=""
+
+usage() {
+  cat <<EOF
+Usage: $0 [options]   (as root on a Proxmox VE node; without options it asks for each answer)
+
+The release (a release's own copy of this file has both built in${PINNED_VERSION:+: $PINNED_VERSION}):
+  --version vX.Y.Z           the release to install, with --sha256
+  --sha256 HEX               its tarball's sha256, from the release page
+  --tarball FILE             a release tarball you already have (with --sha256 to check it)
+
+Keys (who may call the gateway):
+  --agent-address ADDR       the agent machine's IP address or DNS name (a name is looked up here, and the
+                             address it has now is what's used), or a network like 192.0.2.0/24; comma-separated
+  --agent-key FILE           the agent's public key (a .pub file, or the key line itself)
+  --generate-agent-key       make the agent's key pair here instead: the private key is shown once, never kept
+  --agent-identity PATH      where the agent keeps its private key, for the printed ~/.ssh/config (default $AGENT_IDENTITY)
+  --admin-key FILE           your admin public key, made where you work (never on the agent machine)
+  --admin-address ADDR       the address your admin key connects from (as --agent-address)
+  --admin-identity PATH      (default $ADMIN_IDENTITY)
+  --no-admin-key             no admin key now (add one later with install.sh --keys)
+
+Container (defaults shown before it's made):
+  --vmid N --hostname NAME --storage ID --bridge BR --vlan TAG --ip dhcp|CIDR --gw ADDR
+
+Device (the first one; add more later in labgate.yaml):
+  --device-type TYPE         one of: ${TYPES[*]}
+  --device-name NAME         the target's name (default: its type)
+  --device-address HOST      its IP address or DNS name (the URL is made from it), or
+  --device-url URL           https://host[:port]
+  --device-site SITE         unifi-network's site (default: default)
+  --device-cert-sha256 HEX   unifi-access's certificate SHA-256
+  --device-token-id ID       proxmox-ve and proxmox-backup: the API token's ID (user@realm!name)
+  --device-key-file FILE     a file holding its API key, token or token secret (one line); never on the command line
+  --device-tls-insecure      don't check the device's certificate (encrypted, not verified; not recommended)
+  --gateway-name NAME        the gateway's name in logs and Slack (default: the container's host name)
+  --slack-webhook FILE       a file holding a Slack webhook URL for alerts (optional)
+
+  --non-interactive          ask nothing: every answer from the flags (or its default)
+  --dry-run                  show what would be done; change nothing
+  -h, --help                 this help
+EOF
+}
+
+die() { echo "$PROG: $*" >&2; exit 1; }
+say() { echo "$PROG: $*"; }
+note() { printf '\n%s\n' "$*"; }
+run() { if (( DRY_RUN )); then printf '+'; printf ' %q' "$@"; printf '\n'; else "$@"; fi; }
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --version) VERSION=${2:?}; shift 2 ;;
+    --sha256) SHA256=${2:?}; shift 2 ;;
+    --tarball) TARBALL=${2:?}; shift 2 ;;
+    --agent-address) AGENT_ADDRESS=${2:?}; shift 2 ;;
+    --agent-key) AGENT_KEY=${2:?}; shift 2 ;;
+    --generate-agent-key) GEN_AGENT_KEY=1; shift ;;
+    --agent-identity) AGENT_IDENTITY=${2:?}; shift 2 ;;
+    --admin-key) ADMIN_KEY=${2:?}; shift 2 ;;
+    --admin-address) ADMIN_ADDRESS=${2:?}; shift 2 ;;
+    --admin-identity) ADMIN_IDENTITY=${2:?}; shift 2 ;;
+    --no-admin-key) NO_ADMIN=1; shift ;;
+    --vmid) VMID=${2:?}; shift 2 ;;
+    --hostname) CT_HOSTNAME=${2:?}; shift 2 ;;
+    --storage) STORAGE=${2:?}; shift 2 ;;
+    --bridge) BRIDGE=${2:?}; shift 2 ;;
+    --vlan) VLAN=${2:?}; shift 2 ;;
+    --ip) IP=${2:?}; shift 2 ;;
+    --gw) GW=${2:?}; shift 2 ;;
+    --device-type) DEVICE_TYPE=${2:?}; shift 2 ;;
+    --device-name) DEVICE_NAME=${2:?}; shift 2 ;;
+    --device-address) DEVICE_ADDRESS=${2:?}; shift 2 ;;
+    --device-url) DEVICE_URL=${2:?}; shift 2 ;;
+    --device-site) DEVICE_SITE=${2:?}; shift 2 ;;
+    --device-cert-sha256) DEVICE_CERT=${2:?}; shift 2 ;;
+    --device-token-id) DEVICE_TOKEN_ID=${2:?}; shift 2 ;;
+    --device-key-file) DEVICE_KEY_FILE=${2:?}; shift 2 ;;
+    --device-tls-insecure) DEVICE_TLS_INSECURE=1; shift ;;
+    --gateway-name) GATEWAY_NAME=${2:?}; shift 2 ;;
+    --slack-webhook) SLACK_FILE=${2:?}; shift 2 ;;
+    --non-interactive|--yes) INTERACTIVE=0; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; die "unknown option: $1" ;;
+  esac
+done
+
+# --- Asking ----------------------------------------------------------------------------------------------------------
+
+# A check function takes the answer, and either sets VAL (the answer as it will be used) and returns 0, or sets ERR
+# (said to the person, in plain words) and returns 1.
+VAL="" ERR=""
+
+# ask VAR FLAG PROMPT DEFAULT CHECK [hidden]: VAR from its flag if given (checked), else asked (up to 3 tries; an
+# empty answer takes DEFAULT), else, with --non-interactive, DEFAULT or a refusal naming the flag.
+ask() {
+  local var=$1 flag=$2 prompt=$3 def=$4 check=$5 hidden=${6:-} ans tries
+  if [[ -n ${!var:-} ]]; then
+    "$check" "${!var}" || die "$flag: $ERR"
+    printf -v "$var" '%s' "$VAL"; return 0
+  fi
+  if (( ! INTERACTIVE )); then
+    [[ -n $def ]] || die "no answer for \"$prompt\": give $flag"
+    "$check" "$def" || die "$flag: $ERR"
+    printf -v "$var" '%s' "$VAL"; return 0
+  fi
+  for tries in 1 2 3; do
+    if [[ -n $hidden ]]; then
+      read -rs -p "$prompt${def:+ [$def]}: " ans || die "the input ended: nothing was changed"
+      echo
+    else
+      read -r -p "$prompt${def:+ [$def]}: " ans || die "the input ended: nothing was changed"
+    fi
+    ans=${ans#"${ans%%[![:space:]]*}"} ans=${ans%"${ans##*[![:space:]]}"}
+    [[ -n $ans ]] || ans=$def
+    if "$check" "$ans"; then printf -v "$var" '%s' "$VAL"; return 0; fi
+    echo "  $ERR" >&2
+    (( tries < 3 )) || break
+  done
+  die "no usable answer in 3 tries: nothing was changed"
+}
+
+# yes_no PROMPT DEFAULT(y|n): true for yes. Without a terminal (--non-interactive), DEFAULT.
+yes_no() {
+  local ans
+  (( INTERACTIVE )) || [[ $2 == y ]] || return 1
+  (( INTERACTIVE )) || return 0
+  read -r -p "$1 [$([[ $2 == y ]] && echo Y/n || echo y/N)]: " ans || die "the input ended: nothing was changed"
+  ans=${ans:-$2}
+  [[ $ans == [Yy]* ]]
+}
+
+# --- Checks for each answer ------------------------------------------------------------------------------------------
+
+v4_ok() {
+  [[ $1 =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] &&
+    (( BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 && BASH_REMATCH[3] <= 255 && BASH_REMATCH[4] <= 255 ))
+}
+
+# A from= list for an address answer: IP addresses and networks as they are; a DNS name looked up now and replaced by
+# its addresses (sshd's from= must hold addresses: a name there could be matched against a reverse DNS name anyone
+# controlling that DNS can set). install.sh --check-keys checks the result again, with the gateway's own rules.
+RESOLVED_NOTE=""
+check_from() {
+  local entry addrs a out=() seen=" "
+  local -a entries=()
+  RESOLVED_NOTE=""
+  IFS=', ' read -ra entries <<<"$1"
+  (( ${#entries[@]} )) || { ERR="give an IP address (like 192.0.2.10) or a DNS name (like agent.example.com)"; return 1; }
+  for entry in "${entries[@]}"; do
+    [[ -n $entry ]] || continue
+    if [[ $entry =~ ^[0-9.]+(/[0-9]{1,2})?$ ]]; then
+      v4_ok "${entry%/*}" || { ERR="$entry isn't an IP address (four numbers 0 to 255, like 192.0.2.10)"; return 1; }
+      a=$entry
+    elif [[ $entry =~ ^[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(/[0-9]{1,3})?$ ]]; then
+      a=$entry   # IPv6: install.sh --check-keys reads it fully
+    elif [[ $entry =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,62})?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62})?)*\.?$ && $entry =~ [A-Za-z] ]]; then
+      addrs=$(getent ahosts "$entry" 2>/dev/null | awk '{print $1}' | awk '!seen[$0]++') || true
+      [[ -n $addrs ]] || { ERR="can't find $entry's address from here: check the spelling, or give its IP address"; return 1; }
+      RESOLVED_NOTE+="$entry is $(tr '\n' ' ' <<<"$addrs")(looked up now); "
+      for a in $addrs; do [[ $seen == *" $a "* ]] || out+=("$a"); seen+="$a "; done
+      continue
+    else
+      ERR="'$entry' isn't an IP address, a network or a DNS name (no * or ? patterns)"; return 1
+    fi
+    [[ $seen == *" $a "* ]] || out+=("$a"); seen+="$a "
+  done
+  (( ${#out[@]} )) || { ERR="no address given"; return 1; }
+  VAL=$(IFS=,; echo "${out[*]}")
+}
+
+KEY_RE='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:blank:]]+[A-Za-z0-9+/]+=*([[:blank:]].*)?$'
+
+# A public key: a file (its first key line) or the line itself. VAL is "type base64", without the comment.
+check_pubkey() {
+  local text=$1 line
+  if [[ -f $text ]]; then
+    [[ -r $text ]] || { ERR="can't read $text"; return 1; }
+    if grep -q 'PRIVATE KEY' "$text"; then
+      ERR="$text is a private key: give the public one (the .pub file next to it); never copy a private key around"
+      return 1
+    fi
+    line=$(grep -m1 -E "$KEY_RE" "$text" || true)
+  else
+    [[ $text != *'PRIVATE KEY'* ]] || { ERR="that's a private key: give the public one (the .pub file's line)"; return 1; }
+    line=$text
+  fi
+  [[ $line =~ $KEY_RE ]] || { ERR="not an SSH public key: it starts ssh-ed25519 AAAA... (the .pub file's one line), or give the .pub file's path"; return 1; }
+  local a b
+  read -r a b _ <<<"$line"
+  if command -v ssh-keygen >/dev/null && ! ssh-keygen -l -f /dev/stdin <<<"$a $b" >/dev/null 2>&1; then
+    ERR="that key doesn't read as an SSH public key (copied in part?)"; return 1
+  fi
+  VAL="$a $b"
+}
+
+check_vmid() { [[ $1 =~ ^[1-9][0-9]{2,8}$ ]] || { ERR="a container ID is a number, 100 or more"; return 1; }; VAL=$1; }
+check_hostname() { [[ $1 =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { ERR="lower-case letters, digits and -"; return 1; }; VAL=$1; }
+check_word() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { ERR="letters, digits, ., _ and - only"; return 1; }; VAL=$1; }
+check_vlan() { [[ $1 == none || ( $1 =~ ^[1-9][0-9]{0,3}$ && $1 -le 4094 ) ]] || { ERR="a VLAN number (1 to 4094), or none"; return 1; }; VAL=$1; }
+check_ip() {
+  [[ $1 == dhcp ]] && { VAL=dhcp; return 0; }
+  if [[ $1 =~ ^([0-9.]+)/([0-9]{1,2})$ ]] && v4_ok "${BASH_REMATCH[1]}" && (( BASH_REMATCH[2] <= 32 )); then
+    VAL=$1; return 0
+  fi
+  ERR="dhcp, or an address with its network size, like 192.0.2.50/24"; return 1
+}
+check_gw() { [[ $1 == none ]] || v4_ok "$1" || { ERR="the router's IP address, like 192.0.2.1"; return 1; }; VAL=$1; }
+check_type() {
+  local t
+  for t in "${TYPES[@]}"; do [[ $1 == "$t" ]] && { VAL=$1; return 0; }; done
+  ERR="one of: ${TYPES[*]}"; return 1
+}
+check_target_name() {
+  [[ $1 =~ ^[a-z][a-z0-9-]{1,30}$ ]] || { ERR="lower-case letters, digits and -, a letter first, 2 to 31 long"; return 1; }
+  [[ $VERBS != *" $1 "* ]] || { ERR="$1 is one of labgate-api's own words: pick another name"; return 1; }
+  VAL=$1
+}
+check_gateway_name() { [[ $1 =~ ^[a-z][a-z0-9]{1,15}$ ]] || { ERR="2 to 16 lower-case letters and digits, a letter first"; return 1; }; VAL=$1; }
+URL_RE='^https://([A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$'
+check_url() {
+  [[ $1 =~ $URL_RE ]] || { ERR="https:// then the device's name or address, and :port if it needs one; nothing after (like https://192.0.2.1 or https://pve.example.com:8006)"; return 1; }
+  VAL=$1
+}
+check_host() {
+  local h=$1
+  [[ $h != http://* ]] || { ERR="labgate talks to devices over HTTPS only: give the address without http://"; return 1; }
+  h=${h#https://} h=${h%/}
+  [[ $h =~ ^[A-Za-z0-9.:-]+$ ]] || { ERR="the device's IP address (like 192.0.2.1) or DNS name (like unifi.example.com)"; return 1; }
+  VAL=$h
+}
+check_site() { [[ $1 =~ ^[A-Za-z0-9_-]+$ ]] || { ERR="letters, digits, _ and - (most have just one site: default)"; return 1; }; VAL=$1; }
+check_cert() {
+  local c=${1#*=}   # openssl's "sha256 Fingerprint=AB:CD:..." as it prints it
+  [[ $c =~ ^[0-9A-Fa-f]{64}$ || $c =~ ^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}$ ]] ||
+    { ERR="64 hex digits, or 32 pairs with colons (what openssl prints after Fingerprint=)"; return 1; }
+  VAL=$c
+}
+check_token_id() {
+  [[ $1 =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$ ]] ||
+    { ERR="user@realm!tokenname, as the device shows it (like labgate@pve!gw)"; return 1; }
+  VAL=$1
+}
+check_secret() {
+  [[ -n $1 ]] || { ERR="nothing entered"; return 1; }
+  [[ $1 =~ ^[[:print:]]+$ ]] || { ERR="one line of printable characters"; return 1; }
+  VAL=$1
+}
+check_webhook() {
+  [[ -z $1 || $1 == none ]] && { VAL=none; return 0; }
+  [[ $1 =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9/]+$ ]] ||
+    { ERR="a Slack webhook URL starts https://hooks.slack.com/services/ (or press Enter for none)"; return 1; }
+  VAL=$1
+}
+
+# one_line FILE: FILE's single line (a key file, a webhook file), or a refusal
+one_line() {
+  [[ -r $1 ]] || die "can't read $1"
+  [[ $(grep -c '' "$1") == 1 ]] || die "$1 must hold exactly one line"
+  head -n1 "$1"
+}
+
+# --- Before anything else --------------------------------------------------------------------------------------------
+
+if (( ! DRY_RUN )); then
+  [[ $(id -u) == 0 ]] || die "run this as root on a Proxmox VE node (or try --dry-run first)"
+  for c in pct pvesh pveam sha256sum tar; do
+    command -v "$c" >/dev/null || die "$c not found: run this on a Proxmox VE node, as root"
+  done
+fi
+if (( INTERACTIVE )) && [[ ! -t 0 ]]; then
+  die "no terminal to ask on: run it in a terminal, or give every answer as a flag with --non-interactive (--help)"
+fi
+
+# The release: pinned in a release's copy, else from the flags
+if [[ -n $TARBALL ]]; then
+  [[ -z $VERSION ]] || die "--tarball or --version, not both"
+  [[ -r $TARBALL ]] || die "can't read --tarball $TARBALL"
+else
+  VERSION=${VERSION:-$PINNED_VERSION}
+  if [[ -z $SHA256 && $VERSION == "$PINNED_VERSION" ]]; then SHA256=$PINNED_SHA256; fi
+  [[ $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    die "which release? --version vX.Y.Z and --sha256 from the release page (a release's own labgate-install.sh has them built in)"
+  [[ -n $SHA256 ]] || die "--sha256 is needed with --version $VERSION: the tarball's sha256 from the release page"
+fi
+[[ -z $SHA256 || $SHA256 =~ ^[0-9a-f]{64}$ ]] || die "--sha256 must be 64 lower-case hex digits (the release page's)"
+
+cat <<EOF
+labgate guided install${VERSION:+ ($VERSION)}. It asks a few questions, then makes a small container on this node
+that holds your devices' keys, so the computer your AI agent runs on never has them. Nothing changes until you
+say yes at the end. Ctrl-C stops it at any time.
+EOF
+(( ! DRY_RUN )) || say "dry run: nothing will change"
+
+# --- 1. Keys ---------------------------------------------------------------------------------------------------------
+
+note "1. The agent machine: the computer your AI agent runs on. The gateway lets its SSH key in only from its address."
+ask AGENT_ADDRESS --agent-address "Its IP address or DNS name (like 192.0.2.10 or agent.example.com)" "" check_from
+[[ -z $RESOLVED_NOTE ]] || say "${RESOLVED_NOTE%; }. The key will work only from $AGENT_ADDRESS: SSH's from= takes addresses, not names, so if the machine's address changes, update the key"
+
+AGENT_PRIV=""
+# The agent's key pair made here, in memory-backed storage where there is one: the private key is kept only in this
+# shell's memory, to be shown once at the end, and its file is deleted at once
+gen_agent_key() {
+  local kdir
+  [[ -z $AGENT_KEY ]] || die "--agent-key or --generate-agent-key, not both"
+  if (( DRY_RUN )); then
+    AGENT_KEY="ssh-ed25519 DryRunNoKeyMade"
+    say "would make the agent's key pair, show its private key once at the end, and keep neither"
+    return 0
+  fi
+  [[ -t 1 ]] || die "--generate-agent-key shows the private key on the terminal, and this output isn't one (a log?): make the key on the agent machine and give --agent-key"
+  command -v ssh-keygen >/dev/null || die "no ssh-keygen here to make a key: make it on the agent machine and give its .pub"
+  kdir=$(mktemp -d "$([[ -d /dev/shm ]] && echo /dev/shm || echo "${TMPDIR:-/tmp}")/labgate-key.XXXXXX")
+  ssh-keygen -q -t ed25519 -N "" -C "labgate agent" -f "$kdir/k" </dev/null || { rm -rf "$kdir"; die "ssh-keygen failed"; }
+  AGENT_PRIV=$(cat "$kdir/k")
+  AGENT_KEY=$(cut -d' ' -f1,2 "$kdir/k.pub")
+  rm -rf "$kdir"
+}
+check_key_or_make() { if [[ $1 == make ]]; then VAL="make"; else check_pubkey "$1"; fi; }
+if (( GEN_AGENT_KEY )); then
+  gen_agent_key
+elif [[ -z $AGENT_KEY ]] && (( INTERACTIVE )); then
+  note "Its SSH public key. Best made on the agent machine itself: ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw
+then paste the line from ~/.ssh/labgate_gw.pub here (it starts ssh-ed25519), or give that file's path.
+No key yet? Type make and one is made here: its private key is shown once at the end for you to copy, never kept."
+  ask AGENT_KEY --agent-key "The agent's public key, its .pub file, or make" "" check_key_or_make
+  if [[ $AGENT_KEY == make ]]; then AGENT_KEY=""; GEN_AGENT_KEY=1; gen_agent_key; fi
+else
+  ask AGENT_KEY --agent-key "The agent's public key" "" check_pubkey
+fi
+
+note "2. Your admin key: lets you change device keys later (ssh -t ... setkey). Make it on the computer you work from,
+never on the agent machine (its whole point is that the agent can't use it): ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw_admin"
+if [[ -z $ADMIN_KEY ]] && (( ! NO_ADMIN )); then
+  if (( INTERACTIVE )); then
+    yes_no "Add an admin key now?" y || NO_ADMIN=1
+  else
+    die "give --admin-key FILE and --admin-address ADDR, or --no-admin-key"
+  fi
+fi
+if (( ! NO_ADMIN )); then
+  ask ADMIN_KEY --admin-key "Your admin public key (the .pub line or file)" "" check_pubkey
+  [[ ${ADMIN_KEY#* } != "${AGENT_KEY#* }" ]] || die "the admin key is the agent's key: the admin key must be a different one, kept off the agent machine"
+  ask ADMIN_ADDRESS --admin-address "The IP address or DNS name of the computer you work from" "" check_from
+  [[ -z $RESOLVED_NOTE ]] || say "${RESOLVED_NOTE%; }"
+else
+  say "no admin key: you can still change keys from this node (pct enter), or add one later"
+fi
+
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+KEYS=$work/authorized_keys
+{
+  echo "# labgate: written by labgate-install.sh. Who may call the gateway, and as which role."
+  echo "restrict,from=\"$AGENT_ADDRESS\",command=\"$WRAPPER agent\" $AGENT_KEY agent"
+  (( NO_ADMIN )) || echo "restrict,pty,from=\"$ADMIN_ADDRESS\",command=\"$WRAPPER admin\" $ADMIN_KEY admin"
+} > "$KEYS"
+chmod 0600 "$KEYS"
+
+# --- 2. Container ----------------------------------------------------------------------------------------------------
+
+default_storage() {
+  local list s
+  list=$(pvesm status --content rootdir 2>/dev/null | awk 'NR > 1 && $3 == "active" {print $1}') || true
+  for s in local-lvm local-zfs; do grep -qx "$s" <<<"$list" && { echo "$s"; return; }; done
+  echo "${list%%$'\n'*}" | grep . || echo local-lvm
+}
+if [[ -z $VMID ]]; then
+  if command -v pvesh >/dev/null; then
+    VMID_DEF=$(pvesh get /cluster/nextid) || die "couldn't ask Proxmox VE for a free container ID (pvesh get /cluster/nextid): give --vmid"
+  else
+    VMID_DEF=900
+  fi
+else
+  VMID_DEF=$VMID
+fi
+STORAGE_DEF=${STORAGE:-$(default_storage)}
+note "3. The container that runs the gateway: Debian, 1 core, 256 MB memory, 2 GB disk. Suggested settings:
+   ID $VMID_DEF, host name ${CT_HOSTNAME:-labgate}, disk on $STORAGE_DEF, network ${BRIDGE:-vmbr0}${VLAN:+ (VLAN $VLAN)}, address ${IP:-from DHCP}
+A fixed address is better than DHCP's (the agent connects to it); you can also reserve one in your router."
+change=0
+(( INTERACTIVE )) && yes_no "Change any of these?" n && change=1
+if (( change )); then
+  ask VMID --vmid "Container ID" "$VMID_DEF" check_vmid
+  ask CT_HOSTNAME --hostname "Host name" labgate check_hostname
+  ask STORAGE --storage "Storage for its disk" "$STORAGE_DEF" check_word
+  ask BRIDGE --bridge "Network bridge" vmbr0 check_word
+  ask VLAN --vlan "VLAN (none if you don't use VLANs)" none check_vlan
+  ask IP --ip "Address: dhcp, or a fixed one with its network size (192.0.2.50/24)" dhcp check_ip
+  [[ $IP == dhcp ]] || ask GW --gw "Its router (gateway) address" "" check_gw
+else
+  VMID=${VMID:-$VMID_DEF} STORAGE=$STORAGE_DEF
+  check_vmid "$VMID" || die "--vmid: $ERR"
+  check_hostname "${CT_HOSTNAME:=labgate}" || die "--hostname: $ERR"
+  check_word "$STORAGE" || die "--storage: $ERR"
+  check_word "${BRIDGE:=vmbr0}" || die "--bridge: $ERR"
+  [[ -z $VLAN ]] || check_vlan "$VLAN" || die "--vlan: $ERR"
+  check_ip "${IP:=dhcp}" || die "--ip: $ERR"
+  [[ -z $GW ]] || check_gw "$GW" || die "--gw: $ERR"
+fi
+[[ $VLAN != none ]] || VLAN=""
+GW_NONE=0; [[ $GW != none ]] || { GW=""; GW_NONE=1; }
+[[ -z $GW || $IP != dhcp ]] || die "--gw goes with a fixed --ip"
+if [[ $IP != dhcp && -z $GW && $GW_NONE == 0 ]]; then
+  die "a fixed --ip needs --gw: your router's address (without one the container can't reach the internet to install), or --gw none"
+fi
+
+# --- 3. Device -------------------------------------------------------------------------------------------------------
+
+note "4. Your first device (add more later in /etc/labgate/labgate.yaml). Types:
+   unifi-network (UniFi console: UDM, UDR, Cloud Gateway)   unifi-protect (UniFi cameras)   unifi-access (door access)
+   home-assistant   proxmox-ve   proxmox-backup"
+ask DEVICE_TYPE --device-type "Its type" "" check_type
+ask DEVICE_NAME --device-name "A short name for it (the agent uses it in each call)" "$DEVICE_TYPE" check_target_name
+case $DEVICE_TYPE in
+  proxmox-ve) port=:8006 ;;
+  proxmox-backup) port=:8007 ;;
+  home-assistant) port=:8123 ;;
+  unifi-access) port=:12445 ;;   # Access's developer API: its own server and certificate, not the console's :443
+  *) port="" ;;
+esac
+if [[ -z $DEVICE_URL ]]; then
+  ask DEVICE_ADDRESS --device-address "Its address: what you type in a browser to reach it (like 192.0.2.1 or unifi.example.com)" "" check_host
+  if [[ $DEVICE_ADDRESS == *:*:* ]]; then host="[$DEVICE_ADDRESS]"; else host=$DEVICE_ADDRESS; fi
+  [[ $host == *:[0-9]* && $host != \[* ]] && port=""
+  if (( INTERACTIVE )); then
+    ask DEVICE_URL --device-url "Its URL (press Enter if this is right)" "https://$host$port" check_url
+  else
+    DEVICE_URL=https://$host$port
+    check_url "$DEVICE_URL" || die "--device-address: $ERR"
+  fi
+else
+  check_url "$DEVICE_URL" || die "--device-url: $ERR"
+fi
+if [[ $DEVICE_TYPE == unifi-network ]]; then
+  ask DEVICE_SITE --device-site "Its site (most have one, called default)" default check_site
+fi
+if [[ $DEVICE_TYPE == unifi-access && -z $DEVICE_CERT ]]; then
+  note "UniFi Access is checked by its certificate's fingerprint (its SHA-256), not by a name."
+  hp=${DEVICE_URL#https://}
+  port_re='(^[^:]+|\]):[0-9]+$'   # a port after a name, an IPv4 address or a [bracketed IPv6 address]
+  [[ $hp =~ $port_re ]] || hp=$hp:443
+  if (( INTERACTIVE && ! DRY_RUN )) && command -v openssl >/dev/null && yes_no "Read it from the device now?" y; then
+    fp=$(openssl s_client -connect "$hp" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null) || fp=""
+    if [[ -n $fp ]]; then
+      echo "  The device at $hp shows: ${fp#*=}"
+      yes_no "Use it? (only if you're sure this is your device)" y && DEVICE_CERT=${fp#*=}
+    else
+      echo "  Couldn't read it from $hp."
+    fi
+  fi
+  ask DEVICE_CERT --device-cert-sha256 "Its certificate SHA-256 (openssl s_client -connect $hp | openssl x509 -noout -fingerprint -sha256)" "" check_cert
+elif [[ -n $DEVICE_CERT ]]; then
+  die "--device-cert-sha256 is for unifi-access only (the other types check the certificate's name and issuer)"
+fi
+
+# The device's key slots: labgate.yaml's key names are the target's name in capitals, - as _, plus the slot's suffix
+# (lib/labgate/config.py, TYPES)
+PREFIX=$(tr 'a-z-' 'A-Z_' <<<"$DEVICE_NAME")
+case $DEVICE_TYPE in
+  unifi-network|unifi-protect) SECRET_NAME=${PREFIX}_API_KEY SECRET_WHAT="API key"
+    SECRET_HELP="Make one in the UniFi console's settings (an API key for the Integrations API)." ;;
+  unifi-access) SECRET_NAME=${PREFIX}_TOKEN SECRET_WHAT="API token"
+    SECRET_HELP="Make one in UniFi Access's settings." ;;
+  home-assistant) SECRET_NAME=${PREFIX}_TOKEN SECRET_WHAT="long-lived access token"
+    SECRET_HELP="Make one in Home Assistant: your profile, Security, Long-lived access tokens." ;;
+  proxmox-ve|proxmox-backup) SECRET_NAME=${PREFIX}_TOKEN_SECRET SECRET_WHAT="API token secret"
+    SECRET_HELP="Make an API token on it (Datacenter or Configuration, Permissions, API Token) for a user that may read (an Audit role)." ;;
+esac
+note "Its $SECRET_WHAT. $SECRET_HELP
+It goes straight into the container and is never shown or kept here. labgate only reads with it until you allow
+writes in labgate.yaml."
+if [[ $DEVICE_TYPE == proxmox-* ]]; then
+  ask DEVICE_TOKEN_ID --device-token-id "The API token's ID (like labgate@pve!gw)" "" check_token_id
+fi
+DEVICE_SECRET=""
+if [[ -n $DEVICE_KEY_FILE ]]; then
+  DEVICE_SECRET=$(one_line "$DEVICE_KEY_FILE")
+  check_secret "$DEVICE_SECRET" || die "--device-key-file: $ERR"
+elif (( INTERACTIVE )); then
+  ask DEVICE_SECRET --device-key-file "The $SECRET_WHAT (typing is hidden)" "" check_secret hidden
+else
+  die "give --device-key-file FILE: a file holding the device's $SECRET_WHAT (never on the command line)"
+fi
+
+if [[ -z $GATEWAY_NAME ]]; then
+  if [[ $CT_HOSTNAME =~ ^[a-z][a-z0-9]{1,15}$ ]]; then GATEWAY_NAME=$CT_HOSTNAME; else GATEWAY_NAME=labgate; fi
+fi
+check_gateway_name "$GATEWAY_NAME" || die "--gateway-name: $ERR"
+
+# --- 4. Slack (optional) ---------------------------------------------------------------------------------------------
+
+WEBHOOK=none
+if [[ -n $SLACK_FILE ]]; then
+  check_webhook "$(one_line "$SLACK_FILE")" || die "--slack-webhook: $ERR"; WEBHOOK=$VAL
+elif (( INTERACTIVE )); then
+  note "5. Slack (optional): labgate can post its alerts (refused calls, key changes, writes) to a Slack channel
+through an incoming webhook (docs/slack.md). Press Enter to skip; you can add it later."
+  ask WEBHOOK --slack-webhook "Slack webhook URL (typing is hidden)" none check_webhook hidden
+fi
+if [[ $WEBHOOK != none ]]; then
+  ( umask 077; printf '%s\n' "$WEBHOOK" > "$work/slack-webhook" )
+fi
+
+# --- What happens next -----------------------------------------------------------------------------------------------
+
+note "Ready. This will:
+  - $([[ -n $VERSION ]] && echo "download labgate $VERSION" || echo "use $TARBALL"), and check its sha256${SHA256:+ ($SHA256)}
+  - create container $VMID ($CT_HOSTNAME) on $STORAGE, network $BRIDGE${VLAN:+ VLAN $VLAN}, address $IP, and install labgate in it
+  - let the agent's key in from $AGENT_ADDRESS (API calls only)$( (( NO_ADMIN )) || echo "
+  - let your admin key in from $ADMIN_ADDRESS (also setkey and delkey)")
+  - add $DEVICE_NAME ($DEVICE_TYPE) at $DEVICE_URL${DEVICE_SITE:+, site $DEVICE_SITE}, read-only, and store its $SECRET_WHAT as $SECRET_NAME
+  - Slack: $([[ $WEBHOOK == none ]] && echo none || echo "alerts to your webhook")$( (( ! DEVICE_TLS_INSECURE )) || echo "
+  - NOT check the device's certificate (--device-tls-insecure)")
+The SSH keys file (public keys only):"
+sed 's/^/    /' "$KEYS"
+if (( INTERACTIVE && ! DRY_RUN )); then
+  yes_no "Go ahead?" n || die "stopped: nothing was changed"
+fi
+
+# --- The release, checked --------------------------------------------------------------------------------------------
+
+if [[ -z $TARBALL ]]; then
+  TARBALL=$work/labgate-$VERSION.tar.gz
+  if (( DRY_RUN )); then
+    run curl -fsSL --proto '=https' -o "$TARBALL" "$REPO_URL/releases/download/$VERSION/labgate-$VERSION.tar.gz"
+  else
+    command -v curl >/dev/null || die "curl not found"
+    say "downloading $VERSION"
+    curl -fsSL --proto '=https' -o "$TARBALL" "$REPO_URL/releases/download/$VERSION/labgate-$VERSION.tar.gz" ||
+      die "couldn't download $VERSION from $REPO_URL/releases: nothing was changed"
+  fi
+fi
+SRC=""
+if [[ -f $TARBALL ]]; then
+  got=$(sha256sum "$TARBALL" | cut -d' ' -f1)
+  if [[ -n $SHA256 && $got != "$SHA256" ]]; then
+    die "$(basename "$TARBALL"): its sha256 is $got, not $SHA256: not installing it (a wrong file or a changed one)"
+  fi
+  [[ -n $SHA256 ]] || say "$(basename "$TARBALL"): sha256 $got (no --sha256 given to check it against)"
+  SHA256=$got
+  SRC=$work/src
+  mkdir "$SRC"
+  tar -xzf "$TARBALL" -C "$SRC" --strip-components=1 || die "$TARBALL isn't a labgate release tarball"
+  for f in install.sh packaging/proxmox/create-lxc.sh; do
+    [[ -f $SRC/$f ]] || die "$TARBALL has no $f: not a labgate release"
+  done
+  say "release checked: sha256 $SHA256"
+  # The keys file, checked by the release's own install.sh (the rules the gateway itself keeps)
+  bash "$SRC/install.sh" --check-keys --keys "$KEYS" || die "the keys file above was refused: nothing was changed"
+fi
+
+# --- The container ---------------------------------------------------------------------------------------------------
+
+lxc=(--keys "$KEYS" --tarball "$TARBALL" --sha256 "$SHA256" --vmid "$VMID" --hostname "$CT_HOSTNAME"
+     --storage "$STORAGE" --bridge "$BRIDGE" --ip "$IP")
+[[ -z $VLAN ]] || lxc+=(--vlan "$VLAN")
+[[ -z $GW ]] || lxc+=(--gw "$GW")
+if (( DRY_RUN )); then
+  if [[ -n $SRC ]]; then
+    bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" --dry-run
+  else
+    run packaging/proxmox/create-lxc.sh "${lxc[@]}"
+  fi
+  say "would then, in container $VMID: write labgate.yaml (gateway $GATEWAY_NAME; $DEVICE_NAME, $DEVICE_TYPE, $DEVICE_URL, read-only) through init's checks and install it with install.sh --config$([[ $WEBHOOK == none ]] || echo " --slack-webhook")"
+  say "would store $SECRET_NAME${DEVICE_TOKEN_ID:+ and ${PREFIX}_TOKEN_ID}$( (( ! DEVICE_TLS_INSECURE )) || echo " and ${PREFIX}_TLS_INSECURE") as setkey does, then run labgate-api check"
+  exit 0
+fi
+# The generated private key, before anything can stop the run: its public half goes into the container next
+if [[ -n $AGENT_PRIV ]]; then
+  cat <<EOF
+
+========================================================================================================================
+The agent's PRIVATE key, shown this once, now, and not kept anywhere here. On the agent machine, save it as
+$AGENT_IDENTITY (chmod 600 it), and never copy it anywhere else:
+
+$AGENT_PRIV
+========================================================================================================================
+EOF
+  AGENT_PRIV=""
+fi
+bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" ||
+  die "creating the container failed (above). If container $VMID was made, it's left there for you to look at (pct destroy $VMID removes it)"
+say "(create-lxc.sh's \"next:\" line above is for a manual install: this installer does those steps itself)"
+LEFT="container $VMID is installed but not finished; fix the above and run this again with another --vmid, or finish by hand (README.md, Install)"
+
+# In the container: Python with the gateway's own modules (/etc/labgate/lib), as root for the config and as the
+# gateway user for its keys. Never a secret on a command line: the key value goes in on stdin.
+PY=$(cat <<'PY'
+import os, sys
+sys.dont_write_bytecode = True
+lib, cmd, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+sys.path.insert(0, lib)
+P = "labgate-install"
+if cmd == "config":
+    # init's own render and checks (labgate.setup), on the answers checked by the installer
+    from labgate import config, setup
+    out, name, notify, webhook, tname, ttype, url, site, cert = args
+    t = {"name": tname, "type": ttype, "url": url, "writes": "absent"}
+    if site:
+        t["site"] = site
+    if cert:
+        t["cert_sha256"] = cert
+    answers = {"name": name, "caller_role": config.DEFAULTS["caller_role"], "notify": notify,
+               "webhook_file": webhook, "targets": [t]}
+    text = setup.render(answers)
+    try:
+        setup.validate(text, out)
+    except config.ConfigError as e:
+        sys.exit(f"{P}: these answers don't make a labgate.yaml the gateway can load: {e}")
+    if os.path.lexists(out):
+        os.unlink(out)
+    setup._write_new(out, text)
+    print(f"{P}: labgate.yaml written ({tname}, {ttype}, {url})")
+elif cmd == "setkey":
+    # What setkey does (labgate.keys), the value from stdin rather than a terminal
+    from labgate import keys, secrets
+    name = args[0]
+    value = sys.stdin.readline().strip()
+    if not value:
+        sys.exit(f"{P}: {name}: no value given")
+    keys._admin_key_name("setkey", name)
+    allowed = secrets.setkey_names()
+    if allowed is not None and name not in allowed:
+        sys.exit(f"{P}: {name} isn't in the gateway's setkey-keys file")
+    keys._key_start("setkey", name)
+    with keys.secrets_lock("setkey", name):
+        lines = [x for x in keys._read_secrets() if x.split("=", 1)[0].strip() != name] + [f"{name}={value}"]
+        keys._write_secrets(lines)
+        keys._key_end("setkey", name, "saved")
+    print(f"{P}: {name} stored ({len(value)} characters)")
+else:
+    sys.exit(f"{P}: unknown helper command {cmd}")
+PY
+)
+# as_gw CMD...: CMD in the container as the gateway user, in a session of its own and its output stripped to plain
+# text (install.sh's as_user does the same: nothing it prints can drive your terminal)
+as_gw() {
+  pct exec "$VMID" -- setsid -w runuser -u labgate -- env -i HOME=$CT_HOME PATH=$CT_PATH "$@" 2>&1 |
+    LC_ALL=C tr -cd '\11\12\40-\176'
+}
+ct_setkey() {   # ct_setkey NAME VALUE
+  printf '%s\n' "$2" | as_gw python3 -I -c "$PY" "$CT_LIB" setkey "$1" || die "storing $1 failed (above): $LEFT"
+}
+
+say "writing labgate.yaml in container $VMID"
+cfg_site=""; [[ $DEVICE_TYPE != unifi-network ]] || cfg_site=$DEVICE_SITE
+if [[ $WEBHOOK == none ]]; then notify=none wfile=""; else notify=slack wfile=/etc/labgate/slack-webhook; fi
+pct exec "$VMID" -- python3 -I -c "$PY" "$CT_LIB" config "$CT_CONFIG" "$GATEWAY_NAME" "$notify" "$wfile" \
+  "$DEVICE_NAME" "$DEVICE_TYPE" "$DEVICE_URL" "$cfg_site" "$DEVICE_CERT" || die "labgate.yaml wasn't written (above): $LEFT"
+# Installed by the release's own install.sh, which checks it again (and the webhook) before it's used
+pct push "$VMID" "$TARBALL" /root/labgate.tar.gz --perms 0600 || die "couldn't copy the release into container $VMID: $LEFT"
+iargs=(--config "$CT_CONFIG")
+if [[ $WEBHOOK != none ]]; then
+  pct push "$VMID" "$work/slack-webhook" "$CT_WEBHOOK" --perms 0600 || die "couldn't copy the webhook into container $VMID: $LEFT"
+  iargs+=(--slack-webhook "$CT_WEBHOOK")
+fi
+pct exec "$VMID" -- sh -c 'rm -rf /root/labgate-src && mkdir /root/labgate-src && tar -xzf /root/labgate.tar.gz -C /root/labgate-src --strip-components=1' ||
+  die "couldn't unpack the release in container $VMID: $LEFT"
+pct exec "$VMID" -- /root/labgate-src/install.sh "${iargs[@]}" || die "install.sh refused the config (above): $LEFT"
+pct exec "$VMID" -- rm -rf /root/labgate.tar.gz /root/labgate-src "$CT_CONFIG" "$CT_WEBHOOK" ||
+  say "warning: couldn't remove the copies in container $VMID's /root (the release, its config and webhook): remove them by hand"
+say "(install.sh's \"Next:\" line above is for a manual install: this installer does those steps itself)"
+
+say "storing the device's $SECRET_WHAT in container $VMID"
+ct_setkey "$SECRET_NAME" "$DEVICE_SECRET"
+DEVICE_SECRET=""
+[[ -z $DEVICE_TOKEN_ID ]] || ct_setkey "${PREFIX}_TOKEN_ID" "$DEVICE_TOKEN_ID"
+(( ! DEVICE_TLS_INSECURE )) || ct_setkey "${PREFIX}_TLS_INSECURE" 1
+
+# --- Check -----------------------------------------------------------------------------------------------------------
+
+run_check() {
+  say "checking: labgate-api check (the gateway calls $DEVICE_NAME with its key)"
+  CHECK=$(as_gw /etc/labgate/labgate-api check) || true
+  echo "    ${CHECK//$'\n'/$'\n'    }"
+  grep -Eq "^$DEVICE_NAME +ok\$" <<<"$CHECK"
+}
+OK=1
+if ! run_check; then
+  OK=0
+  if grep -Eiq "^$DEVICE_NAME .*certificate" <<<"$CHECK" && [[ $DEVICE_TYPE != home-assistant && $DEVICE_TYPE != unifi-access ]] &&
+     (( ! DEVICE_TLS_INSECURE )); then
+    note "The gateway couldn't check $DEVICE_NAME's certificate: most home devices come with one that nothing can check.
+The right fix is a certificate the gateway can check (docs/names-and-certificates.md). For now you can turn the check
+off for this device: the connection stays encrypted, but something on your network could pretend to be it.
+Turn it back on later from your admin key: ssh gw-admin delkey ${PREFIX}_TLS_INSECURE"
+    if (( INTERACTIVE )) && yes_no "Turn off certificate checks for $DEVICE_NAME for now?" n; then
+      ct_setkey "${PREFIX}_TLS_INSECURE" 1
+      run_check && OK=1
+    fi
+  fi
+fi
+
+# --- What the agent runs ---------------------------------------------------------------------------------------------
+
+ADDR=$(pct exec "$VMID" -- hostname -I 2>/dev/null | awk '{print $1}') || ADDR=""
+ADDR=${ADDR:-"<the container's address>"}
+HOSTKEY=$(pct exec "$VMID" -- ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $2}') || HOSTKEY=""
+TRUST="The first time, ssh asks whether to trust the gateway."
+[[ -z $HOSTKEY ]] || TRUST="The first time, ssh asks whether to trust the gateway: its key's fingerprint is $HOSTKEY,
+so say yes only if that's the one it shows."
+case $DEVICE_TYPE in
+  unifi-network) FIRST="$DEVICE_NAME GET /proxy/network/integration/v1/sites --jq '.data[].name'" WHAT="its sites' names" ;;
+  unifi-protect) FIRST="$DEVICE_NAME GET /proxy/protect/integration/v1/meta/info" WHAT="Protect's version" ;;
+  unifi-access) FIRST="$DEVICE_NAME GET /doors" WHAT="its doors" ;;
+  home-assistant) FIRST="$DEVICE_NAME GET /" WHAT="\"API running.\"" ;;
+  proxmox-ve|proxmox-backup) FIRST="$DEVICE_NAME GET /version" WHAT="its version" ;;
+esac
+
+cat <<EOF
+
+labgate is running in container $VMID ($CT_HOSTNAME) at $ADDR.
+$([[ $IP == dhcp ]] && echo "Its address came from DHCP: reserve it in your router so it doesn't change.")
+
+On the agent machine, add this to ~/.ssh/config:
+
+Host gw
+  HostName $ADDR
+  User labgate
+  IdentityFile $AGENT_IDENTITY
+  IdentitiesOnly yes
+
+Then the first call, which should print $WHAT:
+
+  ssh gw $FIRST
+
+(Without the alias: ssh -i $AGENT_IDENTITY labgate@$ADDR $FIRST)
+$TRUST
+EOF
+if (( ! NO_ADMIN )); then
+  cat <<EOF
+
+On the computer you work from (not the agent machine), for changing keys later:
+
+Host gw-admin
+  HostName $ADDR
+  User labgate
+  IdentityFile $ADMIN_IDENTITY
+  IdentitiesOnly yes
+  RequestTTY yes
+
+  ssh gw-admin setkey $SECRET_NAME     (docs/admin-keys.md)
+EOF
+fi
+if (( OK )); then
+  say "done: $DEVICE_NAME answered the gateway's check"
+  exit 0
+fi
+cat <<EOF
+
+$PROG: installed, but $DEVICE_NAME didn't answer the check yet (above). Common causes: the URL or the key is wrong,
+the device's certificate can't be checked (docs/names-and-certificates.md), or the container can't reach the device.
+Fix it, then check again on this node: pct exec $VMID -- runuser -u labgate -- /etc/labgate/labgate-api check
+EOF
+exit 3

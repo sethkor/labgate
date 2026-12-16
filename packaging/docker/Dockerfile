@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # ##############################################################################################################
 # TRY-ONLY. Do not run labgate this way for real.
 #

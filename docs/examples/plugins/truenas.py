@@ -38,6 +38,8 @@ def _allowed(method, path, body):
     the key is read or anything is sent."""
     if method not in ("GET", "HEAD"):
         return None
+    if body is not None and body is not writes.UNKNOWN_BODY:   # TrueNAS can read a GET's body as query options
+        return f"{method} {policy.path_only(path)}: no body on a read"
     p, _, q = path.partition("?")
     if q and not re.fullmatch(QUERY, q):
         return f"{method} {policy.path_only(path)}: only limit, offset, count and sort in a read's query"

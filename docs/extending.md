@@ -79,7 +79,7 @@ user that can only read. Even a read-only key can read secrets the NAS keeps: ma
 with SSH host keys, certificates' private keys, or cloud and mail passwords. So the plugin below lets the agent read
 only the paths in its `READS` list, and refuses every other read before anything is sent. Add a path to `READS` only
 once you've checked that its answer holds no secret. A read's query may only page and sort (`limit`, `offset`,
-`count`, `sort`): other TrueNAS query options can add fields to the answer.
+`count`, `sort`), and a read may not have a body: other TrueNAS query options can add fields to the answer.
 
 **2. The plugin.** This is `docs/examples/plugins/truenas.py` in the repository, and in the release tarball from the
 next release on:
@@ -125,6 +125,8 @@ def _allowed(method, path, body):
     the key is read or anything is sent."""
     if method not in ("GET", "HEAD"):
         return None
+    if body is not None and body is not writes.UNKNOWN_BODY:   # TrueNAS can read a GET's body as query options
+        return f"{method} {policy.path_only(path)}: no body on a read"
     p, _, q = path.partition("?")
     if q and not re.fullmatch(QUERY, q):
         return f"{method} {policy.path_only(path)}: only limit, offset, count and sort in a read's query"

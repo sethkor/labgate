@@ -99,6 +99,9 @@ class TrueNASPlugin(unittest.TestCase):
                      "/disk?extra.passwords=true", "/disk?limit=1&extra=x", "/disk?limit=%31"):
             rc, _, err, _ = self.run_gw(gw, "truenas", "GET", path)
             self.assertEqual(rc, 3, (path, err))
+        rc, _, err, _ = self.run_gw(gw, "truenas", "GET", "/disk", '{"extra": {"passwords": true}}')
+        self.assertEqual(rc, 3, err)
+        self.assertIn("no body on a read", err)
         self.assertEqual(self.sent(), [])
 
     def test_listed_read_with_a_query_goes(self):

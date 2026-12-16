@@ -46,16 +46,20 @@ rest. A tag push on its own releases nothing.
    "Upgrading").
 2. On your own machine, tag `main`'s head (that merge, with nothing merged after it) with an SSH key listed in
    `.github/allowed_signers`, and push the tag:
-   `git -c gpg.format=ssh -c user.signingkey=<your key> tag -s vX.Y.Z -m "labgate vX.Y.Z" <merge commit>`, then
-   `git push origin vX.Y.Z`. Keep that key off GitHub, protected by a passphrase, and out of any ssh-agent an
-   automated session (CI, a coding agent) can reach: a signature is the one thing a consumer checks that a stolen
-   GitHub login alone can't make.
+   `git -c gpg.format=ssh -c user.signingkey=<your key> tag -s vX.Y.Z -m "labgate vX.Y.Z" -m "<summary>" <merge>`,
+   then `git push origin vX.Y.Z`. The summary, everything in the tag's message after its first line, says in a few
+   plain sentences what changed since the last release; it becomes the top of the release notes, and a tag without
+   one is refused. For a longer one in Markdown, write the whole message to a file and tag with `-F <file>
+   --cleanup=whitespace` instead of the `-m`s (the default cleanup drops lines starting with `#` as comments). Keep
+   that key off GitHub, protected by a passphrase, and out of any ssh-agent an automated session (CI, a coding
+   agent) can reach: a signature is the one thing a consumer checks that a stolen GitHub login alone can't make.
 3. **Actions → Release → Run workflow**, branch `main`, version `vX.Y.Z`. The workflow refuses unless you started
-   it, on `main`, and `tools/verify-release-tag.sh` passes (vX.Y.Z, matching `VERSION`, signed by an allowed key, on
-   `main`'s first-parent history) with the tag on the commit the run is for. Then it runs the CI checks again on that
-   commit and publishes the tarball (without CI, tests or the dev tooling), `SHA256SUMS`, and a build provenance
-   attestation of the tarball, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json` (README.md, "Install", says how to
-   check both). If `main` moved between the tag and the run, it refuses: tag the new head with a new version.
+   it, on `main`, and `tools/verify-release-tag.sh` passes (vX.Y.Z, matching `VERSION`, signed by an allowed key,
+   with a summary, on `main`'s first-parent history) with the tag on the commit the run is for. Then it runs the CI
+   checks again on that commit and publishes the tarball (without CI, tests or the dev tooling), `SHA256SUMS`, and a
+   build provenance attestation of the tarball, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json` (README.md,
+   "Install", says how to check both), with release notes that start with the tag's summary. If `main` moved
+   between the tag and the run, it refuses: tag the new head with a new version.
 
 Fix a mistake with a new version, not by editing the release: with the repository's immutable releases setting on
 (it should be), a published release can't be changed at all. Because a release is a Run workflow on `main`, its

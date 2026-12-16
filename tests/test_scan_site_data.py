@@ -102,6 +102,58 @@ class ScanSiteData(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("history ", out)
 
+    def test_usage_errors_exit_2_not_1(self):
+        """1 means a finding; a usage error (an unreadable or bad list, --history outside a work tree) is 2."""
+        with tempfile.TemporaryDirectory() as d:
+            missing = os.path.join(d, "missing.deny")
+            bad = os.path.join(d, "bad.deny")
+            with open(bad, "w") as f:
+                f.write("(unclosed\n")
+            for args in (("--denylist", missing), ("--denylist", bad), ("--allow", bad), ("--history",)):
+                with self.subTest(args=args):
+                    r = subprocess.run(["bash", SCAN, *args, d], check=False, capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertTrue(r.stderr.startswith("scan-site-data: "), r.stderr)
+
+    def test_history_sees_through_gitattributes_and_merges(self):
+        """A -diff attribute can't hide a patch (--text), and a merge's own change is scanned (--cc)."""
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.org",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.org")
+
+            def git(*c, check=True):
+                subprocess.run(["git", "-C", d, *c], check=check, env=env, capture_output=True)
+
+            def write(name, text):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(text)
+
+            git("init", "-q", "-b", "main")
+            write(".gitattributes", "*.lock -diff\n")
+            write("a.lock", f"gone {dotted(10, 4, 4, 4)}\n")
+            write("m.txt", "base\n")
+            git("add", ".")
+            git("commit", "-qm", "one")
+            git("checkout", "-qb", "side")
+            write("m.txt", "side\n")
+            git("commit", "-qam", "side")
+            git("checkout", "-q", "main")
+            write("m.txt", "main\n")
+            git("commit", "-qam", "main")
+            # The merge's own line is left on a branch main never gets, so no later commit's patch removes it:
+            # only the merge's combined diff (--cc) shows it
+            git("checkout", "-qb", "merged")
+            git("merge", "-q", "side", "-m", "merge", check=False)   # conflicts on m.txt, resolved below
+            write("m.txt", f"merged {dotted(10, 5, 5, 5)}\n")
+            git("commit", "-qam", "merge")
+            git("checkout", "-q", "main")
+            write("a.lock", "clean\n")
+            git("commit", "-qam", "clean")
+            r = subprocess.run(["bash", SCAN, "--history", d], check=False, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn(dotted(10, 4, 4, 4), r.stdout)
+            self.assertIn(dotted(10, 5, 5, 5), r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

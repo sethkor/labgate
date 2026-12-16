@@ -25,7 +25,8 @@ When they do open:
   `python3-yaml` for `labgate.yaml`, nothing else and nothing from pip, so it installs with `apt` and is easy to
   audit.
 - **No site data:** run `tools/scan-site-data.sh --history --allow tools/site-data-allow .` (and with `--denylist`
-  your own site's patterns, kept outside the repo; see `tools/denylist.example`). `tools/site-data-allow` lists what
+  your own site's patterns, kept outside the repo; see `tools/denylist.example`). CI runs `main`'s copy of the scanner
+  with `main`'s allowlist, so a branch can't weaken or allow its own check. `tools/site-data-allow` lists what
   is meant to be published, such as the release signing key in `.github/allowed_signers`. Examples use
   documentation addresses (RFC 5737 `192.0.2.0/24`, RFC 3849 `2001:db8::/32`) and `example.com`/`example.org`.
 - **CI must pass:** shellcheck, Python compile and lint (Python 3.11 and 3.13), the tests (`tests/run.sh`) in Debian

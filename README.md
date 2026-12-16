@@ -10,9 +10,9 @@ A small, auditable gateway that lets an AI agent work on your homelab's devices 
 credentials.
 
 The agent runs `ssh gw <target> <METHOD> <path>`. The gateway (`labgate-api`) checks the call against the caller's
-role, posts writes to Slack before it makes them, makes the call with a key only it holds, and returns the answer
-(narrowed with `--jq`, so the agent's context stays small). No shell, no forwarding, no free-form access: every SSH
-key has a forced command and a role.
+role, announces writes in Slack (the first of a burst before it's made, the rest in a summary at the end of the
+burst), makes the call with a key only it holds, and returns the answer (narrowed with `--jq`, so the agent's
+context stays small). No shell, no forwarding, no free-form access: every SSH key has a forced command and a role.
 
 ## Supported devices
 
@@ -40,7 +40,7 @@ separate, tiny machine that only answers a fixed set of calls:
 flowchart LR
   A[Agent machine<br/>holds an SSH key, no device keys] -- "ssh: forced command, role, from=" --> G[API gateway<br/>holds the device keys]
   G -- "HTTPS, allowed calls only" --> D[Router, NVR, home automation, ...]
-  G -- "every write, before it runs" --> S[Slack]
+  G -- "every write announced" --> S[Slack]
 ```
 
 A compromised agent can still make the calls its role allows (that's the point), but can't take the keys away,
@@ -166,7 +166,8 @@ flowchart LR
 ```
 
 - **labgate** (this repository) holds your devices' API keys. The agent can call them only as its role allows, and
-  with Slack set up, every write is posted before it's made.
+  with Slack set up, every write is announced: the first of a burst before it's made, the rest in a summary when the
+  burst's 5 minutes end ([threat model](docs/threat-model.md)).
 - **[pvebreakglass](https://github.com/sethkor/pvebreakglass)** is the path to root on your Proxmox VE nodes, for when
   a person needs it: a 6-digit code gets a root SSH certificate that works for one hour, only from the address that
   asked, and every use is announced. No standing root key sits on any machine. It is the short-lived root part of

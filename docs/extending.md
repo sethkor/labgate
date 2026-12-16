@@ -1,0 +1,313 @@
+# Extending labgate for your own gear
+
+labgate talks to the devices it knows through **targets**: one per device, each with a name the agent calls it by
+(`ssh labgate@<gateway> <target> GET /some/path`). This page covers three cases:
+
+1. [Another device of a type labgate already knows](#another-device-of-a-type-labgate-knows): a few lines of
+   `labgate.yaml`, no code.
+2. [A device type labgate doesn't know](#a-device-type-labgate-doesnt-know-a-plugin): a small Python file, a
+   **plugin**, with a complete worked example for TrueNAS SCALE.
+3. [Getting it built in](#getting-it-built-in), so you don't have to look after the plugin yourself.
+
+The examples use DNS names such as `truenas.example.com`; use your device's own name. An IP address
+(`https://192.0.2.10`) works too, but then the device's certificate usually won't match the address, and labgate
+refuses a certificate that doesn't match: see [TLS](#tls-the-devices-certificate) below.
+
+## Another device of a type labgate knows
+
+The built-in types are `unifi-network`, `unifi-protect`, `unifi-access`, `home-assistant`, `proxmox-ve` and
+`proxmox-backup` (README's [Supported devices](../README.md#supported-devices)). A target's type is its name unless it
+has a `type:` line, so a second device of the same type just takes a second name:
+
+```yaml
+targets:
+  proxmox-backup:                     # the first one, under its type's name
+    url: https://pbs.example.com:8007
+  pbs-offsite:                        # a second one: any name, with type: saying which kind of device it is
+    type: proxmox-backup
+    url: https://pbs-offsite.example.com:8007
+```
+
+A name is 2 to 31 lower-case letters, digits and `-`, starting with a letter. Each target has its own URL, its own keys,
+its own `writes:` (read-only until you add one: [design.md](design.md#writes-the-write-allowlist); UniFi Access stays
+read-only whatever `writes:` says) and its own lines in the audit log.
+
+**Its keys** are named after the target: the name in capitals, `-` becoming `_`, then the type's suffix.
+
+| Type | Key names (a target called `<name>`) |
+|---|---|
+| `unifi-network`, `unifi-protect` | `<NAME>_API_KEY` |
+| `unifi-access`, `home-assistant` | `<NAME>_TOKEN` |
+| `proxmox-ve`, `proxmox-backup` | `<NAME>_TOKEN_ID` and `<NAME>_TOKEN_SECRET` |
+
+So `pbs-offsite` above takes `PBS_OFFSITE_TOKEN_ID` and `PBS_OFFSITE_TOKEN_SECRET`, set from your admin key:
+
+```sh
+ssh -t labgate@<gateway> setkey PBS_OFFSITE_TOKEN_ID
+ssh -t labgate@<gateway> setkey PBS_OFFSITE_TOKEN_SECRET
+```
+
+To use other names (a key you already keep under another name in your secrets manager), add a `keys:` line:
+`keys: {token_id: OFFSITE_ID, token_secret: OFFSITE_SECRET}`. Then `ssh labgate@<gateway> check` should print
+`pbs-offsite ok`, and the agent can call it: `ssh labgate@<gateway> pbs-offsite GET /version`.
+
+## A device type labgate doesn't know: a plugin
+
+A plugin is one Python file in `/etc/labgate/lib/plugins/` that adds a target to the gateway. labgate loads it at
+every call, after its own targets. Most device APIs a homelab has work the same way: an HTTPS address, an API key
+sent in a header with every request, and JSON back. For those a plugin is about 100 lines, and the one below can be
+copied and changed.
+
+### What a plugin can and can't do
+
+A plugin's target is not a new `type:` for `labgate.yaml`'s `targets:` section: that list is fixed in the core
+(`lib/labgate/config.py`'s `TYPES`). Instead the plugin adds a target under a fixed name (`truenas` below), and keeps
+its settings, such as the device's URL and its write rules, under `plugins: <plugin's name>:` in `labgate.yaml`.
+For a second device of the same kind, copy the file under another name (`truenas2.py`), set `NAME` in it to the new
+file's name (lower-case letters and digits only) and `KEY` to its own key name (`TRUENAS2_API_KEY`).
+
+### The worked example: TrueNAS SCALE
+
+TrueNAS SCALE's REST API is at `https://<host>/api/v2.0`, takes an API key as `Authorization: Bearer <key>`, and
+`GET /system/info` answers with the system's version and hostname, which makes a good health check. (TrueNAS has
+announced that it's moving from this REST API to a WebSocket one; your NAS serves the API docs for its own version at
+`https://truenas.example.com/api/docs`.)
+
+**1. Make an API key in TrueNAS.** In its web interface, open API Keys (under your user's menu or Credentials,
+depending on the version) and add one. The key acts with its user's rights: if your version lets you, make it for a
+user that can only read. Even a read-only key can read secrets the NAS keeps: many of its API's reads answer
+with SSH host keys, certificates' private keys, or cloud and mail passwords. So the plugin below lets the agent read
+only the paths in its `READS` list, and refuses every other read before anything is sent. Add a path to `READS` only
+once you've checked that its answer holds no secret. A read's query may only page and sort (`limit`, `offset`,
+`count`, `sort`), and a read may not have a body: other TrueNAS query options can add fields to the answer.
+
+**2. The plugin.** This is `docs/examples/plugins/truenas.py` in the repository, and in the release tarball from the
+next release on:
+
+```python
+"""TrueNAS SCALE for labgate: a plugin that adds one target, truenas (docs/extending.md walks through it).
+
+Install it as root at /etc/labgate/lib/plugins/truenas.py, owned by root, mode 0644. Its settings go under
+plugins.truenas in labgate.yaml (url, and optionally writes); its API key is TRUENAS_API_KEY in secrets.env:
+ssh -t labgate@<gateway> setkey TRUENAS_API_KEY. The target stays off until that key is set.
+Standard library and labgate's own modules only.
+"""
+import re
+import sys
+
+from labgate import config, gateway, help, http, policy, writes
+from labgate.targets import Target
+
+PLUGIN_API = 1            # the plugin contract this file was written for (labgate.PLUGIN_API)
+NAME = "truenas"          # the target's name, and the plugins.<name> section of labgate.yaml (the file's name)
+KEY = "TRUENAS_API_KEY"   # its API key in secrets.env
+
+# The only paths the agent may read (GET or HEAD). Many TrueNAS GETs answer with secrets (SSH host keys,
+# certificates' private keys, cloud and mail passwords), so reads are an allowlist: add a path only once you've seen
+# that its answer holds no secret.
+READS = ("/system/info", "/system/version", "/pool", "/pool/dataset", "/disk", "/alert/list")
+# The query a read may have: paging and sorting only (other options can make TrueNAS include more, secrets too)
+_PARAM = r"(?:limit|offset|count|sort)=[A-Za-z0-9_.,-]*"
+QUERY = _PARAM + "(?:&" + _PARAM + ")*"
+
+
+def _base(env):
+    """The API's root: plugins.truenas.url, then /api/v2.0."""
+    url = gateway.CFG.plugins.get(NAME, {}).get("url")
+    if not url:
+        # every call stops here, not only truenas's: labgate works out every enabled target's URL first
+        sys.exit(f"{gateway.PROG}: {NAME}: no plugins.{NAME}.url in {gateway.CONFIG_FILE}")
+    return url + "/api/v2.0"
+
+
+def _allowed(method, path, body):
+    """None when the call may go on (a listed read; any other call goes on to writes:), else why not. It runs before
+    the key is read or anything is sent."""
+    if method not in ("GET", "HEAD"):
+        return None
+    if body is not None and body is not writes.UNKNOWN_BODY:   # TrueNAS can read a GET's body as query options
+        return f"{method} {policy.path_only(path)}: no body on a read"
+    p, _, q = path.partition("?")
+    if q and not re.fullmatch(QUERY, q):
+        return f"{method} {policy.path_only(path)}: only limit, offset, count and sort in a read's query"
+    if "%" in p or "\\" in p or "//" in p or ".." in p.split("/"):
+        return f"{method} {policy.path_only(path)}: no encoded characters, .., // or \\ in a path"
+    if p not in READS:
+        return f"{method} {policy.path_only(path)}: not a read this gateway allows on {NAME} (the plugin's READS)"
+    return None
+
+
+def _access(role):
+    """help --json's access entry: the listed reads, and what writes: allows this role. Its path guards hold because
+    only READS' exact paths are read (no webhook segment among them), and write rules check them on every write."""
+    return {"methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+            "path_guards": ["no-percent", "no-webhook-segment", "no-dotdot-or-double-slash"],
+            "reads": [{"methods": ["GET", "HEAD"], "path": re.escape(p) + "(?:\\?" + QUERY + ")?"} for p in READS],
+            "writes": help.writes_doc(TARGET.writes, role)}
+
+
+TARGET = Target(
+    base=_base,
+    auth=lambda env: {"Authorization": f"Bearer {env.get(KEY, '')}"},
+    ctx=lambda env: http.tls(env, NAME.upper()),   # verified; TRUENAS_TLS_INSECURE=1 is the emergency override
+    probe=("GET", "/system/info"),                 # what `check` calls
+    allowed=_allowed,                              # reads only from READS
+    needs=KEY,                                     # off until the key is in secrets.env
+    writes=writes.READ_ONLY,                       # every write refused until plugins.truenas.writes allows it
+    title="TrueNAS SCALE",
+    help={"call": "REST call under /api/v2.0, reads from a fixed list, e.g. GET /system/info", "access": _access})
+
+
+def _line(node):
+    return node.start_mark.line + 1
+
+
+def _url(path, node, key):
+    """plugins.truenas.url: https:// and a host name or address, as a device's url in labgate.yaml."""
+    if not isinstance(node.value, str) or not config.URL.fullmatch(node.value):
+        raise config.ConfigError(f"{path}:{_line(node)}: {key}: https:// and a host name or address, with an "
+                                 "optional :port and nothing after it (https://truenas.example.com)")
+    return node.value
+
+
+def _writes(path, node, key):
+    """plugins.truenas.writes: open, or a list of one-line rules (METHOD /path, {name} for one path segment), checked
+    as a device target's writes: rules are. Set on the target here: labgate reads a plugin's settings after
+    register(). Absent: read-only."""
+    if node.value == "open":
+        TARGET.writes = writes.OPEN
+        return "open"
+    items = node.value if isinstance(node.value, list) else []
+    if not items or not all(isinstance(getattr(n, "value", None), str) for n in items):
+        raise config.ConfigError(f"{path}:{_line(node)}: {key}: open, or a list of METHOD /path lines")
+    try:
+        spec = writes.Spec(rules=[writes.rule(n.value, _line(n), key) for n in items])
+        TARGET.writes = writes.resolve(spec, {}, policy.ROLES - {"admin"}, gateway.CALLER_ROLE, key)
+    except writes.RuleError as e:
+        raise config.ConfigError(f"{path}:{e.line}: {e}") from None
+    return [n.value for n in items]
+
+
+def register(api):
+    api.target(NAME, TARGET)
+    api.config_key("url", _url, None)
+    api.config_key("writes", _writes, None)
+```
+
+What each part does:
+
+- `PLUGIN_API = 1`: the plugin contract it was written for. A labgate release that changes the contract bumps the
+  number, and a plugin with the old one is left out (below) until it's updated: the release notes say what changed.
+- `TARGET`: where the device is (`base`), how to sign in (`auth`, from the key in secrets.env), how to check its
+  certificate (`ctx`), what `check` calls (`probe`), which calls may go on (`allowed`: the reads in `READS`,
+  every other read refused; writes go on to `writes:`), and `needs`: the target is off until its key is set.
+  `lib/labgate/targets/__init__.py`'s `Target` lists everything else a target can have (extra verbs, more reads).
+- `_access`: what `help --json` tells the agent it may read and write, so it matches `_allowed` and `writes:`.
+- `_url` and `_writes`: the checks for its two settings. A bad value stops every call and names the file and line,
+  as a bad `labgate.yaml` does.
+- `register(api)`: what labgate calls to load it. `api.target` adds the target; `api.config_key` the settings.
+  `lib/labgate/plugins.py` lists the rest a plugin can add (roles, check lines, timed actions).
+
+**3. Put it on the gateway**, as root, owned by root and not writable by anyone else (from the unpacked
+release or a clone; or save the file above):
+
+```sh
+install -o root -g root -m 0644 docs/examples/plugins/truenas.py /etc/labgate/lib/plugins/truenas.py
+```
+
+`install.sh` makes `/etc/labgate/lib/plugins/` (root, mode 0755) and never touches what's in it on an upgrade.
+
+**4. Tell it where the device is**, in `/etc/labgate/labgate.yaml`:
+
+```yaml
+plugins:
+  truenas:
+    url: https://truenas.example.com      # https only; an IP address works too (https://192.0.2.10)
+```
+
+The section's name is the plugin file's name. **Set the `url:` before the key** (next step): once the key is set and
+`truenas` is enabled, a missing `url:` stops every call to every target on the gateway, not only TrueNAS's, with a
+message naming `plugins.truenas.url`, until you add it or `delkey TRUENAS_API_KEY`. (A built-in target with no URL is
+simply off; a plugin can't do that, because labgate reads a plugin's settings only after its target is in.)
+
+**5. Set the API key** from your admin key (it asks for the value without showing it):
+
+```sh
+ssh -t labgate@<gateway> setkey TRUENAS_API_KEY
+```
+
+If your gateway has a `setkey-keys` file (`/etc/labgate/setkey-keys`, the only key names `setkey` takes there), add
+`TRUENAS_API_KEY` to it first. A key fetched from a secrets manager goes in the `secret-refs` file instead, as any
+other ([design.md](design.md#plug-in-any-secret-manager)).
+
+### TLS: the device's certificate
+
+labgate checks the device's certificate the same way for a plugin's target as for a built-in one: it must be
+signed by a CA the gateway trusts and name the host in the URL. TrueNAS ships with a self-signed certificate,
+which won't pass. Give it one that will, from your own CA or a public one through your domain:
+[names-and-certificates.md](names-and-certificates.md). Until then, `setkey TRUENAS_TLS_INSECURE` with the value `1`
+skips the check (the connection is still encrypted, but anything that can sit between the gateway and the NAS
+could read the key); `check` warns while it's set, and `delkey TRUENAS_TLS_INSECURE` ends it.
+
+### Writes
+
+The target is **read-only** until you allow writes: `GET` and `HEAD` of the paths in `READS` go, and every other
+call is refused before anything is sent (and posted, when Slack is set up). To allow some writes, list them under
+the plugin's settings:
+
+```yaml
+plugins:
+  truenas:
+    url: https://truenas.example.com
+    writes:
+      - POST /replication/id/{id}/run     # run a replication task: any task, by its number
+```
+
+Each line is a method and a path under `/api/v2.0`, where `{id}` stands for any one path segment, as in a built-in
+target's `writes:` rules ([design.md](design.md#writes-the-write-allowlist)). This example takes one-line rules only,
+so an allowed call may not have a body; `writes: open` allows every write (posted first, when Slack is set up). A
+refused write's message points at `targets.truenas.writes`: for this plugin the rules are under
+`plugins.truenas.writes`. Your admin key isn't limited by `writes:`, as for every target.
+
+### Try it
+
+If your gateway lists its targets (an instance `targets` file, `/etc/labgate/targets`, or `HL_TARGETS` in
+secrets.env), add `truenas` there too; otherwise it's refused as "isn't enabled on this gateway".
+
+```sh
+ssh labgate@<gateway> check                    # a line "truenas ok"; "plugin truenas: left out, …" says why not
+ssh labgate@<gateway> help                     # truenas among the targets (help --json: the same, for programs)
+ssh labgate@<gateway> "truenas GET /system/info --jq '{version, hostname}'"
+```
+
+`--jq` narrows the answer on the gateway, so the agent only sees what it asked for. The repository's
+`tests/test_extending.py` runs this same file against a stand-in HTTPS server on every change.
+
+## Rules for plugins
+
+- **A plugin runs with the gateway's own trust.** It runs inside labgate, as the gateway user, and could read every
+  key in secrets.env. The protection is that only root can put one there, so review a plugin as you would labgate
+  itself before installing it.
+- **Never let the agent, or anything it controls, write that directory.** Not the gateway user either: an agent that
+  could add a plugin could take every key the gateway holds.
+- **Standard library and labgate's own modules only** (`from labgate import http, writes, …`), never `labgate.cli`.
+- **A plugin that can't be used is left out**, alone: its file or directory isn't owned by root or is writable by
+  group or others, it isn't a plain file (a link isn't followed), it fails when loaded, its `PLUGIN_API` isn't the
+  running labgate's, or it adds a name labgate or another plugin already has. labgate and the other plugins keep
+  working; a call to the left-out plugin's target is refused, naming it and why; `check` prints
+  `plugin <name>: left out, <why>`; and it's posted once to Slack, when set up. Leaving a plugin out only ever takes
+  access away.
+
+## Getting it built in
+
+A built-in type gets a `type:` of its own in `labgate.yaml`'s `targets:`, its keys named as above, write presets,
+and tests and fixes with every release, so you don't have to keep a plugin up to date.
+
+- **Ask for it:** the [integration request
+  form](https://github.com/sethkor/labgate/issues/new?template=integration-request.yml) asks for the API docs, how it
+  signs in and what an agent should and shouldn't be able to do. Say if you've a plugin that works: it's most of the
+  work.
+- **Or send a pull request**, when they're open ([CONTRIBUTING.md](../CONTRIBUTING.md#pull-requests)): one module in
+  `lib/labgate/targets/` (`unifi_protect.py` and `proxmox_backup.py` are the smallest), its entry in
+  `lib/labgate/config.py`'s `TYPES` (its key names) and `lib/labgate/targets/typemap.py`, a run against the stub HTTPS
+  server in `tests/test-labgate-targets.sh`, and its rows in the README and the example `labgate.yaml`.

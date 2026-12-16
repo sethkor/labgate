@@ -195,6 +195,8 @@ Each device type is one module: how it authenticates, its TLS context, a `check`
 allowlist and any extra verbs (for example a UniFi Network target's `backup`). The core is generic over the enabled targets.
 `labgate.yaml` names each target, its `type:`, its `url:` (HTTPS only) and its `writes:`, so two devices of the same
 type just take two names. A target with no URL is off.
+A device type the core doesn't have is added by a plugin (`lib/plugins/<name>.py`, `lib/labgate/plugins.py`): how,
+with a worked example, in [extending.md](extending.md).
 
 - **TLS:** every call verifies the chain and the name with the system's CA store, except UniFi Access, whose
   certificate is pinned instead by the SHA-256 in its target's `cert_sha256:` (your console's own; no default, see

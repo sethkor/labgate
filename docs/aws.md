@@ -21,20 +21,20 @@ flowchart LR
 
 **Use a gateway of its own** for AWS: a separate small guest, never the labgate that holds your device keys. They're
 different trust domains, so taking over one must not give the other ([design](design.md#one-gateway-per-trust-domain)).
-labgate enforces it: `aws` calls are refused, and `check` warns, while the gateway also has a device target or another
-plugin's target.
+labgate enforces it: `install-aws.sh` refuses a `labgate.yaml` with device targets, and `aws` calls are refused (and
+`check` warns) while the gateway also has a device target or another plugin's target or role.
 
 **What the agent can read:** configuration (describe-, get- and list- calls of a fixed set of services, CloudTrail's
 `lookup-events`, `s3 ls`), never a secret or your data. The plugin refuses everything else before AWS is called: other
 services, other operations, a deny list of secret and data reads, and CLI options that would change the profile,
 endpoint, TLS checks or read a local file. Your read-only role's policy (step 3) is the real limit; the plugin's
-list is the second layer. Every call is logged on the gateway, and a refused call that could be an attack (a
+list is the second layer. Every call is logged on the gateway, with its options, and a refused call that could be an attack (a
 refused service, option or role) is announced (with Slack set up).
 
 ## 1. Make the gateway
 
 A small guest of its own (an unprivileged container is fine) with **512 MB of memory** (two AWS CLI calls at once don't
-fit in 256 MB) and about 1 GB of disk for the CLI. x86-64 Linux. Install labgate on it as usual
+fit in 256 MB) and about 1 GB of disk for the CLI. x86-64 or arm64 Linux. Install labgate on it as usual
 ([README](../README.md#install)), with this `labgate.yaml` (no `targets:`: the AWS gateway has no devices):
 
 ```yaml
@@ -56,8 +56,9 @@ Then, as root, from the unpacked release:
 sudo packaging/aws/install-aws.sh
 ```
 
-It installs the AWS CLI v2 and IAM Roles Anywhere's `aws_signing_helper`, each pinned by version and SHA-256, and
-the `aws` plugin. Run it again after every labgate upgrade, to update the plugin.
+It installs the AWS CLI v2 and IAM Roles Anywhere's `aws_signing_helper`, each pinned by version and SHA-256, the
+`aws` plugin, and a timer that warns you when the certificate is about to run out (step 4). Run it again after every
+labgate upgrade, to update the plugin.
 
 Its SSH keys (`install.sh --keys`): the agent's, as on any labgate; your admin key; and an **`aws-renew`** key for
 the machine that renews the certificate (step 4), which can only ask for a CSR and install a certificate:
@@ -180,8 +181,9 @@ echo '0 */6 * * * root /usr/local/sbin/labgate-aws-ca.sh renew /root/labgate-aws
 ```
 
 Each run has the gateway make a new key and send its CSR; the script signs only the CSR's public key, with the
-subject, lifetime and extensions it sets itself, and sends the certificate back. `check` on the gateway warns when the
-certificate has less than 6 hours left; nothing posts it, so run `check` now and then, or watch the cron job's mail.
+subject, lifetime and extensions it sets itself, and sends the certificate back. If renewal stops working, the gateway
+tells you: when the certificate has less than 6 hours left, it posts a warning every 3 hours (to Slack, or to its
+journal with `notify: none`), and `check` says so too.
 
 ## Try it
 
@@ -194,4 +196,5 @@ ssh labgate@aws-gw.example.com "aws prod iam list-roles --query 'Roles[].RoleNam
 
 `--query` (the CLI's JMESPath filter) and `--jq` (labgate's) narrow the answer on the gateway, so the agent only sees
 what it asked for; an answer longer than 20,000 characters is cut unless you add `--max 0`. A refused call says why
-and exits 3 (2 for a mistake in the words), with nothing sent to AWS.
+and exits 3 (2 for a mistake in the words). Nothing is sent to AWS for a refused call, except one that ran past the
+output or time limit: that call did reach AWS, and was cut.

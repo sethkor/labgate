@@ -130,6 +130,7 @@ while [[ $# -gt 0 ]]; do
     *) usage >&2; die "unknown option: $1" ;;
   esac
 done
+(( ! NO_ADMIN )) || [[ -z $ADMIN_KEY$ADMIN_ADDRESS ]] || die "--no-admin-key or --admin-key/--admin-address, not both"
 
 # --- Asking ----------------------------------------------------------------------------------------------------------
 
@@ -387,7 +388,10 @@ note "2. Your admin key: lets you change device keys later (ssh -t ... setkey). 
 never on the agent machine (its whole point is that the agent can't use it): ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw_admin"
 if [[ -z $ADMIN_KEY ]] && (( ! NO_ADMIN )); then
   if (( INTERACTIVE )); then
-    yes_no "Add an admin key now?" y || NO_ADMIN=1
+    if ! yes_no "Add an admin key now?" y; then
+      NO_ADMIN=1
+      [[ -z $ADMIN_ADDRESS ]] || say "No admin key, so --admin-address $ADMIN_ADDRESS isn't used."
+    fi
   else
     die "give --admin-key FILE and --admin-address ADDR, or --no-admin-key"
   fi
@@ -535,8 +539,9 @@ esac
 note "Its $SECRET_WHAT. $SECRET_HELP
 It goes straight into the container and is never shown or kept here. labgate only reads with it until you allow
 writes in labgate.yaml."
-# The key names the gateway itself refuses for a device (config.py's RESERVED_KEYS and its SLACK/_URL rule, and the
-# plugins' secrets: gateway.PLUGIN_SECRET_KEYS), refused here before any container is made
+# The key names the gateway itself refuses for a device (config.py's RESERVED_KEYS and its SLACK rule, and the
+# plugins' secrets: gateway.PLUGIN_SECRET_KEYS; its _URL and _TLS_INSECURE endings can't match a key name made
+# here), refused here before any container is made
 knames=("$SECRET_NAME")
 [[ $DEVICE_TYPE != proxmox-* ]] || knames+=("${PREFIX}_TOKEN_ID")
 for k in "${knames[@]}"; do

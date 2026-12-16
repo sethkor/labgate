@@ -242,6 +242,10 @@ refused "the admin key is the agent's key" "the admin key the agent's" "${base[@
 refused "--admin-key FILE and --admin-address ADDR, or --no-admin-key" "no admin answer" "${base[@]}" \
   --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --device-type unifi-network --device-url https://192.0.2.1 \
   --device-key-file "$T/devkey"
+refused "--no-admin-key or --admin-key/--admin-address, not both" "an admin key and --no-admin-key" "${base[@]}" \
+  "${good[@]}" --agent-address 192.0.2.10 --admin-key "$T/admin.pub"
+refused "--no-admin-key or --admin-key/--admin-address, not both" "an admin address and --no-admin-key" \
+  "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --admin-address 192.0.2.20
 refused "HTTPS only" "http:// for the device" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \
   --no-admin-key --device-type unifi-network --device-address http://192.0.2.1 --device-key-file "$T/devkey"
 refused "one of: unifi-network" "an unknown type" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \

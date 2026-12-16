@@ -45,7 +45,8 @@ attacker the union:
 The same rule applies within one kind. If two sets of credentials serve different callers or carry different risk,
 give each set its own gateway (its own guest, keys, secrets file and alerts) rather than more roles on one. Two
 examples are your devices and a bot account's credentials. Taking over one gateway then yields only what that one
-holds.
+holds. How a bot account's gateway, a PR gate for AI reviews and a read-only cloud gateway would look:
+[bot-gateways.md](bot-gateways.md) (a pattern, not code labgate ships).
 
 The API gateway is useful on its own and came first. The ops gateway's riskiest part, short-lived root on the nodes,
 is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass): you type a 6-digit code from

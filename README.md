@@ -107,9 +107,9 @@ Then:
 
 1. **Keys:** one per caller, each with a role and `from=` the caller's own address. `install.sh` accepts
    addresses and networks only, no host names or patterns (`*`, `?`), and refuses a key with no `from=` or a very
-   wide one (`0.0.0.0/0`, anything wider than a /8 or /16); that catches mistakes, but keeping it narrow is up to you. Format:
-   [packaging/config/authorized_keys.example](packaging/config/authorized_keys.example). Keep your admin key off
-   the agent machine: [docs/admin-keys.md](docs/admin-keys.md).
+   wide one (`0.0.0.0/0`, anything wider than a /8 or /16); that catches mistakes, but keeping it narrow is up to
+   you. Format: [packaging/config/authorized_keys.example](packaging/config/authorized_keys.example). Keep your
+   admin key off the agent machine: [docs/admin-keys.md](docs/admin-keys.md).
 2. **Config:** `/etc/labgate/labgate.yaml` (root-owned 0644; every setting with its default:
    [packaging/config/labgate.yaml.example](packaging/config/labgate.yaml.example), or `labgate-api init` on the
    gateway writes one from questions). Each target under `targets:` is on when it has a `url:`, read-only unless

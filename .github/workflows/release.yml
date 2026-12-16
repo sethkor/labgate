@@ -3,8 +3,9 @@
 # a tag push: a release made from a tag carries refs/tags/… in its provenance, which the pinned check in README.md
 # ("Install") refuses, so a genuine release always comes from main, and this file is always main's copy.
 #
-# The tag must be vX.Y.Z, match VERSION, be signed by a key in .github/allowed_signers and point at the commit this run
-# is for (tools/verify-release-tag.sh, then main's head). The checks (ci.yml) run again on that commit; then the
+# The tag must be vX.Y.Z, match VERSION, be signed by a key in .github/allowed_signers, have a summary of changes in its
+# message after the first line (the top of the release notes) and point at the commit this run is for
+# (tools/verify-release-tag.sh, then main's head). The checks (ci.yml) run again on that commit; then the
 # tarball (git archive, without CI and tests: the build step's pathspecs), SHA256SUMS and a build provenance
 # attestation of the tarball, in GitHub's attestation store and attached as its Sigstore bundle,
 # labgate-vX.Y.Z.tar.gz.sigstore.json (OpenSSF Scorecard's Signed-Releases looks at release files). Only the
@@ -61,7 +62,7 @@ jobs:
             "+refs/tags/$TAG:refs/tags/$TAG" ||
             { echo "::error::no tag $TAG: push the signed tag on main's head first (CONTRIBUTING.md, Releasing)"; exit 1; }
       # This run's checkout is main's, so the script and the signers are main's too
-      - name: Check the tag (vX.Y.Z, VERSION, signed by an allowed key, on main) and that it is this run's commit
+      - name: Check the tag (vX.Y.Z, VERSION, allowed signer, summary, on main) and that it is this run's commit
         env:
           TAG: ${{ steps.who.outputs.tag }}
         run: |
@@ -69,6 +70,16 @@ jobs:
           at=$(git rev-parse "refs/tags/$TAG^{commit}")
           [[ $at == "$GITHUB_SHA" ]] || { echo "::error::$TAG is on $at, not this run's $GITHUB_SHA (main's head" \
             "when it started): tag main's head, then run this again"; exit 1; }
+      # The signed message's body (no first line, no signature), checked above: the release notes' summary of changes
+      - name: Keep the tag's summary of changes
+        env:
+          TAG: ${{ steps.who.outputs.tag }}
+        run: git for-each-ref --format='%(contents:body)' "refs/tags/$TAG" > summary.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: summary
+          path: summary.md
+          if-no-files-found: error
 
   checks:
     needs: version
@@ -122,6 +133,10 @@ jobs:
         with:
           name: dist
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: summary
+          path: summary
       # GitHub attests only in a public repository on this plan, so a private one (staging) releases without it
       - name: Attest the tarball's build provenance
         id: attest
@@ -144,7 +159,8 @@ jobs:
           fi
           sha=$(cut -d' ' -f1 dist/SHA256SUMS)
           {
-            printf 'labgate %s\n\nsha256 of %s:\n\n    %s\n\n' "$TAG" "$tarball" "$sha"
+            printf 'labgate %s\n\n%s\n\n' "$TAG" "$(cat summary/summary.md)"
+            printf 'sha256 of %s:\n\n    %s\n\n' "$tarball" "$sha"
             printf 'Pin both the version and the sha256 (README.md, "Install").\n\n'
             printf "The tag is signed with the maintainer's SSH key. Check it (git verify-tag) against a copy\n"
             printf 'of the key you keep yourself, not one fetched from this repository at the same time.\n'

@@ -210,8 +210,8 @@ def run_actions(ts):
         policy.refuse("actions-timer", f"{gateway.PROG}: --actions is for the actions timer only")
     # One run at a time: the timer's runs can't overlap, but a hand run during one could, and both would see the same
     # rows due (an action that posts, posted twice). A second run runs nothing and exits 0; the lock goes with the
-    # run (its process ends, killed or not). No lock file (the state directory can't be written): it runs unlocked,
-    # as the last-run file's write: more often than its interval, never less.
+    # run (its process ends, killed or not). No lock (the state directory can't be written, or can't be locked): it
+    # runs unlocked, as the last-run file's write: more often than its interval, never less.
     try:
         os.makedirs(gateway.STATE_DIR, mode=0o700, exist_ok=True)
         lock = os.open(gateway.ACTIONS_LOCK, os.O_WRONLY | os.O_CREAT, 0o600)
@@ -225,6 +225,8 @@ def run_actions(ts):
                 policy.audit("call", target="actions", status="already-running")
                 print(json.dumps({"actions": "already running"}, separators=(",", ":")))
                 return 0
+            except OSError:
+                pass   # a filesystem without flock: unlocked, as above
         return _run_due(ts)
     finally:
         if lock is not None:

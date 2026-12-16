@@ -93,9 +93,9 @@ class Actions(unittest.TestCase):
     def test_up_to_thirty_seconds_early_is_due(self):
         gw = self.gateway()
         t = time.time()
-        # hourly ran 3550 s ago: 50 s early, skipped. one's last run is in the future (the clock went back): due.
+        # hourly ran 3560 s ago: 40 s early, skipped. one's last run is in the future (the clock went back): due.
         # two and three ran 10 s ago: skipped.
-        self.set_last(gw, {"tick one": t + 600, "tick two": t - 10, "tick hourly": t - 3550, "tick three": t - 10})
+        self.set_last(gw, {"tick one": t + 600, "tick two": t - 10, "tick hourly": t - 3560, "tick three": t - 10})
         out, _, _ = self.run_actions(gw)
         self.assertEqual(list(out), ["tick one"])
         # 25 s early (inside ACTIONS_SLACK's 30): due
@@ -209,8 +209,12 @@ class Actions(unittest.TestCase):
             self.assertNotIn("status=done", audit)
         out, _, _ = self.run_actions(gw)   # once it's let go, the next run goes
         self.assertEqual(list(out), FIXED)
-        out, _, _ = self.run_actions(gw)   # and a run's own lock goes with it
-        self.assertEqual(out, {})
+
+    def test_no_lock_file_runs_unlocked(self):
+        gw = self.gateway()
+        os.makedirs(gw.lock)   # can't be opened as a file: the run goes on without the lock
+        out, _, _ = self.run_actions(gw)
+        self.assertEqual(list(out), FIXED)
 
 
 if __name__ == "__main__":

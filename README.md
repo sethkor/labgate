@@ -166,7 +166,7 @@ flowchart LR
 ```
 
 - **labgate** (this repository) holds your devices' API keys. The agent can call them only as its role allows, and
-  every write is posted before it's made.
+  with Slack set up, every write is posted before it's made.
 - **[pvebreakglass](https://github.com/sethkor/pvebreakglass)** is the path to root on your Proxmox VE nodes, for when
   a person needs it: a 6-digit code gets a root SSH certificate that works for one hour, only from the address that
   asked, and every use is announced. No standing root key sits on any machine. It is the short-lived root part of

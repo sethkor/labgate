@@ -229,14 +229,16 @@ class Actions(unittest.TestCase):
             self.assertFalse(os.path.exists(gw.state))
             self.assertIn("status=already-running", audit)
             self.assertNotIn("status=done", audit)
-        out, _, _ = self.run_actions(gw)   # once it's let go, the next run goes
+        out, audit, _ = self.run_actions(gw)   # once it's let go, the next run goes, locked
         self.assertEqual(list(out), FIXED)
+        self.assertNotIn("status=unlocked", audit)
 
     def test_no_lock_file_runs_unlocked(self):
         gw = self.gateway()
-        os.makedirs(gw.lock)   # can't be opened as a file: the run goes on without the lock
-        out, _, _ = self.run_actions(gw)
+        os.makedirs(gw.lock)   # can't be opened as a file: the run goes on without the lock, and says so
+        out, audit, _ = self.run_actions(gw)
         self.assertEqual(list(out), FIXED)
+        self.assertIn("status=unlocked", audit)
 
 
 if __name__ == "__main__":

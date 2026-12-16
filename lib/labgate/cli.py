@@ -230,15 +230,19 @@ def run_actions(ts):
     except OSError:
         lock = None
     try:
+        locked = False
         if lock is not None:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
             except BlockingIOError:
                 policy.audit("call", target="actions", status="already-running")
                 print(json.dumps({"actions": "already running"}, separators=(",", ":")))
                 return 0
             except OSError:
                 pass   # a filesystem without flock: unlocked, as above
+        if not locked:   # in the journal, so a lasting cause doesn't turn the guard off unseen
+            policy.audit("call", target="actions", status="unlocked")
         return _run_due(ts)
     finally:
         if lock is not None:

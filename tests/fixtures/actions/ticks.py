@@ -53,8 +53,8 @@ def _prepare(box):
 
 
 def daily_rows():
-    """Once a day from a set hour, as docs/extending.md shows: no row before it, then an interval that makes the row
-    due only if it last ran before today's start (+ 60 covers the 30 seconds early a row may run)."""
+    """Once a day from a set hour: no row before it, then an interval that makes the row due only if it last ran
+    before today's start (+ 60 covers the 30 seconds early a row may run)."""
     if "ACT_DAY_START" not in os.environ:
         return []
     now = time.time()

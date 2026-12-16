@@ -143,6 +143,14 @@ gh attestation verify labgate-v$v.tar.gz --bundle labgate-v$v.tar.gz.sigstore.js
   --signer-workflow sethkor/labgate/.github/workflows/release.yml --source-ref refs/heads/main
 ```
 
+## Related projects
+
+- [pvebreakglass](https://github.com/sethkor/pvebreakglass): break-glass root for Proxmox VE nodes. A 6-digit
+  code gets a root SSH certificate that works for one hour, from one address, and every use is announced. It is the
+  short-lived root part of labgate's planned ops gateway, published on its own.
+- [pvebakery](https://github.com/sethkor/pvebakery): an image pipeline for Proxmox VE, to build and refresh the
+  gateway's guest from a recipe instead of patching it in place.
+
 ## Docs
 
 - [Threat model](docs/threat-model.md): what labgate protects, from whom, and what it doesn't

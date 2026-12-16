@@ -11,7 +11,7 @@ Licence: Apache-2.0. Threat model: [threat-model.md](threat-model.md).
 | Component | Status | Holds | Interface |
 |---|---|---|---|
 | **API gateway** (`labgate-api`) | First release | Device API credentials (UniFi Network, Protect and Access consoles, Home Assistant, Proxmox VE, Proxmox Backup Server) | A general REST and WebSocket proxy: `labgate-api <target> <METHOD> <path> [body] [--jq FILTER] [--max N]`, plus a few named verbs |
-| **Ops gateway** | Planned | Proxmox API tokens for reads and named actions, and a way to get short-lived root on the nodes | Fixed verbs with argument checks, no free-form paths |
+| **Ops gateway** | Planned | Proxmox API tokens for reads and named actions, and a way to get short-lived root on the nodes (that part is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass)) | Fixed verbs with argument checks, no free-form paths |
 
 Both come from one codebase and share the audit, sequence-number and notification code. Each is deployed as **its
 own guest**.

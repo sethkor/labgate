@@ -107,18 +107,47 @@ def _write_secrets(lines):
         os.close(dfd)
 
 
-def setkey(name):
-    """Prompt for a secret without echo and store it in secrets.env."""
-    # Through labgate-ssh only the admin key may set keys (labgate-ssh checks too), and only at a real terminal: without
-    # one, getpass falls back to reading stdin, which a script could fill.
+def _setkey_name(name):
+    """setkey's checks on the name: _admin_key_name's, then the setkey-keys file, where one is installed (the only
+    names setkey takes there)."""
     _admin_key_name("setkey", name)
-    # The setkey-keys file, where one is installed: the only names setkey takes there
     allowed = secrets.setkey_names()
     if allowed is not None and name not in allowed:
         policy.refuse("setkey-not-allowed", f"{gateway.PROG}: setkey {name}: {gateway.GW}'s setkey takes only "
                                      f"{' '.join(sorted(allowed)) or 'no key'} (the setkey-keys file). A credential "
                                      f"goes in a secret source, its reference in the secret-refs file "
                                      f"({name}=<source>:<ref>)", name)
+
+
+def _save(name, value):
+    """name=value into secrets.env: read-modify-write under the lock, the write and its line together."""
+    with secrets_lock("setkey", name), policy.no_hangup():
+        lines = [l for l in _read_secrets() if not l.split("=", 1)[0].strip() == name] + [f"{name}={value}"]
+        try:
+            _write_secrets(lines)
+        except BaseException as e:
+            _key_end("setkey", name, f"failed:{type(e).__name__}"); raise
+        _key_end("setkey", name, "saved")
+
+
+def store(name, value):
+    """setkey with the value given rather than typed: the guided installer's (packaging/proxmox/labgate-install.sh),
+    run as the gateway user through `pct exec` by root on the Proxmox VE node. No SSH verb reaches it, so no SSH key
+    can set a key without a terminal. The same checks, lock and lines as setkey; returns the value's length."""
+    _setkey_name(name)
+    value = value.strip()
+    if not value:
+        sys.exit(f"{gateway.PROG}: {name}: no value given, unchanged")
+    _key_start("setkey", name)
+    _save(name, value)
+    return len(value)
+
+
+def setkey(name):
+    """Prompt for a secret without echo and store it in secrets.env."""
+    # Through labgate-ssh only the admin key may set keys (labgate-ssh checks too), and only at a real terminal: without
+    # one, getpass falls back to reading stdin, which a script could fill.
+    _setkey_name(name)
     if not sys.stdin.isatty():
         policy.refuse("setkey-no-terminal", f"{gateway.PROG}: setkey needs a terminal (ssh -t)")
     _key_start("setkey", name)
@@ -130,14 +159,7 @@ def setkey(name):
     if not value:
         _key_end("setkey", name, "aborted")
         sys.exit(f"{gateway.PROG}: nothing entered, unchanged")
-    # read-modify-write under the lock; the write and its line together
-    with secrets_lock("setkey", name), policy.no_hangup():
-        lines = [l for l in _read_secrets() if not l.split("=", 1)[0].strip() == name] + [f"{name}={value}"]
-        try:
-            _write_secrets(lines)
-        except BaseException as e:
-            _key_end("setkey", name, f"failed:{type(e).__name__}"); raise
-        _key_end("setkey", name, "saved")
+    _save(name, value)
     print(f"{name} saved ({len(value)} chars)")
     return 0
 

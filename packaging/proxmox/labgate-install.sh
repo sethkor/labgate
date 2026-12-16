@@ -694,37 +694,18 @@ if cmd == "config":
     setup._write_new(out, text)
     print(f"{P}: labgate.yaml written ({tname}, {ttype}, {url})")
 elif cmd == "setkey":
-    # What setkey does (labgate.keys), the value from stdin rather than a terminal
-    from labgate import keys, secrets
+    # setkey's own checks, lock and lines (labgate.keys.store), the value from stdin rather than a terminal
+    from labgate import gateway, keys, policy
     name = args[0]
-    value = sys.stdin.readline().strip()
-    if not value:
-        sys.exit(f"{P}: {name}: no value given")
-    keys._admin_key_name("setkey", name)
-    allowed = secrets.setkey_names()
-    if allowed is not None and name not in allowed:
-        sys.exit(f"{P}: {name} isn't in the gateway's setkey-keys file")
-    keys._key_start("setkey", name)
-    with keys.secrets_lock("setkey", name):
-        lines = [x for x in keys._read_secrets() if x.split("=", 1)[0].strip() != name] + [f"{name}={value}"]
-        try:
-            keys._write_secrets(lines)
-        except BaseException as e:
-            keys._key_end("setkey", name, f"failed:{type(e).__name__}")
-            raise
-        keys._key_end("setkey", name, "saved")
-    print(f"{P}: {name} stored ({len(value)} characters)")
-    # A journal line under the gateway's name (setkey's own audit line is written only for an SSH caller): the
-    # change is on record even with notify: none. Never the value.
-    import syslog
-    from labgate import gateway
-    syslog.openlog(gateway.GW)
-    syslog.syslog(syslog.LOG_NOTICE, f"event=setkey target={name} status=saved client=local reason=guided-install")
-    # setkey over the admin key posts each change; here, on the node, the same line to the alerts channel when the
-    # gateway has one (a certificate override as the emergency it is)
-    from labgate import gateway, policy
-    if policy.notifying() and not policy.post(f"{keys._icon('setkey', name)} {gateway.GW}: the guided installer, on the "
-                                              f"Proxmox VE node: `setkey {name}` saved"):
+    n = keys.store(name, sys.stdin.readline())
+    print(f"{P}: {name} stored ({n} characters)")
+    # setkey's audit line is written only for an SSH caller: a notice line under the gateway's name instead (outside
+    # the audit lines' format), so the change is on record even with notify: none; and with a notifier, the same line
+    # setkey posts (a certificate override with its emergency icon). Never the value.
+    text = (f"{keys._icon('setkey', name)} {gateway.GW}: the guided installer, on the Proxmox VE node: "
+            f"`setkey {name}` saved")
+    policy.journal_notice(text)
+    if policy.notifying() and not policy.post(text):
         print(f"{P}: warning: couldn't post {name}'s change to Slack (check the webhook)")
 else:
     sys.exit(f"{P}: unknown helper command {cmd}")

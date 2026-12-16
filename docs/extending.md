@@ -312,7 +312,7 @@ def nightly(word, ts):
     return http.rest(base, headers, unwrap, ctx, "POST", path, None)
 
 TARGET.commands["nightly"] = nightly          # or commands={"nightly": nightly} in Target(...)
-TARGET.help["hidden"] = {"nightly": "the actions timer's"}   # kept out of help's list for the agent
+TARGET.help["hidden"] = {"nightly": "the actions timer's"}   # why help doesn't list it (no verbs entry)
 
 def register(api):
     ...

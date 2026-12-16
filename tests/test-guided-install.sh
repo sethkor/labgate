@@ -77,6 +77,7 @@ rw() {  # the container's paths the installer uses, in the fake root
 }
 case $1 in
   status) exit 2 ;;
+  list) printf 'VMID       Status     Lock         Name\n'; [[ -z ${STUB_LIST:-} ]] || echo "$STUB_LIST"; exit 0 ;;
   create|start) exit 0 ;;
   push) mkdir -p "$(dirname "$R$4")"; cp "$3" "$R$4"; exit 0 ;;
   exec) shift 3 ;;   # exec <vmid> --
@@ -265,6 +266,8 @@ refused "a name the gateway keeps for something else" "a device name whose key w
   --agent-address 192.0.2.10 --device-name slack-x
 refused "for proxmox-ve and proxmox-backup only" "a token ID for another type" "${base[@]}" "${good[@]}" \
   --agent-address 192.0.2.10 --device-token-id 'labgate@pve!gw'
+STUB_LIST="789        running                 labgate" refused "container 789 is already called labgate" \
+  "a gateway container left by an earlier run" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10
 refused "no terminal to ask on" "interactive without a terminal" --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" </dev/null
 
 # --- A dry run: what would be done, nothing made ---------------------------------------------------------------------
@@ -303,6 +306,21 @@ bash "$pinned" --non-interactive --dry-run --tarball "$T/labgate-$ver.tar.gz" "$
 expect "a given tarball is checked against the pinned sha256 too" \
   "grep -q \"checking --tarball against this installer's own release\" '$T/out2' && grep -q 'release checked: sha256 $sha' '$T/out2'" "$T/out2"
 expect "another --version needs its own --sha256" "grep -q 'sha256 is needed with --version v9.9.8' '$T/out'" "$T/out"
+
+# --- The installer's copies of the gateway's lists match the gateway's -----------------------------------------------
+expect "VERBS, RESERVED_KEYS and PLUGIN_SECRET_KEYS match gateway.VERBS, config.RESERVED_KEYS, gateway.PLUGIN_SECRET_KEYS" \
+  "python3 -I - '$inst' '$repo/lib' <<'PY'
+import re, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[2])
+from labgate import config, gateway
+text = open(sys.argv[1]).read()
+got = {k: set(re.search(rf'^{k}=\"([^\"]*)\"', text, re.M).group(1).split())
+       for k in ('VERBS', 'RESERVED_KEYS', 'PLUGIN_SECRET_KEYS')}
+want = {'VERBS': set(gateway.VERBS), 'RESERVED_KEYS': set(config.RESERVED_KEYS),
+        'PLUGIN_SECRET_KEYS': set(gateway.PLUGIN_SECRET_KEYS)}
+sys.exit(0 if got == want else f'installer {got} != gateway {want}')
+PY"
 
 (( fails == 0 )) || { echo "$fails failed"; exit 1; }
 echo "all passed"

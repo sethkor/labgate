@@ -23,7 +23,12 @@ PINNED_SHA256=""
 
 WRAPPER=/usr/local/bin/labgate-ssh
 TYPES=(unifi-network unifi-protect unifi-access home-assistant proxmox-ve proxmox-backup)
-VERBS=" check git setkey delkey actions init allow help classify "   # labgate-api's own words: no target's name
+# Copies of the gateway's own lists, kept in step by tests/test-guided-install.sh: labgate-api's words (gateway.VERBS:
+# no target's name), and the key names no device may use (config.RESERVED_KEYS; gateway.PLUGIN_SECRET_KEYS, where a
+# trailing _ is a prefix)
+VERBS=" check git setkey delkey actions init allow help classify "
+RESERVED_KEYS=" HL_TARGETS OP_SERVICE_ACCOUNT_TOKEN "
+PLUGIN_SECRET_KEYS=" GITHUB_TOKEN MAIL_ MAILBOX_ "
 CT_CONFIG=/root/labgate-guided.yaml
 CT_WEBHOOK=/root/labgate-guided-webhook
 CT_LIB=/etc/labgate/lib
@@ -332,9 +337,9 @@ fi
 
 cat <<EOF
 labgate guided install${VERSION:+ ($VERSION)}. It asks a few questions, then makes a small container on this node
-that holds your devices' keys, so the computer your AI agent runs on never has them. Nothing changes until you
-say yes at the end. Ctrl-C stops it at any time.
+that holds your devices' keys, so the computer your AI agent runs on never has them.
 EOF
+if (( INTERACTIVE )); then echo "Nothing changes until you say yes at the end. Ctrl-C stops it at any time."; fi
 (( ! DRY_RUN )) || say "dry run: nothing will change"
 
 # --- 1. Keys ---------------------------------------------------------------------------------------------------------
@@ -357,10 +362,12 @@ gen_agent_key() {
   [[ -t 1 ]] || die "--generate-agent-key shows the private key on the terminal, and this output isn't one (a log?): make the key on the agent machine and give --agent-key"
   command -v ssh-keygen >/dev/null || die "no ssh-keygen here to make a key: make it on the agent machine and give its .pub"
   kdir=$(mktemp -d "$([[ -d /dev/shm ]] && echo /dev/shm || echo "${TMPDIR:-/tmp}")/labgate-key.XXXXXX")
+  trap 'rm -rf "$kdir"' EXIT; trap 'rm -rf "$kdir"; exit 130' INT TERM   # never left behind, even on Ctrl-C
   ssh-keygen -q -t ed25519 -N "" -C "labgate agent" -f "$kdir/k" </dev/null || { rm -rf "$kdir"; die "ssh-keygen failed"; }
   AGENT_PRIV=$(cat "$kdir/k")
   AGENT_KEY=$(cut -d' ' -f1,2 "$kdir/k.pub")
   rm -rf "$kdir"
+  trap - EXIT INT TERM
 }
 check_key_or_make() { if [[ $1 == make ]]; then VAL="make"; else check_pubkey "$1"; fi; }
 if (( GEN_AGENT_KEY )); then
@@ -446,6 +453,12 @@ fi
 [[ $VLAN != none ]] || VLAN=""
 GW_NONE=0; [[ $GW != none ]] || { GW=""; GW_NONE=1; }
 [[ -z $GW || $IP != dhcp ]] || die "--gw goes with a fixed --ip"
+# A gateway container left by an earlier run that stopped part-way still lets its keys in: refuse to make a second
+if (( ! DRY_RUN )); then
+  old=$(pct list 2>/dev/null | awk -v h="$CT_HOSTNAME" 'NR > 1 && $NF == h {print $1}' | head -1) || old=""
+  [[ -z $old ]] ||
+    die "container $old is already called $CT_HOSTNAME (an earlier run's?): remove it first (pct stop $old; pct destroy $old) if it's a leftover, or give another --hostname"
+fi
 if [[ $IP != dhcp && -z $GW && $GW_NONE == 0 ]]; then
   die "a fixed --ip needs --gw: your router's address (without one the container can't reach the internet to install), or --gw none"
 fi
@@ -520,8 +533,12 @@ writes in labgate.yaml."
 knames=("$SECRET_NAME")
 [[ $DEVICE_TYPE != proxmox-* ]] || knames+=("${PREFIX}_TOKEN_ID")
 for k in "${knames[@]}"; do
-  if [[ $k == *SLACK* || $k == HL_TARGETS || $k == OP_SERVICE_ACCOUNT_TOKEN || $k == GITHUB_TOKEN || $k == MAIL_* ||
-        $k == MAILBOX_* ]]; then
+  bad=0
+  [[ $k != *SLACK* && $RESERVED_KEYS != *" $k "* ]] || bad=1
+  for p in $PLUGIN_SECRET_KEYS; do
+    if [[ $k == "$p" || ( $p == *_ && $k == "$p"* ) ]]; then bad=1; fi
+  done
+  if (( bad )); then
     die "the name $DEVICE_NAME would store its key as $k, a name the gateway keeps for something else: pick another --device-name"
   fi
 done

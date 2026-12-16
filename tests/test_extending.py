@@ -1,7 +1,7 @@
 """docs/extending.md's worked example: the TrueNAS plugin it shows is docs/examples/plugins/truenas.py, word for word,
 and that file works: a gateway (tests/stubhttp.py's) with it in lib/plugins/ calls a stub TrueNAS with the Bearer
 key, refuses a write until plugins.truenas.writes allows it, and lists the target in check and help --json. Needs
-python3-yaml and openssl, as the other stub suites."""
+python3-yaml, openssl and jq, as the other stub suites."""
 
 import json
 import os

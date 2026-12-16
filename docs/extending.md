@@ -16,8 +16,8 @@ refuses a certificate that doesn't match: see [TLS](#tls-the-devices-certificate
 ## Another device of a type labgate knows
 
 The built-in types are `unifi-network`, `unifi-protect`, `unifi-access`, `home-assistant`, `proxmox-ve` and
-`proxmox-backup` (README's [Supported devices](../README.md#supported-devices)). A target's name is its type's name
-unless you give it a `type:` line, so a second device of the same type just takes a second name:
+`proxmox-backup` (README's [Supported devices](../README.md#supported-devices)). A target's type is its name unless it
+has a `type:` line, so a second device of the same type just takes a second name:
 
 ```yaml
 targets:
@@ -29,7 +29,8 @@ targets:
 ```
 
 A name is lower-case letters, digits and `-`, starting with a letter. Each target has its own URL, its own keys, its
-own `writes:` (read-only until you add one: [design.md](design.md#writes-the-write-allowlist)) and its own lines in the
+own `writes:` (read-only until you add one: [design.md](design.md#writes-the-write-allowlist); UniFi Access stays
+read-only whatever `writes:` says) and its own lines in the
 audit log.
 
 **Its keys** are named after the target: the name in capitals, `-` becoming `_`, then the type's suffix.
@@ -63,8 +64,8 @@ copied and changed.
 A plugin's target is not a new `type:` for `labgate.yaml`'s `targets:` section: that list is fixed in the core
 (`lib/labgate/config.py`'s `TYPES`). Instead the plugin adds a target under a fixed name (`truenas` below), and keeps
 its settings, such as the device's URL and its write rules, under `plugins: <plugin's name>:` in `labgate.yaml`.
-For a second device of the same kind, copy the file under another name (`truenas2.py`) and change `NAME` and `KEY`
-in it.
+For a second device of the same kind, copy the file under another name (`truenas2.py`), set `NAME` in it to the new
+file's name (lower-case letters and digits only) and `KEY` to its own key name (`TRUENAS2_API_KEY`).
 
 ### The worked example: TrueNAS SCALE
 
@@ -77,7 +78,8 @@ announced that it's moving from this REST API to a WebSocket one; your NAS serve
 depending on the version) and add one. The key acts with its user's rights: if your version lets you, make it for a
 user that can only read.
 
-**2. The plugin.** This is `docs/examples/plugins/truenas.py` in the repository and in every release tarball:
+**2. The plugin.** This is `docs/examples/plugins/truenas.py` in the repository, and in the release tarball from the
+next release on:
 
 ```python
 """TrueNAS SCALE for labgate: a plugin that adds one target, truenas (docs/extending.md walks through it).
@@ -164,10 +166,11 @@ What each part does:
 - `register(api)`: what labgate calls to load it. `api.target` adds the target; `api.config_key` the settings.
   `lib/labgate/plugins.py` lists the rest a plugin can add (roles, check lines, timed actions).
 
-**3. Put it on the gateway**, as root, owned by root and not writable by anyone else:
+**3. Put it on the gateway**, as root, owned by root and not writable by anyone else (from the unpacked
+release or a clone; or save the file above):
 
 ```sh
-install -o root -g root -m 0644 truenas.py /etc/labgate/lib/plugins/truenas.py
+install -o root -g root -m 0644 docs/examples/plugins/truenas.py /etc/labgate/lib/plugins/truenas.py
 ```
 
 `install.sh` makes `/etc/labgate/lib/plugins/` (root, mode 0755) and never touches what's in it on an upgrade.
@@ -257,6 +260,6 @@ and tests and fixes with every release, so you don't have to keep a plugin up to
   signs in and what an agent should and shouldn't be able to do. Say if you've a plugin that works: it's most of the
   work.
 - **Or send a pull request**, when they're open ([CONTRIBUTING.md](../CONTRIBUTING.md#pull-requests)): one module in
-  `lib/labgate/targets/` (`proxmox_backup.py` is the smallest), its entry in `lib/labgate/config.py`'s `TYPES` (its
+  `lib/labgate/targets/` (`unifi_protect.py` and `proxmox_backup.py` are the smallest), its entry in `lib/labgate/config.py`'s `TYPES` (its
   key names) and `lib/labgate/targets/typemap.py`, a run against the stub HTTPS server in
   `tests/test-labgate-targets.sh`, and its rows in the README and the example `labgate.yaml`.

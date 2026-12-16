@@ -21,7 +21,8 @@ DOC_V4 = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "
 DOC_V6 = [ipaddress.ip_network("2001:db8::/32")]
 GLOBAL_UNICAST_V6 = ipaddress.ip_network((0x2000 << 112, 3))   # global unicast, built from numbers so this file holds no address
 SHARED_V4 = ipaddress.ip_network((0x64400000, 10))   # RFC 6598 carrier-grade NAT, 100.64/10
-ALLOWED_V4_TEXT = {"0.0.0.0", "255.255.255.255"}
+# Addresses this scan allows in text, nothing binds
+ALLOWED_V4_TEXT = {"0.0.0.0", "255.255.255.255"}  # noqa: S104
 DOC_MAC = re.compile(r"^00[:-]00[:-]5e[:-]00[:-]53[:-][0-9a-f]{2}$", re.IGNORECASE)
 
 IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w]|\.\d)")
@@ -133,14 +134,16 @@ def load_patterns(paths, what):
 
 
 def is_git(root):
-    r = subprocess.run(["git", "-C", root, "rev-parse", "--is-inside-work-tree"],
+    # Fixed git command, no shell
+    r = subprocess.run(["git", "-C", root, "rev-parse", "--is-inside-work-tree"],  # noqa: S603, S607
                        check=False, capture_output=True, text=True)
     return r.returncode == 0 and r.stdout.strip() == "true"
 
 
 def tree_files(root):
     if is_git(root):
-        r = subprocess.run(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard"],
+        # Fixed git command, no shell
+        r = subprocess.run(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard"],  # noqa: S603, S607
                            capture_output=True, check=True)
         return [os.path.join(root, p) for p in r.stdout.decode().split("\0") if p]
     files = []
@@ -178,7 +181,8 @@ def scan_history(root, site, allow):
         sys.exit(f"scan-site-data: --history: {root} isn't a git work tree")
     cmd = ["git", "-C", root, "log", "--all", "-p", "--no-color", "--no-ext-diff", "--no-textconv",
            "--format=@@labgate-commit %H%n%an <%ae>%n%cn <%ce>%n%B"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    # Fixed git command, no shell
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)  # noqa: S603
     hits, commit = 0, "?"
     for raw in proc.stdout:
         line = raw.decode("utf-8", "replace").rstrip("\n")

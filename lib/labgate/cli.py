@@ -89,7 +89,8 @@ def run_jq(jq, text):
     with tempfile.TemporaryDirectory(prefix="hl-jq-") as empty, tempfile.TemporaryFile() as out, \
             tempfile.TemporaryFile() as errf:
         try:
-            p = subprocess.run([exe, "-L", empty, "-c", jq], input=text.encode(), stdout=out, stderr=errf,
+            # The jq binary, the filter as one argument (jq_refusal checked it), no shell
+            p = subprocess.run([exe, "-L", empty, "-c", jq], input=text.encode(), stdout=out, stderr=errf,  # noqa: S603
                                env={"HOME": empty},
                                cwd=empty, timeout=JQ_TIMEOUT, preexec_fn=limits)
         except subprocess.TimeoutExpired:   # run() kills it first
@@ -175,7 +176,7 @@ def check(env, ts):
             print(line)
     for name, why in policy.PLUGINS.left_out.items():
         print(f"plugin {name}: left out, {why}")
-    for kind, text in certs.cert_statuses(env, time.time()):
+    for _kind, text in certs.cert_statuses(env, time.time()):
         print(f"cert  {text}")
 
 

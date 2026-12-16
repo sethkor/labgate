@@ -30,7 +30,8 @@ def udm_head(ts, t, path):
     """HEAD a path on t's console: {"modified", "size"} from its headers, or None if it isn't there. The body is never
     read."""
     base, headers, _, ctx = ts[t.name]
-    req = urllib.request.Request(base + path, headers=headers, method="HEAD")
+    # Target URLs are https:// only (config.URL)
+    req = urllib.request.Request(base + path, headers=headers, method="HEAD")  # noqa: S310
     try:
         with http.open_url(req, ctx, 30) as r:
             h = r.headers

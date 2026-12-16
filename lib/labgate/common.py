@@ -107,9 +107,11 @@ class Slack:
 
         def send():
             try:
-                req = urllib.request.Request(m.group(1), data=json.dumps({"text": text}).encode(),
+                # Both S310s: the URL matched https://hooks.slack.com/ above
+                req = urllib.request.Request(m.group(1), data=json.dumps({"text": text}).encode(),  # noqa: S310
                                              headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=self.timeout, context=ssl.create_default_context()) as r:
+                with urllib.request.urlopen(  # noqa: S310
+                        req, timeout=self.timeout, context=ssl.create_default_context()) as r:
                     out.append("ok" if r.status == 200 and r.read(100).strip() == b"ok" else "failed")
             except urllib.error.HTTPError as e:
                 out.append("refused" if e.code == 400 else "failed")   # 403/404/410 are the webhook itself

@@ -90,7 +90,7 @@ jobs:
           (( ${#py[@]} == 0 )) || python -m py_compile "${py[@]}"
       - name: Lint (ruff, pinned in requirements-dev.txt)
         run: |
-          python -m pip install --disable-pip-version-check -q -r requirements-dev.txt
+          python -m pip install --disable-pip-version-check -q --require-hashes -r requirements-dev.txt
           ruff check --output-format=github .
       - name: MCP adapter tests (a fake ssh on PATH, nothing connects) and the plugin's copy of it
         run: |
@@ -456,7 +456,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The allowlist is main's (tools/site-data-allow: what is meant to be published), so a branch can't allow itself
+      # The allowlist is main's (tools/site-data-allow: what is meant to be published), so a branch's own allowlist
+      # changes don't count here. A branch can still change the scanner itself: review catches that, not this step
       - name: Scan the tree and every commit
         run: |
           git show origin/main:tools/site-data-allow > "$RUNNER_TEMP/allow" 2>/dev/null || : > "$RUNNER_TEMP/allow"

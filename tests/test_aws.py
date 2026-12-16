@@ -160,6 +160,18 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(run["argv"][i + 1], "5")
         self.assertEqual(run["argv"].count("--max-items"), 1)
 
+    def test_the_mcp_adapters_shape(self):
+        """Its flags first, then --, the words and the JSON parameters word."""
+        gw = self.gateway()
+        self.pair(gw)
+        rc, _, err, _ = gw.run("aws", "--query", "Role.RoleName", "--region", "eu-west-1", "--", "prod", "iam",
+                               "get-role", '{"role-name": "x"}')
+        self.assertEqual(rc, 0, err)
+        (run,) = self.runs()
+        self.assertEqual(run["argv"][:4], ["iam", "get-role", "--role-name", "x"])
+        self.assertEqual(run["argv"][run["argv"].index("--region") + 1], "eu-west-1")
+        self.assertEqual(run["argv"][run["argv"].index("--query") + 1], "Role.RoleName")
+
     def test_max_items_retried_without_it(self):
         gw = self.gateway()
         self.pair(gw)
@@ -308,7 +320,7 @@ class AwsPlugin(unittest.TestCase):
         for _ in range(3):
             p = self.ca(ssh, "renew", ca, "gw")
             self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
-            self.assertIn('"installed"', p.stdout)
+            self.assertEqual(p.stdout, "")   # quiet when it works: cron mails only a failure
             cur = os.readlink(os.path.join(pki, "current"))
             self.assertRegex(cur, r"pair-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
             pairs.append(cur)

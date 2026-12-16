@@ -146,7 +146,7 @@ resource "aws_iam_role_policy" "deny" {
       "lambda:GetFunction*", "lambda:ListFunctions", "lambda:ListVersionsByFunction",
       "ec2:GetPasswordData", "ec2:GetConsoleOutput", "ec2:GetConsoleScreenshot", "ec2:DescribeInstanceAttribute",
       "ec2:DescribeLaunchTemplateVersions", "ec2:DescribeSpotInstanceRequests",
-      "ec2:DescribeSpotFleetRequests", "ecs:DescribeTaskDefinition", "codebuild:BatchGetProjects",
+      "ec2:DescribeSpotFleetRequests", "ec2:DescribeVpnConnections", "ecs:DescribeTaskDefinition", "codebuild:BatchGetProjects",
       "codepipeline:GetJobDetails", "apigateway:GET", "appsync:ListApiKeys", "cognito-idp:DescribeUserPoolClient",
       "cloudformation:GetTemplate", "glue:GetConnection*", "glue:GetJobs", "glue:GetDevEndpoints",
       "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",

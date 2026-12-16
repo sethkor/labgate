@@ -50,6 +50,7 @@ missing=()
 for tool in curl unzip openssl; do command -v "$tool" >/dev/null || missing+=("$tool"); done
 if (( ${#missing[@]} )); then
   echo "install-aws.sh: installing ${missing[*]}"
+  apt-get update -q
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends ca-certificates "${missing[@]}"
 fi
 

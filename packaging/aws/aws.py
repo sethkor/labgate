@@ -88,6 +88,7 @@ DENY_IAM = (
     "lambda:GetFunction*", "lambda:ListFunctions", "lambda:ListVersionsByFunction",
     "ec2:GetPasswordData", "ec2:GetConsoleOutput", "ec2:GetConsoleScreenshot", "ec2:DescribeInstanceAttribute",
     "ec2:DescribeLaunchTemplateVersions", "ec2:DescribeSpotInstanceRequests", "ec2:DescribeSpotFleetRequests",
+    "ec2:DescribeVpnConnections",
     "ecs:DescribeTaskDefinition", "codebuild:BatchGetProjects", "codepipeline:GetJobDetails",
     "apigateway:GET", "appsync:ListApiKeys", "cognito-idp:DescribeUserPoolClient",
     "cloudformation:GetTemplate", "glue:GetConnection*", "glue:GetJobs", "glue:GetDevEndpoints",
@@ -768,7 +769,8 @@ _ACCOUNT = {"name": "account", "type": "string", "position": 0, "required": True
             "description": "an account's name here (aws accounts lists them)"}
 AWS_HELP = {
     "verbs": [
-        {"name": "read", "argv": [], "effect": "read", "output": "json", "jq": True, "timeout_s": TIMEOUT,
+        {"name": "read", "argv": [], "effect": "read", "output": "json", "jq": True,
+         "timeout_s": 2 * TIMEOUT + BUSY_WAIT,   # a slot, then the CLI twice at most (the --max-items retry)
          "description": "an AWS CLI read in one account: describe-*, get-*, list-* of the listed services "
                         "(aws accounts lists them), cloudtrail lookup-events, s3 ls; journal only",
          "params": [dict(_ACCOUNT),

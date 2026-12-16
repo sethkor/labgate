@@ -36,8 +36,8 @@ class Target:
     words(args, ts) -> (status, out): for a target whose calls are its own words, any number of them (a plugin's aws):
     every `labgate-api <target> …` call but one of its commands goes to it whole (the words once the options are
     parsed, its name first; a -- the parser took is gone, so it checks every word alike), after precheck and before
-    any REST handling, which it never gets. It checks every word itself and reads its own credentials; the core's role, allowed and writes gates
-    don't run for it, so it checks the caller's role itself too.
+    any REST handling, which it never gets. It checks every word itself and reads its own credentials; the core's role, allowed
+    and writes gates don't run for it, so it checks the caller's role itself too.
     writes: the device write allowlist (labgate.writes.Writes, from labgate.yaml's writes: by writes_for), checked by
     policy.check_write before anything is read or sent; None for a target it doesn't govern (a plugin's
     keep their rules in allowed).

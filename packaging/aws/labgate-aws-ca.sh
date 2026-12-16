@@ -50,7 +50,7 @@ renew() {
   work=$(mktemp -d)   # global: the EXIT trap runs after renew has returned
   trap 'rm -rf "$work"' EXIT
   # One CSR, from a fresh key the gateway just made
-  "$SSH" -o BatchMode=yes "$dest" csr > "$work/csr" || die "$dest: csr failed"
+  "$SSH" -o BatchMode=yes "$dest" csr | head -c $((MAX_CSR + 1)) > "$work/csr" || die "$dest: csr failed"
   (( $(wc -c < "$work/csr") <= MAX_CSR )) || die "the CSR is over $MAX_CSR bytes"
   [[ $(grep -c -- '-----BEGIN' "$work/csr") == 1 ]] || die "$dest didn't send one CSR"   # and openssl req reads it
   openssl req -in "$work/csr" -noout -verify >/dev/null 2>&1 || die "the CSR's self-signature doesn't verify"
@@ -68,7 +68,8 @@ renew() {
     || die "signing failed: $(head -c 300 "$work/err")"
   openssl verify -no-CApath -no-CAstore -CAfile "$dir/ca.crt" -purpose sslclient "$work/cert.pem" >/dev/null \
     || die "the new certificate doesn't verify against the CA"
-  "$SSH" -o BatchMode=yes "$dest" install < "$work/cert.pem" || die "$dest: install failed"
+  # quiet when it works, so cron mails only a failure
+  "$SSH" -o BatchMode=yes "$dest" install < "$work/cert.pem" > /dev/null || die "$dest: install failed"
 }
 
 case ${1:-} in

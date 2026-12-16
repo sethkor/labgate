@@ -16,7 +16,7 @@ This page says what the API gateway defends against, what it doesn't, and what i
 | **Protects against** | A compromised agent session (prompt injection, a malicious tool, plugin or MCP server, a model doing something it shouldn't) and a compromised agent host (malware, or another user on the machine the agent runs on) |
 | **Does not protect against** | Root on the hypervisor or host that runs the gateway; root inside the gateway; a stolen admin key; a compromised device; a device credential that is itself too powerful |
 | **Main guarantee** | The agent can only ask the gateway to make calls. It never sees a device credential, so it can't keep one, copy one or use one from somewhere else. That covers the gateway's credentials, not the data the devices hold: whatever a read returns, the agent sees |
-| **Control on writes** | Two layers. **Prevention:** each target's `writes:` setting. With no setting the target is read-only, `open` allows any write, and a list of rules allows only matching calls. A refused write is never sent. **Visibility:** with the Slack notifier, every write the agent's role makes is posted *before* it is sent, and every call is logged |
+| **Control on writes** | Two layers. **Prevention:** each target's `writes:` setting. With no setting the target is read-only, `open` allows any write, and a list of rules allows only matching calls. A refused write is never sent. **Visibility:** with the Slack notifier, every write the agent's role makes is announced: the first of each 5-minute window *before* it is sent, the rest in a summary when that window ends (see bursts, below). Every call is logged |
 
 ## Assets
 

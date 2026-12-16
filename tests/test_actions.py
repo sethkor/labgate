@@ -194,6 +194,28 @@ class Actions(unittest.TestCase):
         self.assertFalse(os.path.exists(self.log))
         self.assertFalse(os.path.exists(gw.state))
 
+    # --- always restricted, as the caller role ------------------------------------------------------------------
+
+    def test_an_actions_write_is_audited_and_posted_with_no_role_set(self):
+        gw = self.gateway()
+        out, audit, _ = self.run_actions(gw, ACT_ONE="write", HL_RESTRICTED=None, HL_ROLE=None)   # a bare unit
+        self.assertEqual(list(out), FIXED)
+        start = [x for x in audit.splitlines() if "target=tick" in x and "status=start" in x]
+        self.assertEqual(len(start), 1, audit)
+        for field in ("event=call", "role=agent", "method=POST", "path=/run", "reason=unnotified"):
+            self.assertIn(field, start[0])   # notify: none: unnotified is its post
+        self.assertIn("status=done:4", audit)
+
+    def test_another_role_is_refused(self):
+        for env in ({"HL_ROLE": "admin"}, {"HL_RESTRICTED": None, "HL_ROLE": None, "LABGATE_ROLE": "vm"},
+                    {"HL_RESTRICTED": None, "HL_ROLE": "agent", "LABGATE_ROLE": "admin"}):
+            with self.subTest(env=env):
+                gw = self.gateway()
+                out, audit, lines = self.run_actions(gw, code=3, **env)
+                self.assertEqual((out, lines), ({}, []))
+                self.assertIn("reason=actions-role", audit)
+                self.assertFalse(os.path.exists(gw.state))
+
     # --- one run at a time ---------------------------------------------------------------------------------------
 
     def test_a_second_run_during_one_runs_nothing(self):

@@ -6,8 +6,9 @@ order: tick one, tick two (every 60 s), tick hourly (3600 s), tick daily (a call
 once a day from a set hour), tick broken (a callable every that returns no rows, or fails), off ping, tick three.
 
 Each command appends "start <key>" and "end <key>" to the file ACT_LOG names, and answers 200, unless
-ACT_<WORD> (ACT_ONE, ACT_TWO, ...) says otherwise: fail (404), refuse (labgate's refusal), raise (an exception) or
-exit (the process ends at once, as a run its timeout kills). ACT_DAY_START: how many seconds ago today's set hour
+ACT_<WORD> (ACT_ONE, ACT_TWO, ...) says otherwise: fail (404), refuse (labgate's refusal), raise (an exception),
+exit (the process ends at once, as a run its timeout kills) or write (a write, announced first as a device write is:
+policy.announce_call, tick POST /run; tick isn't a reads-only target, so it counts as one). ACT_DAY_START: how many seconds ago today's set hour
 was (negative: not yet), the tests' clock for the daily rows; unset, no daily rows. ACT_BROKEN: raise or exit makes
 tick broken's every() fail."""
 import os
@@ -37,6 +38,8 @@ def _command(target):
             raise RuntimeError("a bug in this row")
         if how == "refuse":
             policy.refuse("tick-refused", f"{key}: refused for the test", target)
+        if how == "write":
+            policy.announce_call(target, "POST", "/run")
         _log(f"end {key}")
         return (404, {"error": f"{key}: failed for the test"}) if how == "fail" else (200, {"ran": key})
     return run
@@ -70,14 +73,14 @@ def broken_rows():
     return []
 
 
-def _target(name, words, opt_in=False):
+def _target(name, words, opt_in=False, reads=True):
     return Target(base=lambda env: name, auth=lambda env: {}, ctx=lambda env: None, probe=None,
                   probe_fn=lambda env: f"{name}: ok", commands={w: _command(name) for w in words},
-                  reads=True, opt_in=opt_in, title=f"{name} (tests)")
+                  reads=reads, opt_in=opt_in, title=f"{name} (tests)")
 
 
 def register(api):
-    api.target("tick", _target("tick", ("one", "two", "hourly", "daily", "broken", "three")))
+    api.target("tick", _target("tick", ("one", "two", "hourly", "daily", "broken", "three"), reads=False))
     api.target("off", _target("off", ("ping",), opt_in=True))
     api.action("tick", "one", 60)
     api.action("tick", "two", 60)

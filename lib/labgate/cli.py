@@ -199,6 +199,18 @@ def slack_flush():
 ACTIONS_SLACK = 30   # seconds early a row may run: the timer's own jitter must not skip a tick
 
 
+def actions_role():
+    """labgate-api --actions runs restricted, as gateway.caller_role, whatever its unit sets, so an action's writes are
+    counted, logged and posted as the caller's (policy.announce_call, policy.audit). Set before anything reads
+    gateway.restricted() or gateway.role(). An environment naming any other role (HL_ROLE or LABGATE_ROLE) is
+    refused: never run as another role, admin's included. Anywhere in argv: it only narrows a run."""
+    os.environ["LABGATE_RESTRICTED"] = "1"   # first, so a refusal below is audited
+    if gateway.role(gateway.CALLER_ROLE) != gateway.CALLER_ROLE:
+        policy.refuse("actions-role", f"{gateway.PROG}: --actions runs as the caller role "
+                                      f"{gateway.CALLER_ROLE} only, not {policy._clean(gateway.role(''))[:20]}")
+    os.environ["LABGATE_ROLE"] = gateway.CALLER_ROLE
+
+
 def run_actions(ts):
     """labgate-api --actions: each ACTIONS row whose target is enabled and whose interval has passed since it last ran, in order;
     one JSON line of their answers. A row's last start is kept in gateway.ACTIONS_STATE (unreadable: every row is due,
@@ -326,6 +338,8 @@ def main(argv):
 
 
 def _main(argv):
+    if "--actions" in argv:   # the actions timer's run (run_actions): always restricted, as the caller role
+        actions_role()
     if argv[:1] == ["init"] and not gateway.restricted():   # on the gateway, before any labgate.yaml
         return setup.init(argv[1:])
     if gateway.CONFIG_ERROR:   # labgate.yaml can't be used: every call refused, first, naming the file and line

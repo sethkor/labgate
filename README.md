@@ -27,8 +27,8 @@ key has a forced command and a role.
 
 Every target but UniFi Access is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it
 may make (or `open`). Each one's settings are in [the example config](packaging/config/labgate.yaml.example).
-Other device types can be added as plugins in `/etc/labgate/lib/plugins/` (how:
-[`lib/labgate/plugins.py`](lib/labgate/plugins.py)).
+A second device of a type above, or a device labgate doesn't know yet (a plugin, with a worked TrueNAS example):
+[docs/extending.md](docs/extending.md).
 
 ## Why
 
@@ -167,6 +167,7 @@ Things to know while trying it:
 - [Names and certificates](docs/names-and-certificates.md): internal names, a private CA, and publicly-trusted device
   certificates from a registered domain without publishing addresses or making devices reachable
 - [Verifying a release](docs/verify-release.md): the tarball's provenance and the signed tag
+- [Extending labgate](docs/extending.md): more devices of a known type, plugins for new ones, and getting one built in
 - [Admin keys](docs/admin-keys.md): a dedicated admin key per gateway, kept away from the agent
 - [Slack alerts](docs/slack.md): the app and webhook for the audit posts, and `notify: none`
 

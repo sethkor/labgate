@@ -340,6 +340,32 @@ check("notify: none: setkey's and delkey's end posts are journal notices too",
       len(ends) == 2 and all(l.startswith("notice: ") and "VAL-867" not in l for l in ends))
 if fails > failed_before:
     print("     lines:", new)
+# keys.store (the guided installer's setkey, the value given): no terminal; setkey's name checks, lock and lines; a
+# refused name or an empty value leaves secrets.env as it was
+def store_try(name, value):
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return keys.store(name, value)
+    except SystemExit as e:
+        return policy.exit_text(e) or "refused"
+n = len(open(LOG).read().splitlines())
+r = store_try("STORE_868", "  val-868 \n")
+before = open(gateway.SECRETS).read()
+new = open(LOG).read().splitlines()[n:]
+check("store: stored with no terminal, trimmed, its length returned, start and saved lines, never the value",
+      r == 7 and "STORE_868=val-868\n" in before and len(key_line("setkey", "target=STORE_868 status=saved")) == 1
+      and len(key_line("setkey", "target=STORE_868 reason=unnotified status=start")) == 1
+      and not any("val-868" in l for l in new))
+refusals = [store_try(k, "v") for k in ("SLACK_HOOK", "DEV_URL", "bad name", "lower")] + [store_try("STORE_869", " \n")]
+check("store: a SLACK, _URL or malformed name, or an empty value, refused and nothing changed",
+      all(isinstance(x, str) for x in refusals) and open(gateway.SECRETS).read() == before)
+if not all(isinstance(x, str) for x in refusals):
+    print("     results:", refusals)
+open(secrets.SETKEY_KEYS_FILE, "w").write("OTHER_870\n")
+r = store_try("STORE_868", "changed")
+os.remove(secrets.SETKEY_KEYS_FILE)
+check("store: a setkey-keys file without the name refuses it, unchanged",
+      isinstance(r, str) and "setkey-keys" in r and open(gateway.SECRETS).read() == before)
 hl.NOTIFIER = "slack"
 out = io.StringIO()
 with contextlib.redirect_stdout(out):

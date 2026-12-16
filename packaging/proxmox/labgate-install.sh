@@ -459,9 +459,11 @@ fi
 GW_NONE=0; [[ $GW != none ]] || { GW=""; GW_NONE=1; }
 [[ -z $GW || $IP != dhcp ]] || die "--gw goes with a fixed --ip"
 # A gateway container left by an earlier run that stopped part-way still lets its keys in: refuse to make a second.
-# And an ID that's taken: create-lxc.sh would refuse it, and the advice after that failure isn't for someone else's guest
+# And an ID that's taken anywhere in the cluster (a VM's too): create-lxc.sh would fail on it, and the advice after that
+# failure isn't for someone else's guest. /cluster/nextid with a vmid says whether that one is free.
 if (( ! DRY_RUN )); then
-  if pct status "$VMID" >/dev/null 2>&1; then die "guest $VMID already exists: pick another container ID (--vmid)"; fi
+  pvesh get /cluster/nextid --vmid "$VMID" >/dev/null 2>&1 ||
+    die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say): pick another container ID (--vmid)"
   old=$(pct list 2>/dev/null | awk -v h="$CT_HOSTNAME" 'NR > 1 && $NF == h {print $1}' | head -1) || old=""
   [[ -z $old ]] ||
     die "container $old is already called $CT_HOSTNAME (an earlier run's?): remove it first (pct stop $old; pct destroy $old) if it's a leftover, or give another --hostname"
@@ -671,6 +673,10 @@ $AGENT_PRIV
 ========================================================================================================================
 EOF
   AGENT_PRIV=""
+  # Making the container prints a lot, which could scroll the key away before it's copied (a web shell keeps little)
+  if [[ -t 0 ]]; then
+    read -r -p "Saved it? Press Enter to make the container: " _ || die "the input ended: nothing was changed (the key above isn't used anywhere yet)"
+  fi
 fi
 bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" ||
   die "creating the container failed (above). If container $VMID was made, it may already let the keys above in: look at it, then remove it (pct stop $VMID; pct destroy $VMID) before you run this again"

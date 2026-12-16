@@ -44,6 +44,10 @@ cat > "$B/pvesh" <<'EOF'
 #!/usr/bin/env bash
 echo "pvesh $*" >> "$STUB_LOG"
 [[ $* == "get /cluster/nextid" ]] && echo 123
+if [[ $* == "get /cluster/nextid --vmid "* ]]; then
+  [[ " ${STUB_TAKEN:-} " != *" ${*##* } "* ]] || { echo "VM ${*##* } already exists" >&2; exit 1; }
+  echo "${*##* }"
+fi
 EOF
 cat > "$B/pvesm" <<'EOF'
 #!/usr/bin/env bash
@@ -181,11 +185,13 @@ expect "the finish: Host gw block, the first read, the admin alias, the host key
 # --- proxmox-ve, a DNS name for the agent, a generated agent key, Slack, no admin key --------------------------------
 # On a terminal: a generated private key is shown only on one
 fresh
-: > "$T/none"
-on_pty "$T/none" bash "$inst" "${base[@]}" --agent-address localhost --generate-agent-key --no-admin-key --vmid 456 \
+echo > "$T/enter"
+on_pty "$T/enter" bash "$inst" "${base[@]}" --agent-address localhost --generate-agent-key --no-admin-key --vmid 456 \
   --ip 192.0.2.60/24 --gw 192.0.2.1 --vlan 20 --device-type proxmox-ve --device-name pve --device-address 127.0.0.1 \
   --device-token-id 'labgate@pve!gw' --device-key-file "$T/devkey" --slack-webhook "$T/webhook" > "$T/out" 2>&1
 expect "second run: exit 3" "grep -qx 'EXIT 3' '$T/out'" "$T/out"
+expect "the generated key: it waits for Enter before making the container" \
+  "grep -qx 'UNUSED 0' '$T/out' && grep -q 'Saved it? Press Enter to make the container' '$T/out'" "$T/out"
 k=$STUB_ROOT/root/labgate-keys
 expect "a DNS name is looked up: from= has its addresses, not the name" \
   "grep -q 'restrict,from=\"[^\"]*127.0.0.1' '$k' && ! grep -q localhost '$k' && grep -q 'localhost is .*127.0.0.1' '$T/out'" "$T/out"
@@ -257,6 +263,8 @@ refused "never on the command line" "no key file" "${base[@]}" --agent-address 1
 refused "shows the private key on the terminal" "a generated key with no terminal to show it on" "${base[@]}" \
   --agent-address 192.0.2.10 --generate-agent-key --no-admin-key --device-type unifi-network \
   --device-url https://192.0.2.1 --device-key-file "$T/devkey"
+STUB_TAKEN=77 refused "ID 77 is already used by a guest in this cluster" "a container ID taken (by any guest)" \
+  "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --vmid 77
 refused "a fixed --ip needs --gw" "a fixed address without its router" "${base[@]}" "${good[@]}" \
   --agent-address 192.0.2.10 --ip 192.0.2.60/24
 refused "only for unifi-access|for unifi-access only" "a certificate pin for another type" "${base[@]}" "${good[@]}" \

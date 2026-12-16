@@ -33,6 +33,10 @@ When they do open:
   zizmor on the workflows and `dependabot.yml` (`.github/workflows/zizmor.yml`). CodeQL
   (`.github/workflows/codeql.yml`) also analyses the Python; its findings go to the Security tab, and it isn't a
   required check.
+- **Running the tests yourself:** `tests/run.sh` needs Debian's `python3-yaml` and, for the fuzz tests of the config
+  loader and the `writes:` rules (`tests/test_fuzz.py`), `python3-hypothesis`: a test-only dependency, never needed
+  by the gateway. Without Hypothesis that file is skipped, outside CI only (in CI a missing import fails the job).
+  `LABGATE_FUZZ_EXAMPLES` (default 150 per test) runs more examples for a longer local run.
 
 ## Releasing (maintainers)
 

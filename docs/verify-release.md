@@ -12,8 +12,10 @@ and `--source-ref`, `gh` accepts provenance made by any workflow in the reposito
 
 ## The signed tag
 
-The release's tag is signed with the maintainer's SSH key. Keep your own copy of that key in an allowed-signers file
-(`ssh-keygen`'s format, as in `.github/allowed_signers`: `<name> namespaces="git" <public key>`), then in a clone:
+The release's tag is signed with the maintainer's SSH key. Check it against a copy of the key you got earlier and keep
+yourself, never one read from the clone you're checking: a compromised repository would carry a matching key. Compare
+its fingerprint with one you recorded before (`ssh-keygen -lf <key file>`). Put it in an allowed-signers file
+(`ssh-keygen`'s format: `<name> namespaces="git" <public key>`), then in the clone:
 
 ```sh
 git -c gpg.ssh.allowedSignersFile=<your copy> verify-tag vX.Y.Z

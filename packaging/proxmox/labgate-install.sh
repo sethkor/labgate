@@ -526,6 +526,9 @@ if [[ -z $GATEWAY_NAME ]]; then
   if [[ $CT_HOSTNAME =~ ^[a-z][a-z0-9]{1,15}$ ]]; then GATEWAY_NAME=$CT_HOSTNAME; else GATEWAY_NAME=labgate; fi
 fi
 check_gateway_name "$GATEWAY_NAME" || die "--gateway-name: $ERR"
+if (( DEVICE_TLS_INSECURE )) && [[ $DEVICE_TYPE == home-assistant || $DEVICE_TYPE == unifi-access ]]; then
+  die "--device-tls-insecure doesn't apply to $DEVICE_TYPE: labgate always checks its certificate (home-assistant: a certificate the gateway trusts; unifi-access: its pin)"
+fi
 
 # --- 4. Slack (optional) ---------------------------------------------------------------------------------------------
 
@@ -724,7 +727,7 @@ if ! run_check; then
     note "The gateway couldn't check $DEVICE_NAME's certificate: most home devices come with one that nothing can check.
 The right fix is a certificate the gateway can check (docs/names-and-certificates.md). For now you can turn the check
 off for this device: the connection stays encrypted, but something on your network could pretend to be it.
-Turn it back on later from your admin key: ssh gw-admin delkey ${PREFIX}_TLS_INSECURE"
+Turn it back on later: $( (( NO_ADMIN )) && echo "on this node, pct enter $VMID, then remove ${PREFIX}_TLS_INSECURE from the gateway user's secrets.env" || echo "ssh gw-admin delkey ${PREFIX}_TLS_INSECURE")"
     if (( INTERACTIVE )) && yes_no "Turn off certificate checks for $DEVICE_NAME for now?" n; then
       ct_setkey "${PREFIX}_TLS_INSECURE" 1
       run_check && OK=1

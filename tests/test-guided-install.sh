@@ -256,6 +256,9 @@ refused "a fixed --ip needs --gw" "a fixed address without its router" "${base[@
   --agent-address 192.0.2.10 --ip 192.0.2.60/24
 refused "only for unifi-access|for unifi-access only" "a certificate pin for another type" "${base[@]}" "${good[@]}" \
   --agent-address 192.0.2.10 --device-cert-sha256 "$(printf 'ab%.0s' {1..32})"
+refused "doesn't apply to home-assistant" "the certificate override for a type without one" "${base[@]}" \
+  --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key --device-type home-assistant \
+  --device-address 192.0.2.30 --device-key-file "$T/devkey" --device-tls-insecure
 refused "no terminal to ask on" "interactive without a terminal" --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" </dev/null
 
 # --- A dry run: what would be done, nothing made ---------------------------------------------------------------------

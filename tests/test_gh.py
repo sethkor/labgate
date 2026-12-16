@@ -176,6 +176,16 @@ class GhPlugin(unittest.TestCase):
         _, out, _, _ = gw.run("check", role="admin", stub=self.stub)
         self.assertIn("WARNING: this gateway also has unifi-network", out)
 
+    def test_not_with_another_plugins_role(self):
+        gw = self.gateway()
+        for f in os.listdir(stubhttp.PLUGINS):   # the tests' demonstration plugin: roles vm, probe and scoped
+            if f.endswith(".py"):
+                dst = os.path.join(gw.dir, "lib", "plugins", f)
+                shutil.copy(os.path.join(stubhttp.PLUGINS, f), dst)
+                os.chmod(dst, 0o644)
+        _, audit = self.refused(gw, "GET", "/user", why="role ")
+        self.assertIn("gh-mixed", audit)
+
     def test_not_configured(self):
         gw = self.gateway(gh=f"    api_url: {self.stub.url}\n")
         self.refused(gw, "GET", "/user", why="needs bot and repos")

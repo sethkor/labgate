@@ -460,12 +460,14 @@ def plugin_refused(name, post=False):
            f"so it may be one of theirs ({whys}; refused, nothing sent)", logged, post=post)
 
 
-def other_targets(own):
-    """The targets this gateway has besides own: labgate.yaml's device targets (with a url) and every loaded plugin's
-    target but own. A plugin that must have a gateway to itself (gh: a bot account's token, a trust domain of its
-    own) refuses its calls while this isn't empty."""
+def other_targets(own, own_roles=()):
+    """What this gateway has besides own (a plugin's target) and own_roles (its roles): labgate.yaml's device targets
+    (with a url), every other loaded plugin's target, and every other plugin role (its commands could hold their own
+    credentials), as "role <name>". A plugin that must have a gateway to itself (gh: a bot account's token, a trust
+    domain of its own) refuses its calls while this isn't empty."""
     devices = [n for n, t in gateway.CFG.targets.items() if t.urls]
-    return devices + [n for n in PLUGINS.targets if n != own]
+    return (devices + [n for n in PLUGINS.targets if n != own]
+            + [f"role {n}" for n in PLUGINS.roles if n not in own_roles])
 
 
 def plugins_report():

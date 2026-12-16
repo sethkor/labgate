@@ -67,7 +67,7 @@ release**: a version tag and the tarball's sha256 from the [releases page](https
 [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate) (an example to adapt, not yet run
 on a real node).
 
-Then:
+Then, whichever path you took (with pvebakery, its example's README says where the keys and secrets go):
 
 1. **Keys:** one per caller, each with a role and `from=` the caller's own address. `install.sh` accepts
    addresses and networks only, no host names or patterns (`*`, `?`), and refuses a key with no `from=` or a very

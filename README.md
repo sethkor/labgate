@@ -25,7 +25,8 @@ key has a forced command and a role.
 | Proxmox VE | `proxmox-ve` | Only those `writes:` allows | Works; setup guide to come |
 | Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | Works; setup guide to come |
 
-Every target is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it may make. Each
+Every target but UniFi Access is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it
+may make (or `open`). Each
 one's settings are in [the example config](packaging/config/labgate.yaml.example). Other device types can be
 added as plugins in `/etc/labgate/lib/plugins/` (how: [`lib/labgate/plugins.py`](lib/labgate/plugins.py)).
 
@@ -80,7 +81,8 @@ Things to know while trying it:
 
 - **Use the `agent` key for calls**, as a real agent would. The example config gives it no `writes:`, so any write
   it tries is refused.
-- **The `admin` key is for `setkey`.** `writes:` doesn't limit admin keys, so a write made with it is sent.
+- **The `admin` key (with `pty`) is for `setkey`.** `writes:` doesn't limit admin keys, so a write made with it is
+  sent.
 - **The console's address** can be a DNS name or an IP address (`https://192.0.2.1`). With an IP address its
   certificate won't match, so calls are refused. For the try only, `setkey UNIFI_NETWORK_TLS_INSECURE` with the
   value `1` skips the check (still encrypted; `check` warns). The proper fix:
@@ -103,9 +105,9 @@ release**: a version tag and the tarball's sha256 from the [releases page](https
 
 Then:
 
-1. **Keys:** one per caller, each with a role and `from=` the caller's own address. `from=` takes addresses and
-   networks, not host names or `*`. `install.sh` refuses a key with no `from=` or a very wide one (`0.0.0.0/0`,
-   anything wider than a /8 or /16); that catches mistakes, but keeping it narrow is up to you. Format:
+1. **Keys:** one per caller, each with a role and `from=` the caller's own address. `install.sh` accepts
+   addresses and networks only, no host names or patterns (`*`, `?`), and refuses a key with no `from=` or a very
+   wide one (`0.0.0.0/0`, anything wider than a /8 or /16); that catches mistakes, but keeping it narrow is up to you. Format:
    [packaging/config/authorized_keys.example](packaging/config/authorized_keys.example). Keep your admin key off
    the agent machine: [docs/admin-keys.md](docs/admin-keys.md).
 2. **Config:** `/etc/labgate/labgate.yaml` (root-owned 0644; every setting with its default:
@@ -122,8 +124,7 @@ Then:
    1Password is the one we test and run). They're kept in the gateway user's `~/.config/labgate/secrets.env` (mode 0600,
    `gateway.secrets_file`) and never leave the gateway.
 
-Roles: `agent` (the caller) and `admin`; plugins can add more. `help --json` lists exactly what a role may run.
-What's installed where and who owns it: [docs/design.md](docs/design.md#whats-installed-where).
+What's installed where, who owns it, and the roles: [docs/design.md](docs/design.md#whats-installed-where).
 
 Where to run it (its own guest, not the agent's machine, not the hypervisor) and why:
 [docs/placement.md](docs/placement.md). How it works inside: [docs/design.md](docs/design.md).
@@ -131,8 +132,16 @@ Where to run it (its own guest, not the agent's machine, not the hypervisor) and
 **Upgrading:** run the new release's `install.sh` the same way; it's idempotent and keeps your config, keys and
 secrets.
 
-**Checking a release** (optional): its provenance attestation and signed tag,
-[docs/verify-release.md](docs/verify-release.md).
+**Checking a release** (optional): its tarball's provenance attestation, pinned to the release workflow on `main`
+(why the pins matter, and checking the signed tag: [docs/verify-release.md](docs/verify-release.md)):
+
+```sh
+v=X.Y.Z
+curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/labgate-v$v.tar.gz
+curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/labgate-v$v.tar.gz.sigstore.json
+gh attestation verify labgate-v$v.tar.gz --bundle labgate-v$v.tar.gz.sigstore.json -R sethkor/labgate \
+  --signer-workflow sethkor/labgate/.github/workflows/release.yml --source-ref refs/heads/main
+```
 
 ## Docs
 

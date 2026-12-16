@@ -18,8 +18,9 @@ own guest**.
 
 ## What's installed where
 
-- **Root-owned, in `/etc/labgate`** (linked from `/usr/local/bin`): the entry `labgate-api`, the forced-command
-  wrapper `labgate-ssh`, the code `lib/labgate/`, your own plugins `lib/plugins/` and `labgate.yaml`.
+- **Root-owned, in `/etc/labgate`:** the entry `labgate-api` and the forced-command wrapper `labgate-ssh` (both
+  linked from `/usr/local/bin`), the code `lib/labgate/`, your own plugins `lib/plugins/`, `labgate.yaml` and the
+  Slack webhook files.
 - **Owned by the gateway user** (`labgate`, home `/var/lib/labgate`): only its secrets
   (`~/.config/labgate/secrets.env`, `gateway.secrets_file`) and its state (`~/.local/state/labgate`,
   `gateway.state_dir`).

@@ -474,12 +474,12 @@ fi
 if [[ $DEVICE_TYPE == unifi-network ]]; then
   ask DEVICE_SITE --device-site "Its site (most have one, called default)" default check_site
 fi
-if [[ $DEVICE_TYPE == unifi-access && -z $DEVICE_CERT ]]; then
-  note "UniFi Access is checked by its certificate's fingerprint (its SHA-256), not by a name."
+if [[ $DEVICE_TYPE == unifi-access ]]; then
   hp=${DEVICE_URL#https://}
   port_re='(^[^:]+|\]):[0-9]+$'   # a port after a name, an IPv4 address or a [bracketed IPv6 address]
   [[ $hp =~ $port_re ]] || hp=$hp:443
-  if (( INTERACTIVE && ! DRY_RUN )) && command -v openssl >/dev/null && yes_no "Read it from the device now?" y; then
+  [[ -n $DEVICE_CERT ]] || note "UniFi Access is checked by its certificate's fingerprint (its SHA-256), not by a name."
+  if [[ -z $DEVICE_CERT ]] && (( INTERACTIVE && ! DRY_RUN )) && command -v openssl >/dev/null && yes_no "Read it from the device now?" y; then
     fp=$(openssl s_client -connect "$hp" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null) || fp=""
     if [[ -n $fp ]]; then
       echo "  The device at $hp shows: ${fp#*=}"
@@ -529,7 +529,7 @@ check_gateway_name "$GATEWAY_NAME" || die "--gateway-name: $ERR"
 
 # --- 4. Slack (optional) ---------------------------------------------------------------------------------------------
 
-WEBHOOK=none
+WEBHOOK=""
 if [[ -n $SLACK_FILE ]]; then
   check_webhook "$(one_line "$SLACK_FILE")" || die "--slack-webhook: $ERR"; WEBHOOK=$VAL
 elif (( INTERACTIVE )); then
@@ -537,6 +537,7 @@ elif (( INTERACTIVE )); then
 through an incoming webhook (docs/slack.md). Press Enter to skip; you can add it later."
   ask WEBHOOK --slack-webhook "Slack webhook URL (typing is hidden)" none check_webhook hidden
 fi
+WEBHOOK=${WEBHOOK:-none}
 if [[ $WEBHOOK != none ]]; then
   ( umask 077; printf '%s\n' "$WEBHOOK" > "$work/slack-webhook" )
 fi

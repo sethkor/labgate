@@ -67,7 +67,7 @@ cat > "$B/pct" <<'EOF'
 #!/usr/bin/env bash
 # pct, faked: the container is $STUB_ROOT
 R=$STUB_ROOT
-printf 'pct' >> "$STUB_LOG"; printf ' %q' "$@" >> "$STUB_LOG"; echo >> "$STUB_LOG"
+echo "pct $*" >> "$STUB_LOG"   # plain words (the checks grep them), one call a line but the helper's code
 rw() {  # the container's paths the installer uses, in the fake root
   case $1 in
     /etc/labgate/lib|/etc/labgate/labgate-api|/root/*) echo "$R$1" ;;

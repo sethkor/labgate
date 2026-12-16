@@ -16,7 +16,7 @@
 # Host keys are made when the container starts, never baked into the image. The keys file is checked by
 # install.sh --keys-only at every start (from= is optional here: the container sees the bridge's address); a
 # mounted labgate.yaml is copied into place as root's (otherwise the example's, notify: none and read-only).
-FROM debian:13-slim
+FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 LABEL org.opencontainers.image.title="labgate (try-only)" \
       org.opencontainers.image.description="TRY-ONLY: the labgate API gateway in a container. Not for real use: see README.md" \

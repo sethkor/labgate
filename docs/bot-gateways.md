@@ -1,7 +1,8 @@
 # Gateways for bot accounts and cloud credentials: a pattern
 
-> **A pattern, not supported code.** Nothing on this page ships in labgate. It describes gateways you can build
-> yourself with labgate's ideas. The names and commands below are examples, not labgate commands.
+> **A pattern, not supported code**, except the cloud gateway for AWS, which labgate now ships ([aws.md](aws.md)).
+> The rest describes gateways you can build yourself with labgate's ideas. The names and commands below are examples,
+> not labgate commands.
 
 Your agent may do more than call your devices. It may open pull requests through a GitHub account of its own, have its
 work reviewed by an AI reviewer, or read your cloud accounts. Each of those needs a credential, and a credential on
@@ -98,7 +99,7 @@ Every call is logged and every refusal is announced. AWS's own CloudTrail record
 roles they took on, a second record to compare with the gateway's. If you ever add writes, put each behind a person's
 6-digit code from an authenticator app, as [pvebreakglass](https://github.com/sethkor/pvebreakglass) does for root.
 
-A supported labgate target for this may come later ([its issue](https://github.com/sethkor/labgate/issues/33)).
+labgate ships this for AWS: the `aws` plugin, on a labgate instance of its own. Setup: [aws.md](aws.md).
 
 ## Where to run them
 

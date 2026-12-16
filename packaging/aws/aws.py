@@ -1,0 +1,820 @@
+"""aws: read-only AWS through the AWS CLI, for a labgate instance of its own (docs/aws.md).
+
+A plugin shipped with labgate: packaging/aws/install-aws.sh installs it at /etc/labgate/lib/plugins/aws.py (root,
+0644), with the AWS CLI v2 and IAM Roles Anywhere's aws_signing_helper, pinned. It adds:
+
+- target aws (opt-in: name it in the instance's targets file): `aws accounts`, `aws whoami [<account>]` and
+  `aws <account> <service> <operation> [--option value]…`, one AWS CLI read in one account. The caller role only;
+  admin may run check and help.
+- role aws-renew (prefix aws-cert): `csr` makes a new private key on the gateway and prints its certificate signing
+  request; `install` takes the signed certificate on stdin and switches to the new pair. The key never leaves the
+  gateway. packaging/aws/labgate-aws-ca.sh runs both from wherever the CA's key is.
+
+Policy in code, identifiers in config. Here, and reviewed with every release: the services and operations a call may
+name, the deny list, the argument rules, the refused flags and the limits. A labgate.yaml edit can't widen any of
+them. In labgate.yaml (plugins.aws): the account map (name -> read-only role ARN), the regions, the three Roles
+Anywhere ARNs, and the CLI's and helper's paths. Every check runs before a credential is touched or anything is sent.
+
+An AWS gateway is its own trust domain: aws calls are refused on a gateway that also has device targets (a
+labgate.yaml target with a url) or another plugin's target, so AWS sessions and device keys never share a guest.
+Standard library and labgate's own modules only; the AWS CLI and openssl run as programs.
+"""
+import calendar
+import contextlib
+import fcntl
+import fnmatch
+import json
+import os
+import re
+import selectors
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from labgate import config, gateway, policy
+from labgate.plugins import Role
+from labgate.targets import Target
+
+PLUGIN_API = 1
+NAME = "aws"
+
+# The services and operations a call may name, in the CLI's names: configuration reads only (describe-*, get-*,
+# list-*, cloudtrail lookup-events and s3 ls), nothing that returns a secret or data. A service's pattern list is what
+# it allows; the deny list below is refused whatever this says. Not here, so refused: every other service and every
+# CLI customization (configure, sso, login, s3 cp/sync/mv/rm/presign, ecr get-login-password, cloudformation
+# package/deploy, …). Your read-only role's own policy is the real limit (docs/aws.md); this list is the second layer.
+SERVICES = {
+    "account": ("get-account-information", "list-regions", "get-region-opt-status"),
+    "accessanalyzer": ("get-*", "list-*"),
+    "backup": ("describe-*", "list-*", "get-backup-plan", "get-backup-vault-access-policy"),
+    "cloudformation": ("describe-*", "list-*"),
+    "cloudtrail": ("lookup-events", "describe-trails", "get-trail-status", "get-event-selectors"),
+    "cloudwatch": ("describe-alarms", "describe-alarm-history", "list-metrics", "get-metric-statistics"),
+    "ec2": ("describe-*",),
+    "ecs": ("describe-clusters", "describe-services", "list-*"),
+    "elbv2": ("describe-*",),
+    "iam": ("get-*", "list-*"),
+    "identitystore": ("describe-*", "list-*"),
+    "kms": ("describe-key", "get-key-policy", "get-key-rotation-status", "list-keys", "list-aliases",
+            "list-resource-tags", "list-key-policies", "list-grants"),
+    "organizations": ("describe-*", "list-*"),
+    "rds": ("describe-db-instances", "describe-db-clusters", "describe-db-snapshots", "describe-db-subnet-groups"),
+    "resourcegroupstaggingapi": ("get-resources",),
+    "rolesanywhere": ("get-*", "list-*"),
+    "route53": ("get-*", "list-*"),
+    "s3": ("ls",),
+    "s3api": ("list-buckets", "list-objects", "list-objects-v2", "list-object-versions", "get-bucket-location",
+              "get-bucket-policy", "get-bucket-policy-status", "get-bucket-versioning", "get-public-access-block",
+              "get-bucket-encryption", "get-bucket-lifecycle-configuration", "get-bucket-ownership-controls",
+              "get-bucket-tagging", "get-bucket-logging", "get-object-lock-configuration", "get-bucket-acl"),
+    "s3control": ("get-public-access-block",),
+    "sso-admin": ("describe-*", "list-*", "get-inline-policy-for-permission-set"),
+    "sts": ("get-caller-identity",),
+}
+OPERATION = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+){0,12}")
+OPERATION_PREFIXES = ("describe-", "get-", "list-")
+OPERATION_OTHERS = {("cloudtrail", "lookup-events"), ("s3", "ls")}
+
+# The deny list, a second layer: reads that return a secret or data, in IAM's names, the same list as docs/aws.md's
+# sample policy denies. Turned into the CLI's operation names (deny_operations) and refused whatever SERVICES says, so
+# an operation added there by mistake still can't reach one of these.
+DENY_IAM = (
+    "s3:GetObject*",
+    "kms:Decrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:GetParametersForImport",
+    "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "ssm:GetParameter*",
+    "lambda:GetFunction*", "lambda:ListFunctions", "lambda:ListVersionsByFunction",
+    "ec2:GetPasswordData", "ec2:GetConsoleOutput", "ec2:GetConsoleScreenshot", "ec2:DescribeInstanceAttribute",
+    "ec2:DescribeLaunchTemplateVersions", "ec2:DescribeSpotInstanceRequests", "ec2:DescribeSpotFleetRequests",
+    "ecs:DescribeTaskDefinition", "codebuild:BatchGetProjects", "codepipeline:GetJobDetails",
+    "apigateway:GET", "appsync:ListApiKeys", "cognito-idp:DescribeUserPoolClient",
+    "cloudformation:GetTemplate", "glue:GetConnection*", "glue:GetJobs", "glue:GetDevEndpoints",
+    "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+    "codeartifact:GetAuthorizationToken", "acm:ExportCertificate",
+    "logs:GetLogEvents", "logs:FilterLogEvents", "logs:StartQuery", "logs:GetQueryResults", "logs:StartLiveTail",
+    "dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:GetRecords",
+    "sts:GetSessionToken", "sts:GetFederationToken", "eks:*",
+    "account:GetContactInformation", "account:GetAlternateContact",
+    "sts:AssumeRole*",
+)
+IAM_TO_CLI = {"s3": ("s3api", "s3"), "dynamodb": ("dynamodb", "dynamodbstreams"), "sso": ("sso-admin",),
+              "tag": ("resourcegroupstaggingapi",), "access-analyzer": ("accessanalyzer",)}
+
+
+def deny_operations():
+    """{(CLI service, operation pattern)} from DENY_IAM: GetObject* -> get-object*; apigateway:GET (its every read)
+    -> get-*."""
+    out = set()
+    for a in DENY_IAM:
+        svc, name = a.split(":", 1)
+        op = "get-*" if name == "GET" else "*" if name == "*" else re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+        for cli in IAM_TO_CLI.get(svc, (svc,)):
+            out.add((cli, op))
+    return out
+
+
+DENY_OPERATIONS = deny_operations()
+# A CLI name the conversion catches that isn't the IAM action it looks like: s3api get-object-lock-configuration is
+# s3:GetBucketObjectLockConfiguration (a bucket's configuration), not s3:GetObject*.
+DENY_NOT = {("s3api", "get-object-lock-configuration")}
+
+# The CLI's own options a caller may never give: another profile, endpoint or CA, no TLS check, debug output (it
+# prints the request's signed headers), input from a file or a skeleton, an output file, colour, the prompt, an
+# unsigned request. Also refused: any abbreviation of one of these or of CONTROLLED (argparse may take one), any word
+# that's a single - and a letter (no CLI option is), and every word holding REFUSED_TEXT.
+REFUSED_FLAGS = ("--profile", "--endpoint-url", "--no-verify-ssl", "--ca-bundle", "--debug", "--cli-input-json",
+                 "--cli-input-yaml", "--generate-cli-skeleton", "--outfile", "--color", "--cli-auto-prompt",
+                 "--no-sign-request")
+# The options the gateway sets itself, checked: --region one of plugins.aws.regions, --output json or text,
+# --max-items at most MAX_ITEMS, --query passed as it is (JMESPath reads no file).
+CONTROLLED = ("--region", "--output", "--max-items", "--query")
+OUTPUTS = ("json", "text")
+# Anywhere in any word, any case, an --opt=value's value included: a file or URL the CLI would read in (file://,
+# fileb://, http(s):// for a parameter's value) and shorthand's file loading (Key@=file://…).
+REFUSED_TEXT = ("file://", "fileb://", "http://", "https://", "@=")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+# Limits, per call
+OUT_MAX = 1024 * 1024          # bytes of the CLI's stdout, then the call is cut, exit 3
+ERR_MAX = 8 * 1024             # bytes of its stderr kept
+TIMEOUT = 60                   # s, then its process group is killed, exit 3
+MAX_CALLS = 2                  # at once on the gateway (flocked slots in the state directory), else wait
+BUSY_WAIT = 30                 # s waited for a slot, then refused aws-busy
+ARGS_MAX = 4096                # bytes of the call's words
+MAX_ITEMS = 1000               # --max-items added unless a smaller one is given (s3 ls takes none)
+JSON_PARAMS_MAX = 64           # keys in a JSON object of the operation's options (help --json's parameters)
+
+ACCOUNT = re.compile(r"[a-z][a-z0-9-]{0,39}")
+VERBS = ("accounts", "whoami")   # no account may be named one
+PARTITION = r"arn:aws(?:-[a-z]+)*"
+ROLE_ARN = re.compile(PARTITION + r":iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,128}")
+_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}")
+ANCHOR_ARN = re.compile(PARTITION + r":rolesanywhere:[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}:[0-9]{12}:trust-anchor/" + _UUID)
+PROFILE_ARN = re.compile(PARTITION + r":rolesanywhere:[a-z]{2}(?:-[a-z]+)+-[0-9]{1,2}:[0-9]{12}:profile/" + _UUID)
+SESSION = re.compile(r"[A-Za-z0-9+=,.@_-]{2,64}")
+SAFE_PATH = re.compile(r"/[A-Za-z0-9_./-]{1,200}")   # a path that goes into the CLI's config file as it is
+GATEWAY_PROFILE = "gateway"   # the CLI profile with credential_process; each account's is acct-<name>
+
+# The gateway's key pair (aws-cert): under the state directory, the gateway user's own. pki/current is a link to the
+# pair in use (pair-<time>-<random>/key.pem and cert.pem); pki/pending the key aws-cert csr made, until install.
+SUBJECT = "labgate-aws"        # the CSR's subject; the signer sets the certificate's own (labgate-aws-ca.sh)
+CSR_TIMEOUT = 30
+CERT_MAX = 16 * 1024           # bytes of a certificate on stdin
+WARN_HOURS = 6                 # check warns when the certificate has less than this left
+OPENSSL = "/usr/bin/openssl"
+
+
+# --- labgate.yaml's plugins.aws: identifiers only ------------------------------------------------------------------
+
+def _accounts(path, node, key):
+    """{name: role ARN}: each account's read-only role, by the name a call gives."""
+    out = {}
+    for name, (knode, vnode) in config._mapping(path, node, key).items():
+        if not ACCOUNT.fullmatch(name) or name in VERBS:
+            raise config._err(path, knode, f"{key}: {name[:40]!r} isn't an account name (a-z, 0-9 and -, starting "
+                                           f"with a letter, not {' or '.join(VERBS)})")
+        arn = config._scalar(path, vnode, f"{key}.{name}")
+        if not ROLE_ARN.fullmatch(arn):
+            raise config._err(path, vnode, f"{key}.{name}: a role ARN (arn:aws:iam::<account id>:role/<name>)")
+        out[name] = arn
+    return out
+
+
+def _regions(path, node, key):
+    """The regions a call may name, the first the default."""
+    items = node.value if isinstance(node, config.yaml.SequenceNode) else [node]
+    out = []
+    for n in items:
+        v = config._scalar(path, n, key)
+        if not REGION.fullmatch(v):
+            raise config._err(path, n, f"{key}: {v[:40]!r} isn't a region name (us-east-1)")
+        out.append(v)
+    if not out:
+        raise config._err(path, node, f"{key}: at least one region")
+    return tuple(dict.fromkeys(out))
+
+
+def _safe_path(path, node, key):
+    v = config._scalar(path, node, key)
+    if not SAFE_PATH.fullmatch(v) or ".." in v.split("/"):
+        raise config._err(path, node, f"{key}: an absolute path of A-Z, a-z, 0-9 and _./- only")
+    return v
+
+
+def settings():
+    """plugins.aws, read at each call (checked once the plugins have loaded, labgate.cli)."""
+    s = gateway.CFG.plugins.get(NAME, {})
+    return {"accounts": s.get("accounts", {}), "regions": s.get("regions", ("us-east-1",)),
+            "trust_anchor_arn": s.get("trust_anchor_arn"), "profile_arn": s.get("profile_arn"),
+            "role_arn": s.get("role_arn"), "cli": s.get("cli", "/usr/local/bin/aws"),
+            "signing_helper": s.get("signing_helper", "/usr/local/bin/aws_signing_helper"),
+            "session_name": s.get("session_name", "labgate")}
+
+
+def aws_dir(*parts):
+    return os.path.join(gateway.STATE_DIR, "aws", *parts)
+
+
+# --- the refusals ----------------------------------------------------------------------------------------------------
+
+def refused(what):
+    policy.refuse("aws-not-allowed", f"{gateway.PROG}: aws: {what} (refused, nothing sent)", NAME)
+
+
+def usage(what):
+    policy.refuse("usage", f"{gateway.PROG}: aws: {what}; {gateway.PROG} aws accounts lists the accounts", NAME)
+
+
+def others():
+    """The other targets this gateway has: labgate.yaml's device targets with a url, and other plugins' targets."""
+    devices = [n for n, t in gateway.CFG.targets.items() if t.urls]
+    return devices + [n for n in policy.PLUGINS.targets if n != NAME]
+
+
+def mixed_ok():
+    """aws calls only on a gateway of their own: refused, posted, while it has any other target."""
+    o = others()
+    if o:
+        policy.refuse("aws-mixed", f"{gateway.PROG}: aws: this gateway also has {', '.join(o[:5])}: an AWS gateway "
+                                   "is its own instance, with no device targets (docs/aws.md; refused, nothing sent)",
+                      NAME)
+
+
+def caller_ok():
+    """aws calls are the caller role's, and a run on the gateway itself; admin's key may run check and help only."""
+    if gateway.restricted() and gateway.role() != gateway.CALLER_ROLE:
+        policy.refuse("aws-role", f"{gateway.PROG}: aws: role {policy._clean(gateway.role('?'))[:20]} may run check "
+                                  "and help here, not aws calls (refused, nothing sent)", NAME)
+
+
+# --- the argument rules --------------------------------------------------------------------------------------------
+
+def check_text(words):
+    """Every word, whatever its place (after -- too: the core drops the -- itself, so a flag behind one is checked
+    as any flag): no control character, no file or URL to read and no shorthand file load, in any case; the words at
+    most ARGS_MAX bytes in all."""
+    if sum(len(w.encode()) + 1 for w in words) > ARGS_MAX:
+        refused(f"the call's words are over {ARGS_MAX} bytes")
+    for w in words:
+        if CONTROL.search(w):
+            refused("a control character in a word")
+        low = w.casefold()
+        bad = next((t for t in REFUSED_TEXT if t in low), None)
+        if bad:
+            refused(f"{bad} in a word: no file or URL is read, and no shorthand file load")
+
+
+def flag_problem(flag):
+    """Why the CLI option flag (no =value) may not be given, or None. CONTROLLED ones are the gateway's (checked)."""
+    if flag in REFUSED_FLAGS:
+        return f"{flag} isn't allowed here"
+    if flag not in CONTROLLED and any(f != flag and f.startswith(flag) for f in REFUSED_FLAGS + CONTROLLED):
+        return f"{flag} looks like an abbreviation of one of {', '.join(REFUSED_FLAGS + CONTROLLED)}: spell it out"
+    if not re.fullmatch(r"--[a-z0-9][a-z0-9-]{0,63}", flag):
+        return f"{policy._clean(flag)[:40]} isn't an option name"
+    return None
+
+
+def json_words(word):
+    """help --json's parameters (one JSON object word right after the operation, for a client that can't send
+    flags: the MCP adapter) as the CLI's words: {"role-name": "x", "max-items": 5, "recursive": true, "names": ["a",
+    "b"], "filters": [{…}]}: a string or number one value, true the flag alone, a list of strings or numbers one value
+    each, an object or a list of objects its JSON as one value (the CLI takes JSON for a structure)."""
+    try:
+        params = json.loads(word)
+    except ValueError:
+        usage("the word after the operation starting { isn't a JSON object")
+    if not isinstance(params, dict) or len(params) > JSON_PARAMS_MAX:
+        usage(f"the operation's options must be one JSON object of at most {JSON_PARAMS_MAX} keys")
+    out = []
+    for k, v in params.items():
+        if not isinstance(k, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", k):
+            usage(f"{policy._clean(k)[:40]} isn't an option name (role-name, not --role-name or RoleName)")
+        flag = "--" + k
+        if v is True:
+            out.append(flag)
+        elif v is False or v is None:
+            usage(f"{flag}: false or null: leave it out")
+        elif isinstance(v, (str, int, float)):
+            out += [flag, str(v)]
+        elif isinstance(v, list) and v and all(isinstance(x, (str, int, float)) and not isinstance(x, bool)
+                                               for x in v):
+            out += [flag] + [str(x) for x in v]
+        elif isinstance(v, (dict, list)):
+            out += [flag, json.dumps(v, separators=(",", ":"))]
+        else:
+            usage(f"{flag}: a value of a type the CLI doesn't take")
+    return out
+
+
+def operation_problem(service, op):
+    """Why <service> <op> may not be called, or None: SERVICES' list, the operation rule and the deny list."""
+    if service not in SERVICES:
+        return f"service {policy._clean(service)[:40]} isn't one of {', '.join(sorted(SERVICES))}"
+    if not OPERATION.fullmatch(op):
+        return f"{policy._clean(op)[:40]} isn't an operation name"
+    if not (op.startswith(OPERATION_PREFIXES) or (service, op) in OPERATION_OTHERS):
+        return f"{service} {op}: only describe-*, get-*, list-*, cloudtrail lookup-events and s3 ls"
+    if (service, op) not in DENY_NOT and any(s == service and fnmatch.fnmatchcase(op, p) for s, p in DENY_OPERATIONS):
+        return f"{service} {op} is on the deny list (a secret or data read)"
+    if not any(fnmatch.fnmatchcase(op, p) for p in SERVICES[service]):
+        return f"{service} {op} isn't one of {service}'s reads here ({', '.join(SERVICES[service])})"
+    return None
+
+
+def parse_call(words, s):
+    """`<account> <service> <operation> [<{json}>] [--option value]…`, the gateway's own options (--region,
+    --output, --max-items, --query) anywhere, before the account too (the MCP adapter puts its flags first). Returns
+    (account, service, op, the operation's own words, {controlled option: value}); refuses otherwise. Nothing here
+    reads a credential or sends anything."""
+    check_text(words)
+    pos, own, ctl, i = [], [], {}, 0
+    while i < len(words):
+        w = words[i]
+        if w.startswith("--"):
+            flag, eq, val = w.partition("=")
+            why = flag_problem(flag)
+            if why:
+                refused(why)
+            if flag in CONTROLLED:
+                if not eq:
+                    if i + 1 >= len(words) or words[i + 1].startswith("--"):
+                        usage(f"{flag} needs a value")
+                    val, i = words[i + 1], i + 1
+                if flag in ctl:
+                    usage(f"{flag} given twice")
+                ctl[flag] = val
+            elif len(pos) < 3:
+                usage(f"{flag}: the operation's options go after <account> <service> <operation>")
+            elif val.startswith("-"):   # --x=--debug: never a value an option could be read from
+                refused(f"{flag}=…: a value starting with - (give it as its own word if it's a number)")
+            else:   # whole: argparse takes --x=value as one option, its value never another option
+                own.append(w)
+        elif w.startswith("-") and not re.fullmatch(r"-[0-9][0-9.]*", w):
+            refused(f"{policy._clean(w)[:40]}: no single-dash option (a negative number is fine)")
+        elif len(pos) < 3:
+            pos.append(w)
+            if len(pos) == 3 and w == "help":
+                break
+            if len(pos) == 3 and i + 1 < len(words) and words[i + 1].startswith("{"):
+                expanded = json_words(words[i + 1])
+                check_text(expanded)
+                words = words[:i + 1] + expanded + words[i + 2:]
+        elif w == "help":   # the CLI's own help (a local render, a pager): not a call
+            refused("help isn't a call here")
+        else:
+            own.append(w)
+        i += 1
+    if len(pos) < 3:
+        usage("takes <account> <service> <operation> [--option value]…")
+    account, service, op = pos
+    if account not in s["accounts"]:
+        usage(f"{policy._clean(account)[:40]} isn't an account here")
+    why = operation_problem(service, op)
+    if why:
+        refused(why)
+    if "--region" in ctl and ctl["--region"] not in s["regions"]:
+        refused(f"region {policy._clean(ctl['--region'])[:30]} isn't one of {', '.join(s['regions'])}")
+    if "--output" in ctl and ctl["--output"] not in OUTPUTS:
+        refused(f"--output {policy._clean(ctl['--output'])[:20]}: only {' or '.join(OUTPUTS)}")
+    if "--max-items" in ctl and (not re.fullmatch(r"[1-9][0-9]{0,5}", ctl["--max-items"])
+                                 or int(ctl["--max-items"]) > MAX_ITEMS):
+        refused(f"--max-items must be 1 to {MAX_ITEMS}")
+    if (service, op) == ("s3", "ls") and "--max-items" in ctl:
+        usage("s3 ls takes no --max-items (--page-size, or a narrower prefix)")
+    return account, service, op, own, ctl
+
+
+# --- running the CLI ---------------------------------------------------------------------------------------------
+
+def _own_dir(path):
+    """path, a directory of the gateway user's, 0700, never a link (made if it isn't there), or None."""
+    try:
+        os.makedirs(path, 0o700, exist_ok=True)
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if not os.path.isdir(path) or os.path.islink(path) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+        return None
+    return path
+
+
+def current_pair():
+    """(cert, key) of the pair pki/current points at, resolved now, so a renewal switching current mid-call can't mix
+    two pairs; None when there's none yet."""
+    try:
+        target = os.readlink(aws_dir("pki", "current"))
+    except OSError:
+        return None
+    if not re.fullmatch(r"pair-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}", target):
+        return None
+    pair = aws_dir("pki", target)
+    cert, key = os.path.join(pair, "cert.pem"), os.path.join(pair, "key.pem")
+    if not (os.path.isfile(cert) and os.path.isfile(key)) or not SAFE_PATH.fullmatch(pair):
+        return None
+    return cert, key
+
+
+def cli_config(s, pair):
+    """The CLI's config file's text, from plugins.aws and the current pair alone: the gateway profile
+    (credential_process: aws_signing_helper with fixed arguments) and one profile per account that assumes its role
+    from it, every value checked at load. No pager, history or prompt."""
+    quiet = "cli_pager =\ncli_history = disabled\ncli_auto_prompt = off\n"
+    region = s["regions"][0]
+    cert, key = pair
+    helper = (f"{s['signing_helper']} credential-process --certificate {cert} --private-key {key} "
+              f"--trust-anchor-arn {s['trust_anchor_arn']} --profile-arn {s['profile_arn']} "
+              f"--role-arn {s['role_arn']} --session-duration 3600")
+    out = [f"[profile {GATEWAY_PROFILE}]\ncredential_process = {helper}\nregion = {region}\n{quiet}"]
+    for name, arn in sorted(s["accounts"].items()):
+        out.append(f"[profile acct-{name}]\nrole_arn = {arn}\nsource_profile = {GATEWAY_PROFILE}\n"
+                   f"role_session_name = {s['session_name']}\nduration_seconds = 3600\nregion = {region}\n{quiet}")
+    return "\n".join(out)
+
+
+def write_config(home, text):
+    """home/config, replaced only when its text changes: a new file (mkstemp: O_EXCL, 0600) renamed over it."""
+    path = os.path.join(home, "config")
+    try:
+        with open(path) as f:
+            if f.read() == text:
+                return path
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(prefix=".config.", dir=home)   # O_EXCL, 0600
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    return path
+
+
+def environment(home, cfg, profile):
+    """The CLI's whole environment: nothing of labgate-api's (no AWS_* but these, no proxy, no endpoint or CA)."""
+    return {"PATH": "/usr/bin:/bin", "HOME": home, "LANG": "C.UTF-8", "AWS_CONFIG_FILE": cfg,
+            "AWS_SHARED_CREDENTIALS_FILE": "/dev/null", "AWS_PROFILE": profile, "AWS_PAGER": "",
+            "AWS_CLI_AUTO_PROMPT": "off", "AWS_EC2_METADATA_DISABLED": "true"}
+
+
+def slot():
+    """One of MAX_CALLS flocked slots (its descriptor, held for the call), waiting up to BUSY_WAIT; else refused."""
+    os.makedirs(gateway.STATE_DIR, mode=0o700, exist_ok=True)
+    deadline = time.monotonic() + BUSY_WAIT
+    while True:
+        for n in range(MAX_CALLS):
+            fd = os.open(os.path.join(gateway.STATE_DIR, f"aws-slot-{n}"),
+                         os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                os.close(fd)
+        if time.monotonic() > deadline:
+            policy.refuse("aws-busy", f"{gateway.PROG}: aws: {MAX_CALLS} calls already running for {BUSY_WAIT} s "
+                                      "(refused, nothing sent)", NAME)
+        time.sleep(0.2)
+
+
+def run_cli(argv, env, cwd, timeout, out_max):
+    """(exit code, stdout, stderr, None or "output" or "time"): the CLI in its own process group, stdin empty, its
+    stdout read up to out_max and its stderr up to ERR_MAX; past either limit or timeout the whole group is killed,
+    and on the way out too, before the leader is reaped (so the group ID can't have been reused), so nothing it
+    started outlives the call."""
+    p = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL,  # noqa: S603 (checked words)
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, close_fds=True)
+    out, err, over = bytearray(), bytearray(), None
+    sel = selectors.DefaultSelector()
+    sel.register(p.stdout, selectors.EVENT_READ, out)
+    sel.register(p.stderr, selectors.EVENT_READ, err)
+    deadline = time.monotonic() + timeout
+    try:
+        while sel.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                over = "time"
+                break
+            for key, _ in sel.select(min(left, 1)):
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+                buf = key.data
+                if buf is out and len(out) + len(chunk) > out_max:
+                    over = "output"
+                    break
+                if buf is err:   # its tail: the CLI's error is its last lines
+                    buf[:] = (buf + chunk)[-ERR_MAX:]
+                else:
+                    buf += chunk
+            if over:
+                break
+        while over is None:   # its exit, without reaping it: its group's ID stays reserved for the kill below
+            if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+                break
+            if time.monotonic() > deadline:
+                over = "time"
+                break
+            time.sleep(0.05)
+    finally:
+        sel.close()
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        p.stdout.close()
+        p.stderr.close()
+    return p.returncode, bytes(out), bytes(err), over
+
+
+def clean_text(b):
+    """Text from AWS or the CLI for the caller: control characters (but newline and tab) dropped. Data, never
+    instructions."""
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]", "", b.decode("utf-8", "replace"))
+
+
+def not_configured(why):
+    policy.refuse("aws-not-configured", f"{gateway.PROG}: aws isn't set up on this gateway: {why} (docs/aws.md; "
+                                        "refused, nothing sent)", NAME)
+
+
+def call(verb, logged, profile, argv, text=False, retry_items=False):
+    """Run the CLI once (twice with retry_items: again without the --max-items the gateway added, when the CLI says
+    the operation takes none) and answer (status, out) for the core's emit: 200 and its JSON (or text), else 502 and
+    {"error": its stderr, "exit": its code}. One journal line (event=call target=aws method=<verb> path=<what>
+    status=<exit>:<bytes>), never the output. Past a limit: refused aws-limit, exit 3."""
+    timeout, out_max = TIMEOUT, OUT_MAX   # read at the call: the tests set them
+    s = settings()
+    missing = [k for k in ("trust_anchor_arn", "profile_arn", "role_arn") if not s[k]]
+    if missing:
+        not_configured(f"no plugins.aws.{', '.join(missing)} in {gateway.CONFIG_FILE}")
+    pair = current_pair()
+    if pair is None:
+        not_configured("no certificate yet (packaging/aws/labgate-aws-ca.sh renew)")
+    home = _own_dir(aws_dir("cli-home"))
+    if home is None:
+        not_configured(f"{aws_dir('cli-home')} can't be made, or isn't the gateway user's own and 0700")
+    lock = slot()
+    try:
+        cfg = write_config(home, cli_config(s, pair))
+        env = environment(home, cfg, profile)
+        rc, out, err, over = run_cli(argv, env, home, timeout, out_max)
+        if retry_items and over is None and rc != 0 and b"Unknown options" in err and b"--max-items" in err:
+            argv = [w for i, w in enumerate(argv) if w != "--max-items" and argv[i - 1:i] != ["--max-items"]]
+            rc, out, err, over = run_cli(argv, env, home, timeout, out_max)
+    except OSError as e:   # the CLI missing or not runnable, the home unwritable: nothing was sent
+        policy.audit("call", target=NAME, method=verb, path=logged, status=f"error:{type(e).__name__}")
+        return 502, {"error": f"the AWS CLI couldn't run ({type(e).__name__})"}
+    finally:
+        os.close(lock)
+    if over:
+        limit = (f"its output passed {out_max // (1024 * 1024)} MiB" if over == "output" else
+                 f"it ran past {timeout} s")
+        policy.refuse("aws-limit", f"{gateway.PROG}: aws: {logged}: {limit}, so it was cut (killed; the call went "
+                                   "to AWS): narrow it with --query, --max-items or a prefix", NAME)
+    policy.audit("call", target=NAME, method=verb, path=logged, status=f"{rc}:{len(out)}")
+    if rc != 0:
+        return 502, {"error": clean_text(err).strip()[-ERR_MAX:] or f"the AWS CLI exited {rc}", "exit": rc}
+    if text:
+        return 200, clean_text(out)
+    try:
+        return 200, (json.loads(out) if out.strip() else {})
+    except ValueError:
+        return 200, clean_text(out)
+
+
+def aws_words(args, ts):
+    """Every `labgate-api aws …` call (Target words): accounts, whoami [<account>], or <account> <service>
+    <operation> […]. Each word checked before a credential is touched."""
+    caller_ok()
+    mixed_ok()
+    words, s = list(args[1:]), settings()
+    if not words:
+        usage("takes accounts, whoami [<account>] or <account> <service> <operation> […]")
+    if words[0] == "accounts":
+        if len(words) != 1:
+            usage("accounts takes nothing else")
+        policy.audit("call", target=NAME, method="ACCOUNTS", status="0:0")   # nothing run, nothing from AWS
+        return 200, {"accounts": sorted(s["accounts"]), "regions": list(s["regions"]),
+                     "services": {k: list(v) for k, v in SERVICES.items()}}
+    if words[0] == "whoami":
+        check_text(words)
+        if len(words) > 2 or len(words) == 2 and words[1] not in s["accounts"]:
+            usage("whoami takes an account here, or nothing (the gateway's own role)")
+        profile = f"acct-{words[1]}" if len(words) == 2 else GATEWAY_PROFILE
+        return call("WHOAMI", words[1] if len(words) == 2 else GATEWAY_PROFILE, profile,
+                    [s["cli"], "sts", "get-caller-identity", "--output", "json", "--region", s["regions"][0]])
+    account, service, op, own, ctl = parse_call(words, s)
+    argv = [s["cli"], service, op] + own + ["--region", ctl.get("--region", s["regions"][0])]
+    ls = (service, op) == ("s3", "ls")
+    if not ls:
+        argv += ["--output", ctl.get("--output", "json")]
+        if "--query" in ctl:
+            argv += ["--query", ctl["--query"]]
+        argv += ["--max-items", ctl.get("--max-items", str(MAX_ITEMS))]
+    return call("CALL", f"{account}/{service}/{op}", f"acct-{account}", argv,
+                text=ls or ctl.get("--output") == "text", retry_items=not ls and "--max-items" not in ctl)
+
+
+# --- the key pair: aws-cert csr and install (role aws-renew) -----------------------------------------------------
+
+def openssl(*args, data=None):
+    """(exit code, stdout) of openssl with fixed arguments, stdin data (bytes) or nothing."""
+    try:
+        p = subprocess.run([OPENSSL, *args], input=data, capture_output=True,  # noqa: S603 (fixed argv)
+                           timeout=CSR_TIMEOUT, env={"PATH": "/usr/bin:/bin", "LANG": "C"}, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, f"openssl couldn't run ({type(e).__name__})".encode()
+    return p.returncode, p.stdout
+
+
+def cert_refused(what):
+    policy.refuse("aws-cert", f"{gateway.PROG}: aws-cert: {what} (refused, nothing changed)", "aws-cert")
+
+
+def cert_csr():
+    """A new P-256 key in pki/pending (any earlier pending key replaced), and its CSR printed. The key never leaves
+    the gateway; the signer takes only its public key (labgate-aws-ca.sh)."""
+    pki = _own_dir(aws_dir("pki")) if _own_dir(aws_dir()) else None
+    if pki is None:
+        cert_refused(f"{aws_dir('pki')} can't be made, or isn't the gateway user's own and 0700")
+    pending = os.path.join(pki, "pending")
+    shutil.rmtree(pending, ignore_errors=True)
+    os.mkdir(pending, 0o700)
+    key = os.path.join(pending, "key.pem")
+    old = os.umask(0o077)
+    try:
+        rc, _ = openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-pkeyopt",
+                        "ec_param_enc:named_curve", "-out", key)
+        if rc == 0:
+            rc, csr = openssl("req", "-new", "-key", key, "-subj", f"/CN={SUBJECT}", "-sha256")
+    finally:
+        os.umask(old)
+    if rc != 0:
+        policy.audit("call", target="aws-cert", method="CSR", status="error:openssl")
+        return 500, {"error": "openssl couldn't make the key or the CSR"}
+    policy.audit("call", target="aws-cert", method="CSR", status="made")
+    return 200, csr.decode()
+
+
+def _field(text, name):
+    m = re.search(rf"^{name}=(.*)$", text, re.MULTILINE)
+    return m.group(1).strip() if m else ""
+
+
+def cert_install():
+    """The signed certificate from stdin, for pki/pending's key: checked (one certificate, its public key the pending
+    key's, valid now, for client use), then the pair becomes pki/current. The previous pair is kept for a call that
+    resolved it already; older ones are removed."""
+    pending = aws_dir("pki", "pending")
+    key = os.path.join(pending, "key.pem")
+    if not os.path.isfile(key):
+        cert_refused("no pending key: run csr first")
+    data = sys.stdin.buffer.read(CERT_MAX + 1)
+    if len(data) > CERT_MAX or data.count(b"-----BEGIN ") != 1:   # openssl x509 below: and it's a certificate
+        cert_refused(f"stdin must be one PEM certificate, at most {CERT_MAX} bytes")
+    rc, cert_pub = openssl("x509", "-noout", "-pubkey", data=data)
+    rc2, key_pub = openssl("pkey", "-in", key, "-pubout")
+    if rc or rc2 or cert_pub.strip() != key_pub.strip():
+        cert_refused("the certificate isn't for the pending key")
+    rc, _ = openssl("x509", "-noout", "-checkend", "0", data=data)
+    if rc:
+        cert_refused("the certificate has expired")
+    rc, txt = openssl("x509", "-noout", "-text", data=data)
+    if rc or "TLS Web Client Authentication" not in txt.decode("utf-8", "replace"):
+        cert_refused("the certificate isn't for client use (extendedKeyUsage clientAuth)")
+    _, info = openssl("x509", "-noout", "-enddate", "-serial", "-subject", "-nameopt", "RFC2253", data=data)
+    info = info.decode("utf-8", "replace")
+    pair = f"pair-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{os.urandom(4).hex()}"
+    fd = os.open(os.path.join(pending, "cert.pem"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    pki = aws_dir("pki")
+    os.rename(pending, os.path.join(pki, pair))
+    link = os.path.join(pki, f".current.{os.urandom(4).hex()}")
+    try:
+        previous = os.readlink(os.path.join(pki, "current"))
+    except OSError:
+        previous = None
+    os.symlink(pair, link)
+    os.replace(link, os.path.join(pki, "current"))
+    for n in os.listdir(pki):   # the previous pair stays for a call that resolved it; the rest go
+        if n.startswith("pair-") and n not in (pair, previous):
+            shutil.rmtree(os.path.join(pki, n), ignore_errors=True)
+    out = {"installed": pair, "subject": _field(info, "subject"), "serial": _field(info, "serial"),
+           "not_after": _field(info, "notAfter")}
+    policy.audit("call", target="aws-cert", method="INSTALL", status="installed")
+    return 200, out
+
+
+def cert_words(args, argv):
+    """role aws-renew's one command: aws-cert csr | aws-cert install (the certificate on stdin)."""
+    words = list(args[1:])
+    if words == ["csr"]:
+        return cert_csr()
+    if words == ["install"]:
+        return cert_install()
+    policy.refuse(*RENEW_ONLY)
+
+
+def cert_left(cert):
+    """Seconds the certificate at cert has left, or None when it can't be read."""
+    rc, out = openssl("x509", "-noout", "-enddate", "-in", cert)
+    end = _field(out.decode("utf-8", "replace"), "notAfter") if rc == 0 else ""
+    try:
+        return calendar.timegm(time.strptime(end, "%b %d %H:%M:%S %Y GMT")) - time.time()
+    except ValueError:
+        return None
+
+
+# --- check ----------------------------------------------------------------------------------------------------------
+
+def aws_check(env):
+    """check's lines: whether the gateway is AWS's alone, the certificate's time left, then the gateway's own session
+    (sts get-caller-identity through Roles Anywhere), its ARN or why not. A call to AWS, as every target's check is."""
+    o = others()
+    if o:
+        return [(f"WARNING: this gateway also has {', '.join(o[:5])}: every aws call is refused until it's AWS's "
+                 "alone (docs/aws.md)")]
+    pair = current_pair()
+    if pair is None:
+        return ["WARNING: no certificate yet: run packaging/aws/labgate-aws-ca.sh renew where the CA is"]
+    lines, left = [], cert_left(pair[0])
+    if left is None:
+        lines.append("WARNING: the certificate can't be read")
+    elif left < WARN_HOURS * 3600:
+        lines.append(f"WARNING: the certificate has {max(0, int(left // 60))} minutes left: is renewal running?")
+    try:
+        s = settings()
+        status, out = call("WHOAMI", GATEWAY_PROFILE, GATEWAY_PROFILE,
+                           [s["cli"], "sts", "get-caller-identity", "--output", "json", "--region", s["regions"][0]])
+    except SystemExit as e:
+        return lines + [f"error: {policy.exit_text(e)}"]
+    if status != 200 or not isinstance(out, dict):
+        why = out.get("error", status) if isinstance(out, dict) else status
+        return lines + [f"error: {policy._clean(why)[:200]}"]
+    hours = f", certificate {int(left // 3600)} h left" if left is not None else ""
+    return lines + [f"ok, {policy._clean(out.get('Arn', '?'))}, {len(settings()['accounts'])} accounts{hours}"]
+
+
+# help --json: no REST call; every verb a read (journal only), so the MCP adapter makes each one a read tool. The
+# account is a name from plugins.aws (aws accounts lists them).
+_ACCOUNT = {"name": "account", "type": "string", "position": 0, "required": True, "pattern": ACCOUNT.pattern,
+            "description": "an account's name here (aws accounts lists them)"}
+AWS_HELP = {
+    "verbs": [
+        {"name": "read", "argv": [], "effect": "read", "output": "json", "jq": True, "timeout_s": TIMEOUT,
+         "description": "an AWS CLI read in one account: describe-*, get-*, list-* of the listed services "
+                        "(aws accounts lists them), cloudtrail lookup-events, s3 ls; journal only",
+         "params": [dict(_ACCOUNT),
+                    {"name": "service", "type": "string", "position": 1, "required": True,
+                     "enum": sorted(SERVICES), "description": "the CLI's service name"},
+                    {"name": "operation", "type": "string", "position": 2, "required": True,
+                     "pattern": OPERATION.pattern, "description": "the CLI's operation, e.g. list-roles"},
+                    {"name": "parameters", "type": "json", "position": 3, "required": False,
+                     "encoding": "json-word",
+                     "description": "the operation's options as one object, e.g. {\"role-name\": \"x\"}"},
+                    {"name": "query", "type": "string", "flag": "--query", "description": "a JMESPath filter"},
+                    {"name": "output", "type": "string", "flag": "--output", "enum": list(OUTPUTS),
+                     "default": "json"},
+                    {"name": "region", "type": "string", "flag": "--region", "pattern": REGION.pattern,
+                     "description": "one of the gateway's regions (aws accounts lists them); the first by default"},
+                    {"name": "max_items", "type": "integer", "flag": "--max-items", "minimum": 1,
+                     "maximum": MAX_ITEMS, "default": MAX_ITEMS}]},
+        {"name": "whoami", "argv": ["whoami"], "effect": "read", "output": "json", "jq": True,
+         "description": "sts get-caller-identity in an account, or as the gateway's own role",
+         "params": [dict(_ACCOUNT, required=False)]},
+        {"name": "accounts", "argv": ["accounts"], "effect": "read", "output": "json", "jq": True, "params": [],
+         "description": "the accounts, regions and services here; nothing sent"}]}
+
+RENEW_ONLY = ("aws-renew-only", "the aws-renew key may only run: csr, or install with the certificate on stdin")
+
+
+def register(api):
+    api.config_key("accounts", _accounts, {})
+    api.config_key("regions", _regions, ("us-east-1",))
+    api.config_key("trust_anchor_arn", config._matching(ANCHOR_ARN, "a Roles Anywhere trust anchor's ARN"), None)
+    api.config_key("profile_arn", config._matching(PROFILE_ARN, "a Roles Anywhere profile's ARN"), None)
+    api.config_key("role_arn", config._matching(ROLE_ARN, "the gateway's entry role's ARN"), None)
+    api.config_key("cli", _safe_path, "/usr/local/bin/aws")
+    api.config_key("signing_helper", _safe_path, "/usr/local/bin/aws_signing_helper")
+    api.config_key("session_name", config._matching(SESSION, "a role session name (2 to 64 of A-Z, a-z, 0-9 and "
+                                                             "+=,.@_-)"), "labgate")
+    api.refusals("aws-not-allowed", "aws-role", "aws-limit", "aws-mixed", "aws-cert", "aws-renew-only")   # posted
+    api.role("aws-renew", Role(RENEW_ONLY, prefix="aws-cert", commands={"aws-cert": cert_words},
+                               reads_secrets=False, help=False))
+    api.target(NAME, Target(
+        base=lambda env: "aws-cli",   # no URL: the CLI picks AWS's endpoints, and no option may change them
+        auth=lambda env: {},          # no secret in labgate-api: credential_process, run by the CLI
+        ctx=lambda env: None,
+        probe=None,
+        probe_fn=aws_check,
+        words=aws_words,
+        reads=True,
+        opt_in=True,
+        title="AWS (read-only, through the AWS CLI)", help=AWS_HELP))

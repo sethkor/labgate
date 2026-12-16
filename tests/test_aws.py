@@ -1,0 +1,413 @@
+"""The aws plugin (packaging/aws/aws.py) and its renewal (packaging/aws/labgate-aws-ca.sh), with no AWS account: a
+stand-in aws CLI that logs its words and answers a few calls, on a gateway (tests/stubhttp.py's) with the plugin in
+lib/plugins/. Every refused call must leave the stand-in unrun. The renewal runs for real with openssl: a CA, a CSR
+from the gateway through role aws-renew, the certificate signed and installed, and the CLI's config naming the new
+pair. Needs python3-yaml and openssl (OpenSSL 3), as the other suites."""
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.dont_write_bytecode = True
+
+import stubhttp
+
+PLUGIN = os.path.join(ROOT, "packaging", "aws", "aws.py")
+CA_SCRIPT = os.path.join(ROOT, "packaging", "aws", "labgate-aws-ca.sh")
+ID = "111111111111"
+UUID = "0f0e0d0c-0b0a-4909-8807-060504030201"
+ANCHOR = f"arn:aws:rolesanywhere:us-east-1:{ID}:trust-anchor/{UUID}"
+PROFILE = f"arn:aws:rolesanywhere:us-east-1:{ID}:profile/{UUID}"
+
+# The stand-in CLI: logs its words and its config file, answers by its words
+FAKE_AWS = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+with open(LOG, "a") as f:
+    f.write(json.dumps({"argv": args, "profile": os.environ.get("AWS_PROFILE"),
+                        "config": open(os.environ["AWS_CONFIG_FILE"]).read(),
+                        "env": sorted(os.environ)}) + "\n")
+if args[:2] == ["sts", "get-caller-identity"]:
+    print(json.dumps({"Account": "111111111111", "Arn": "arn:aws:sts::111111111111:assumed-role/reader/labgate"}))
+elif args[:2] == ["ec2", "describe-regions"] and "--max-items" in args:
+    print("Unknown options: --max-items, 1000", file=sys.stderr)
+    sys.exit(252)
+elif args[:2] == ["s3api", "list-buckets"] and "--query" in args and "BIG" in args:
+    sys.stdout.write("x" * (1024 * 1024 + 10))
+elif args[:2] == ["s3", "ls"]:
+    print("2026-01-01 00:00:00 a-bucket")
+else:
+    print(json.dumps({"ok": args[:2]}))
+'''
+
+
+def read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def have_openssl3():
+    try:
+        out = subprocess.run(["openssl", "version"], capture_output=True, text=True, check=False).stdout
+    except OSError:
+        return False
+    return out.startswith("OpenSSL 3")
+
+
+class AwsPlugin(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.bin = os.path.join(self.tmp, "bin")
+        os.mkdir(self.bin)
+        self.log = os.path.join(self.tmp, "aws.log")
+        self.cli = os.path.join(self.bin, "aws")
+        with open(self.cli, "w") as f:
+            f.write(FAKE_AWS.replace("LOG", repr(self.log), 1))
+        os.chmod(self.cli, 0o755)
+
+    def gateway(self, extra="", targets=""):
+        d = os.path.join(self.tmp, f"gw{len([n for n in os.listdir(self.tmp) if n.startswith('gw')])}")
+        os.mkdir(d)
+        text = (f"notify: none\n{targets}plugins:\n  aws:\n    accounts:\n"
+                f"      prod: arn:aws:iam::{ID}:role/reader\n      dev: arn:aws:iam::{ID}:role/reader\n"
+                f"    regions: [us-east-1, eu-west-1]\n    trust_anchor_arn: {ANCHOR}\n    profile_arn: {PROFILE}\n"
+                f"    role_arn: arn:aws:iam::{ID}:role/gateway-entry\n    cli: {self.cli}\n"
+                f"    signing_helper: {self.bin}/aws_signing_helper\n{extra}")
+        gw = stubhttp.Gateway(d, text, {"HL_TARGETS": "aws"})
+        dst = os.path.join(gw.dir, "lib", "plugins", "aws.py")
+        shutil.copy(PLUGIN, dst)
+        os.chmod(dst, 0o644)
+        return gw
+
+    def pair(self, gw):
+        """A key pair as aws-cert install leaves it (no openssl needed: the plugin only reads the paths)."""
+        pki = os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki")
+        name = "pair-20260101T000000Z-0123abcd"
+        os.makedirs(os.path.join(pki, name), 0o700)
+        os.chmod(os.path.dirname(pki), 0o700)
+        os.chmod(pki, 0o700)
+        for f in ("cert.pem", "key.pem"):
+            with open(os.path.join(pki, name, f), "w") as fh:
+                fh.write("x\n")
+        os.symlink(name, os.path.join(pki, "current"))
+        return os.path.join(pki, name)
+
+    def runs(self):
+        if not os.path.exists(self.log):
+            return []
+        return [json.loads(line) for line in read(self.log).splitlines()]
+
+    def refused(self, gw, *words, code=3, why=None, role="agent"):
+        rc, out, err, audit = gw.run("aws", *words, role=role)
+        self.assertEqual(rc, code, (words, out, err))
+        if why:
+            self.assertIn(why, err, words)
+        self.assertEqual(self.runs(), [], words)
+        return err, audit
+
+    # --- calls that go -----------------------------------------------------------------------------------------
+
+    def test_accounts_runs_nothing(self):
+        gw = self.gateway()
+        rc, out, err, _ = gw.run("aws", "accounts")
+        self.assertEqual(rc, 0, err)
+        doc = json.loads(out)
+        self.assertEqual(doc["accounts"], ["dev", "prod"])
+        self.assertEqual(doc["regions"], ["us-east-1", "eu-west-1"])
+        self.assertIn("iam", doc["services"])
+        self.assertEqual(self.runs(), [])
+
+    def test_read_goes_with_the_gateways_options(self):
+        gw = self.gateway()
+        pair = self.pair(gw)
+        rc, out, err, audit = gw.run("aws", "prod", "iam", "list-roles", "--query", "Roles[].RoleName")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out), {"ok": ["iam", "list-roles"]})
+        (run,) = self.runs()
+        self.assertEqual(run["argv"], ["iam", "list-roles", "--region", "us-east-1", "--output", "json", "--query",
+                                       "Roles[].RoleName", "--max-items", "1000"])
+        self.assertEqual(run["profile"], "acct-prod")
+        cfg = run["config"]
+        self.assertIn(f"credential_process = {self.bin}/aws_signing_helper credential-process --certificate "
+                      f"{pair}/cert.pem --private-key {pair}/key.pem --trust-anchor-arn {ANCHOR} "
+                      f"--profile-arn {PROFILE} --role-arn arn:aws:iam::{ID}:role/gateway-entry", cfg)
+        self.assertIn(f"[profile acct-prod]\nrole_arn = arn:aws:iam::{ID}:role/reader\nsource_profile = gateway", cfg)
+        # nothing of labgate-api's environment reaches the CLI
+        self.assertEqual(run["env"], sorted(["PATH", "HOME", "LANG", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+                                             "AWS_PROFILE", "AWS_PAGER", "AWS_CLI_AUTO_PROMPT",
+                                             "AWS_EC2_METADATA_DISABLED"]))
+        self.assertIn("prod/iam/list-roles", audit)
+
+    def test_json_parameters_word(self):
+        gw = self.gateway()
+        self.pair(gw)
+        rc, _, err, _ = gw.run("aws", "dev", "iam", "get-role", '{"role-name": "x", "max-items": 5}',
+                               "--region", "eu-west-1")
+        self.assertEqual(rc, 0, err)
+        (run,) = self.runs()
+        self.assertEqual(run["argv"][:4], ["iam", "get-role", "--role-name", "x"])
+        self.assertIn("eu-west-1", run["argv"])
+        i = run["argv"].index("--max-items")
+        self.assertEqual(run["argv"][i + 1], "5")
+        self.assertEqual(run["argv"].count("--max-items"), 1)
+
+    def test_max_items_retried_without_it(self):
+        gw = self.gateway()
+        self.pair(gw)
+        rc, _, err, _ = gw.run("aws", "prod", "ec2", "describe-regions")
+        self.assertEqual(rc, 0, err)
+        first, second = self.runs()
+        self.assertIn("--max-items", first["argv"])
+        self.assertNotIn("--max-items", second["argv"])
+
+    def test_s3_ls_is_text_without_max_items(self):
+        gw = self.gateway()
+        self.pair(gw)
+        rc, out, err, _ = gw.run("aws", "prod", "s3", "ls")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("a-bucket", out)
+        self.assertNotIn("--max-items", self.runs()[0]["argv"])
+
+    def test_whoami(self):
+        gw = self.gateway()
+        self.pair(gw)
+        rc, out, err, _ = gw.run("aws", "whoami", "--jq", ".Arn")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("assumed-role/reader", out)
+        self.assertEqual(self.runs()[0]["profile"], "gateway")
+        rc, _, err, _ = gw.run("aws", "whoami", "prod")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.runs()[1]["profile"], "acct-prod")
+
+    def test_output_past_the_limit_is_cut(self):
+        gw = self.gateway()
+        self.pair(gw)
+        rc, _, err, _ = gw.run("aws", "prod", "s3api", "list-buckets", "--query", "BIG")
+        self.assertEqual(rc, 3, err)
+        self.assertIn("1 MiB", err)
+
+    # --- calls that are refused, nothing run ---------------------------------------------------------------------
+
+    def test_refused_words(self):
+        gw = self.gateway()
+        self.pair(gw)
+        cases = [
+            (("prod", "secretsmanager", "get-secret-value", "--secret-id", "x"), "isn't one of"),
+            (("prod", "s3api", "get-object", "--bucket", "b", "--key", "k", "out.txt"), "deny list"),
+            (("prod", "ec2", "describe-instance-attribute", "--instance-id", "i-1"), "deny list"),
+            (("prod", "ec2", "describe-launch-template-versions"), "deny list"),
+            (("prod", "ecs", "describe-task-definition"), "deny list"),
+            (("prod", "rds", "describe-db-log-files"), "isn't one of rds's"),
+            (("prod", "iam", "create-role"), "only describe-*"),
+            (("prod", "iam", "list-roles", "--profile", "other"), "--profile isn't allowed"),
+            (("prod", "iam", "list-roles", "--endpoint-url", "x"), "--endpoint-url"),
+            (("prod", "iam", "list-roles", "--prof", "x"), "abbreviation"),
+            (("prod", "iam", "list-roles", "--debug"), "--debug"),
+            (("prod", "iam", "get-role", "--role-name", "file://etc/passwd"), "file://"),
+            (("prod", "iam", "get-role", "--role-name", "HTTPS://x"), "https://"),
+            (("prod", "iam", "get-role", "--x=--debug"), "starting with -"),
+            (("prod", "iam", "list-roles", "-d"), "single-dash"),
+            (("prod", "iam", "list-roles", "--region", "ap-south-1"), "isn't one of us-east-1"),
+            (("prod", "iam", "list-roles", "--output", "yaml"), "only json or text"),
+            (("prod", "iam", "list-roles", "--max-items", "5000"), "1 to 1000"),
+            (("prod", "iam", "list-roles", "help"), "help isn't a call"),
+            (("prod", "iam", "list-roles", "a\x1bb"), "control character"),
+        ]
+        for words, why in cases:
+            self.refused(gw, *words, why=why)
+        self.refused(gw, "nope", "iam", "list-roles", code=2, why="isn't an account here")
+        self.refused(gw, "prod", "iam", code=2, why="takes <account>")
+        self.refused(gw, "whoami", "nope", code=2, why="whoami takes")
+
+    def test_admin_may_not_call_aws(self):
+        gw = self.gateway()
+        self.pair(gw)
+        _, audit = self.refused(gw, "accounts", role="admin", why="may run check and help")
+        self.assertIn("aws-role", audit)
+        rc, out, err, _ = gw.run("check", role="admin")
+        self.assertEqual(rc, 0, err)
+        self.assertRegex(" ".join(out.split()), r"aws ok, arn:aws:sts::111111111111:assumed-role/reader/labgate, "
+                                                r"2 accounts")
+
+    def test_no_certificate_yet(self):
+        gw = self.gateway()
+        self.refused(gw, "whoami", why="no certificate yet")
+        _, out, _, _ = gw.run("check", role="admin")
+        self.assertIn("no certificate yet", out)
+
+    def test_not_with_device_targets(self):
+        gw = self.gateway(targets="targets:\n  unifi-network:\n    url: https://unifi.example.com\n")
+        self.pair(gw)
+        _, audit = self.refused(gw, "accounts", why="its own instance")
+        self.assertIn("aws-mixed", audit)
+        _, out, _, _ = gw.run("check", role="admin")
+        self.assertIn("WARNING: this gateway also has unifi-network", out)
+        self.assertEqual(self.runs(), [])
+
+    def test_bad_settings_stop_the_call(self):
+        gw = self.gateway(extra="    session_name: 'a b'\n")
+        rc, _, err, _ = gw.run("aws", "accounts")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("plugins.aws.session_name", err)
+        gw = self.gateway()
+        with open(gw.config) as f:
+            text = f.read().replace("regions: [us-east-1, eu-west-1]", "regions: [nowhere]")
+        with open(gw.config, "w") as f:
+            f.write(text)
+        rc, _, err, _ = gw.run("aws", "accounts")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("isn't a region name", err)
+
+    def test_help_json_lists_the_verbs(self):
+        gw = self.gateway()
+        rc, out, err, _ = gw.run("help", "--json")
+        self.assertEqual(rc, 0, err)
+        (t,) = [t for t in json.loads(out)["targets"] if t["name"] == "aws"]
+        self.assertEqual(sorted(v["name"] for v in t["verbs"]), ["accounts", "read", "whoami"])
+        self.assertTrue(all(v["effect"] == "read" for v in t["verbs"]))
+
+    # --- the key pair: role aws-renew ---------------------------------------------------------------------------
+
+    def ssh_stub(self, gw, role="aws-renew"):
+        """A stand-in ssh for labgate-aws-ca.sh: runs the gateway's labgate-api as a login with role would."""
+        path = os.path.join(self.bin, f"ssh-{role}")
+        env = {"PATH": "/usr/bin:/bin", "HOME": gw.home, "HL_RESTRICTED": "1", "HL_ROLE": role,
+               "HL_AUDIT_FILE": gw.audit_file, "SSH_CONNECTION": "192.0.2.1 5 192.0.2.2 22", "LANG": "C.UTF-8"}
+        with open(path, "w") as f:
+            f.write(f"#!{sys.executable}\nimport os, sys\nargs = [a for a in sys.argv[1:] if a not in "
+                    f"('-o', 'BatchMode=yes')][1:]\nos.execve({sys.executable!r}, [{sys.executable!r}, '-I', "
+                    f"{os.path.join(gw.dir, 'labgate-api')!r}] + args, {env!r})\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def ca(self, ssh, *words):
+        e = dict(os.environ, LABGATE_AWS_SSH=ssh)
+        return subprocess.run(["bash", CA_SCRIPT, *words], capture_output=True, text=True, env=e, timeout=60,
+                              check=False)
+
+    @unittest.skipUnless(have_openssl3(), "needs OpenSSL 3")
+    def test_renewal_end_to_end(self):
+        gw = self.gateway()
+        ca = os.path.join(self.tmp, "ca")
+        ssh = self.ssh_stub(gw)
+        p = self.ca(ssh, "init", ca)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(ca, "ca.key")).st_mode), 0o600)
+        self.assertNotEqual(self.ca(ssh, "init", ca).returncode, 0)   # never replaced
+        pki = os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki")
+        pairs = []
+        for _ in range(3):
+            p = self.ca(ssh, "renew", ca, "gw")
+            self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+            self.assertIn('"installed"', p.stdout)
+            cur = os.readlink(os.path.join(pki, "current"))
+            self.assertRegex(cur, r"pair-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
+            pairs.append(cur)
+            key = os.path.join(pki, cur, "key.pem")
+            self.assertEqual(stat.S_IMODE(os.stat(key).st_mode), 0o600)
+        self.assertEqual(len(set(pairs)), 3)   # a fresh pair each time
+        self.assertEqual(sorted(n for n in os.listdir(pki) if n.startswith("pair-")), sorted(pairs[1:]))
+        keys = [read(os.path.join(pki, n, "key.pem")) for n in pairs[1:]]
+        self.assertNotEqual(keys[0], keys[1])
+        cert = os.path.join(pki, pairs[-1], "cert.pem")
+        subj = subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-subject", "-issuer", "-nameopt", "RFC2253"],
+                              capture_output=True, text=True, check=True).stdout
+        self.assertEqual(subj.split(), ["subject=CN=labgate-aws", "issuer=CN=labgate-aws-ca"])
+        # the CLI's config names the new pair
+        rc, _, err, _ = gw.run("aws", "whoami")
+        self.assertEqual(rc, 0, err)
+        self.assertIn(f"--certificate {os.path.join(pki, pairs[-1])}/cert.pem", self.runs()[0]["config"])
+
+    @unittest.skipUnless(have_openssl3(), "needs OpenSSL 3")
+    def test_install_refuses_another_keys_certificate(self):
+        gw = self.gateway()
+        ca = os.path.join(self.tmp, "ca")
+        ssh = self.ssh_stub(gw)
+        self.assertEqual(self.ca(ssh, "init", ca).returncode, 0)
+        p = subprocess.run([ssh, "gw", "csr"], capture_output=True, text=True, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("BEGIN CERTIFICATE REQUEST", p.stdout)
+        # the CA's own certificate: not for the pending key
+        with open(os.path.join(ca, "ca.crt")) as crt:
+            p = subprocess.run([ssh, "gw", "install"], stdin=crt, capture_output=True, text=True, check=False)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("isn't for the pending key", p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki", "current")))
+
+    def test_renew_role_runs_nothing_else(self):
+        gw = self.gateway()
+        self.pair(gw)
+        ssh = self.ssh_stub(gw)
+        for words in (["aws", "accounts"], ["check"], ["help"], ["csr", "x"]):
+            p = subprocess.run([ssh, "gw", *words], capture_output=True, text=True, check=False)
+            self.assertEqual(p.returncode, 3, (words, p.stderr))
+            self.assertIn("aws-renew key may only run", p.stderr)
+        self.assertEqual(self.runs(), [])
+
+    def test_agent_may_not_renew(self):
+        gw = self.gateway()
+        rc, _, err, _ = gw.run("aws-cert", "csr")
+        self.assertEqual(rc, 3, err)
+        self.assertFalse(os.path.exists(os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki")))
+
+
+class Installer(unittest.TestCase):
+    """install-aws.sh refuses a download whose SHA-256 isn't the pinned one, before anything is installed."""
+
+    @unittest.skipUnless(os.geteuid() == 0 and os.uname().machine == "x86_64", "as root on x86-64 (CI)")
+    def test_wrong_hash_installs_nothing(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        lg, b = os.path.join(tmp, "labgate"), os.path.join(tmp, "bin")
+        os.makedirs(os.path.join(lg, "lib", "plugins"))
+        os.mkdir(b)
+        open(os.path.join(lg, "labgate-api"), "w").close()
+        os.chmod(os.path.join(lg, "labgate-api"), 0o755)
+        for tool, body in (("curl", 'while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done; echo fake > "$out"'),
+                           ("unzip", "exit 0")):
+            with open(os.path.join(b, tool), "w") as f:
+                f.write(f"#!/bin/sh\n{body}\n")
+            os.chmod(os.path.join(b, tool), 0o755)
+        env = dict(os.environ, PATH=f"{b}:{os.environ.get('PATH', '/usr/bin:/bin')}", LABGATE_DIR=lg,
+                   BIN_DIR=os.path.join(tmp, "out"), CLI_DIR=os.path.join(tmp, "cli"))
+        p = subprocess.run(["bash", os.path.join(ROOT, "packaging", "aws", "install-aws.sh")], env=env,
+                           capture_output=True, text=True, timeout=60, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("SHA-256 isn't the pinned one", p.stderr)
+        self.assertEqual(os.listdir(os.path.join(lg, "lib", "plugins")), [])
+        self.assertFalse(os.path.exists(os.path.join(lg, "targets")))
+
+
+class Pins(unittest.TestCase):
+    def test_versions_and_hashes_are_pinned(self):
+        text = read(os.path.join(ROOT, "packaging", "aws", "install-aws.sh"))
+        for name in ("AWS_CLI_SHA256", "HELPER_SHA256"):
+            self.assertRegex(text, rf"(?m)^{name}=[0-9a-f]{{64}}$")
+        for name in ("AWS_CLI_VERSION", "HELPER_VERSION"):
+            self.assertRegex(text, rf"(?m)^{name}=[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertNotRegex(text, r"curl[^\n]*\|\s*(ba)?sh")
+
+    def test_deny_list_is_the_docs(self):
+        """docs/aws.md's sample policy denies the plugin's DENY_IAM, action for action."""
+        doc = os.path.join(ROOT, "docs", "aws.md")
+        if not os.path.exists(doc):
+            self.skipTest("docs/aws.md not there")
+        src = read(PLUGIN)
+        deny = re.search(r"DENY_IAM = \((.*?)\n\)", src, re.DOTALL).group(1)
+        actions = re.findall(r'"([a-z0-9-]+:[A-Za-z*]+)"', deny)
+        text = read(doc)
+        for a in actions:
+            self.assertIn(f'"{a}"', text, a)
+
+
+if __name__ == "__main__":
+    unittest.main()

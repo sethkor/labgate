@@ -9,6 +9,8 @@ Usage:
   labgate-api classify <target> <METHOD> <path>      # the gateway's verdict on a call, nothing sent: effect, allowed, why
   labgate-api <unifi-network target> backup          # take an on-demand UniFi Network backup (waits for it)
   labgate-api <unifi-network target> backups         # list the console's backups, automatic and on-demand (a read)
+  labgate-api aws <account> <service> <operation> …  # an AWS gateway (docs/aws.md): one AWS CLI read
+  labgate-api aws accounts | whoami [<account>]      # an AWS gateway: its accounts and regions; whose session this is
   labgate-api --actions                              # the actions timer only: the plugins' fixed actions
   labgate-api --fetch-secrets                        # the boot fetch only: the secret-refs file's references into /run/labgate
   labgate-api setkey <NAME>                          # prompt (hidden; needs a terminal: ssh -t) and save a key to secrets.env
@@ -424,6 +426,9 @@ def _main(argv):
         policy.refuse_disabled(args[0], env)
     if args and args[0] in ts and policy.TARGETS[args[0]].precheck:   # e.g. a mailbox's own verbs
         policy.TARGETS[args[0]].precheck(args)
+    if args and args[0] in ts and policy.TARGETS[args[0]].words \
+            and not (len(args) == 2 and args[1] in policy.TARGETS[args[0]].commands):   # aws: its own words, any number
+        return emit(*policy.TARGETS[args[0]].words(args, ts), opts["--jq"], int(opts["--max"]), raw)
     if len(args) == 2 and args[0] in ts and args[1] in policy.TARGETS[args[0]].commands:   # udm backup, udm backups
         targets.connect(ts, args[0])
         return emit(*policy.TARGETS[args[0]].commands[args[1]](args[1], ts), opts["--jq"], int(opts["--max"]), raw)

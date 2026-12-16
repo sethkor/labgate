@@ -33,6 +33,11 @@ class Target:
     options: {"--name": f(value, args)}, options of this target's that take a value (--box, say): labgate-api's parser
     knows them, and calls each f once per run, with None when it wasn't given (so f also resets the run's state).
     precheck(args): run on a call to this target before its credentials are read; refuses (exits) or returns.
+    words(args, ts) -> (status, out): for a target whose calls are its own words, any number of them (a plugin's aws):
+    every `labgate-api <target> …` call but one of its commands goes to it whole (the words once the options are
+    parsed, its name first; a -- the parser took is gone, so it checks every word alike), after precheck and before
+    any REST handling, which it never gets. It checks every word itself and reads its own credentials; the core's role, allowed and writes gates
+    don't run for it, so it checks the caller's role itself too.
     writes: the device write allowlist (labgate.writes.Writes, from labgate.yaml's writes: by writes_for), checked by
     policy.check_write before anything is read or sent; None for a target it doesn't govern (a plugin's
     keep their rules in allowed).
@@ -43,14 +48,14 @@ class Target:
     target whose allowed gate the default (is_read's rules and writes) doesn't describe}."""
     def __init__(self, base, auth, ctx, probe, unwrap=False, get_denied=(), read_posts=(), ws_read=None,
                  commands=None, methods=None, allowed=None, opt_in=False, owner=None, probe_fn=None, reads=False,
-                 pin=None, needs=None, options=None, precheck=None, writes=None, title="", help=None):
+                 pin=None, needs=None, options=None, precheck=None, writes=None, title="", help=None, words=None):
         self.base, self.auth, self.ctx, self.probe, self.unwrap, self.pin = base, auth, ctx, probe, unwrap, pin
         self.needs = needs
         self.probe_fn, self.reads = probe_fn, reads
         self.get_denied, self.read_posts, self.ws_read = frozenset(get_denied), tuple(read_posts), ws_read
         self.commands, self.methods = dict(commands or {}), dict(methods or {})
         self.allowed, self.opt_in, self.owner = allowed, opt_in, owner
-        self.options, self.precheck = dict(options or {}), precheck
+        self.options, self.precheck, self.words = dict(options or {}), precheck, words
         self.writes = writes
         self.title, self.help = title, dict(help or {})
 

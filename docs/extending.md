@@ -28,7 +28,7 @@ targets:
     url: https://pbs-offsite.example.com:8007
 ```
 
-A name is lower-case letters, digits and `-`, starting with a letter. Each target has its own URL, its own keys, its
+A name is 2 to 31 lower-case letters, digits and `-`, starting with a letter. Each target has its own URL, its own keys, its
 own `writes:` (read-only until you add one: [design.md](design.md#writes-the-write-allowlist); UniFi Access stays
 read-only whatever `writes:` says) and its own lines in the
 audit log.
@@ -76,7 +76,9 @@ announced that it's moving from this REST API to a WebSocket one; your NAS serve
 
 **1. Make an API key in TrueNAS.** In its web interface, open API Keys (under your user's menu or Credentials,
 depending on the version) and add one. The key acts with its user's rights: if your version lets you, make it for a
-user that can only read.
+user that can only read. Even a read-only key can read secrets the NAS keeps (SSH keys, certificates' private
+keys, cloud-sync credentials), so the plugin below treats GETs of those as writes: refused unless `writes:` allows
+them. Check your version's API docs for others and add them to `get_denied`.
 
 **2. The plugin.** This is `docs/examples/plugins/truenas.py` in the repository, and in the release tarball from the
 next release on:
@@ -103,6 +105,7 @@ def _base(env):
     """The API's root: plugins.truenas.url, then /api/v2.0."""
     url = gateway.CFG.plugins.get(NAME, {}).get("url")
     if not url:
+        # every call stops here, not only truenas's: labgate works out every enabled target's URL first
         sys.exit(f"{gateway.PROG}: {NAME}: no plugins.{NAME}.url in {gateway.CONFIG_FILE}")
     return url + "/api/v2.0"
 
@@ -112,6 +115,9 @@ TARGET = Target(
     auth=lambda env: {"Authorization": f"Bearer {env.get(KEY, '')}"},
     ctx=lambda env: http.tls(env, NAME.upper()),   # verified; TRUENAS_TLS_INSECURE=1 is the emergency override
     probe=("GET", "/system/info"),                 # what `check` calls
+    # GETs whose answers can hold secrets (SSH keys, certificates' private keys, cloud credentials): any path with one
+    # of these segments counts as a write, so it's refused unless writes: allows it
+    get_denied=("keychaincredential", "certificate", "certificateauthority", "credentials"),
     needs=KEY,                                     # off until the key is in secrets.env
     writes=writes.READ_ONLY,                       # every write refused until plugins.truenas.writes allows it
     title="TrueNAS SCALE",
@@ -159,7 +165,8 @@ What each part does:
 - `PLUGIN_API = 1`: the plugin contract it was written for. A labgate release that changes the contract bumps the
   number, and a plugin with the old one is left out (below) until it's updated: the release notes say what changed.
 - `TARGET`: where the device is (`base`), how to sign in (`auth`, from the key in secrets.env), how to check its
-  certificate (`ctx`), what `check` calls (`probe`), and `needs`: the target is off until its key is set.
+  certificate (`ctx`), what `check` calls (`probe`), which GETs count as writes (`get_denied`), and `needs`:
+  the target is off until its key is set.
   `lib/labgate/targets/__init__.py`'s `Target` lists everything else a target can have (extra verbs, more reads).
 - `_url` and `_writes`: the checks for its two settings. A bad value stops every call and names the file and line,
   as a bad `labgate.yaml` does.
@@ -183,8 +190,10 @@ plugins:
     url: https://truenas.example.com      # https only; an IP address works too (https://192.0.2.10)
 ```
 
-The section's name is the plugin file's name. Once the key is set (next step), a target without a `url:` stops every
-call with a message saying so, as a built-in target's bad URL does.
+The section's name is the plugin file's name. **Set the `url:` before the key** (next step): once the key is set,
+a missing `url:` stops every call to every target on the gateway, not only TrueNAS's, with a message naming
+`plugins.truenas.url`, until you add it or `delkey TRUENAS_API_KEY`. (A built-in target with no URL is simply off; a
+plugin can't do that, because labgate reads a plugin's settings only after its target is in.)
 
 **5. Set the API key** from your admin key (it asks for the value without showing it):
 
@@ -225,6 +234,9 @@ refused write's message points at `targets.truenas.writes`: for this plugin the 
 `plugins.truenas.writes`. Your admin key isn't limited by `writes:`, as for every target.
 
 ### Try it
+
+If your gateway lists its targets (an instance `targets` file, `/etc/labgate/targets`, or `HL_TARGETS` in
+secrets.env), add `truenas` there too; otherwise it's refused as "isn't enabled on this gateway".
 
 ```sh
 ssh labgate@<gateway> check                    # a line "truenas ok"; "plugin truenas: left out, …" says why not

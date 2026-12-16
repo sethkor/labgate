@@ -89,6 +89,12 @@ class TrueNASPlugin(unittest.TestCase):
         self.assertIn("read-only", err)
         self.assertEqual(self.sent(), [])
 
+    def test_secret_reads_refused(self):
+        gw = self.gateway("")
+        rc, _, err, _ = self.run_gw(gw, "truenas", "GET", "/keychaincredential")
+        self.assertEqual(rc, 3, err)
+        self.assertEqual(self.sent(), [])
+
     def test_writes_rule_allows_that_write_only(self):
         gw = self.gateway("    writes:\n      - POST /replication/id/{id}/run\n")
         rc, out, err, _ = self.run_gw(gw, "truenas", "POST", "/replication/id/1/run")

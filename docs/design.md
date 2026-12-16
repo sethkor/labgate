@@ -50,8 +50,7 @@ holds.
 The API gateway is useful on its own and came first. The ops gateway's riskiest part, short-lived root on the nodes,
 is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass): you type a 6-digit code from
 your authenticator app and get a root SSH certificate that works for one hour, from one address, with every use
-announced. Its other half, Proxmox reads and named actions behind fixed verbs, is still planned; it needs an install
-on every hypervisor node.
+announced. Its other half, Proxmox reads and named actions behind fixed verbs, is still planned.
 
 ## Placement: outside the agent's trust domain
 

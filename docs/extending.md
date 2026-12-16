@@ -358,6 +358,12 @@ than the tick, so make the tick at least as frequent as your shortest `every`. T
 in `actions-last.json` in the state directory (`gateway.state_dir`). If that file is lost or can't be read, every
 action is due: you get one extra run, never a missed one.
 
+**Sizing.** Actions run one at a time, so adding more doesn't need more memory: size the container for the
+heaviest single action (the AWS gateway needs 512 MB for the AWS CLI; device calls fit in 256 MB). What grows is
+how long a run takes. A run is stopped after 5 minutes (`TimeoutStartSec=300` in the example unit), and any action
+it didn't reach waits for the next run. If your actions together take longer than that, give them a longer
+interval, or move some to a gateway of their own.
+
 **Once a day from a set hour.** Instead of a number, `every` can be a function the gateway calls at each tick. It
 returns a list of rows, each `(name, seconds, prepare)`: a name for the last-run record, the interval, and a
 function to run first (or `None`). For "once a day, from 7 in the morning", return no row before 07:00, and after

@@ -161,7 +161,8 @@ def rest(base, headers, unwrap, ctx, method, path, body, timeout=None):
         hdrs["Content-Type"] = "application/json"
     bases = base if isinstance(base, list) else [base]
     for i, b in enumerate(bases):
-        req = urllib.request.Request(b + path, data=data, headers=hdrs, method=method.upper())
+        # Target URLs are https:// only (config.URL)
+        req = urllib.request.Request(b + path, data=data, headers=hdrs, method=method.upper())  # noqa: S310
         try:
             # Short timeout when there's another node to fall back to.
             t = timeout or (30 if i == len(bases) - 1 else 8)

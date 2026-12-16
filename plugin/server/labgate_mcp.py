@@ -94,10 +94,7 @@ def _req(obj: dict, key: str, typ, where: str):
     if key not in obj:
         raise HelpError(f"{where}: missing {key!r}")
     val = obj[key]
-    if typ is int:
-        ok = isinstance(val, int) and not isinstance(val, bool)
-    else:
-        ok = isinstance(val, typ)
+    ok = (isinstance(val, int) and not isinstance(val, bool)) if typ is int else isinstance(val, typ)
     if not ok:
         raise HelpError(f"{where}.{key}: wrong type")
     return val
@@ -392,7 +389,8 @@ def parse_help(doc: Any) -> HelpDoc:
     if inv.get("quoting") != "shlex":
         raise HelpError("invocation: quoting is not shlex")
     token = _req(inv, "body_stdin_token", str, "invocation")
-    if token != "@-":
+    # The protocol's stdin marker, not a secret
+    if token != "@-":  # noqa: S105
         raise HelpError("invocation: body_stdin_token is not @-")
     exit_map = _req(inv, "exit", dict, "invocation")
     missing = [c for c in ("0", "1", "2", "3") if c not in exit_map]
@@ -857,7 +855,8 @@ class Gateway:
 
     def run(self, words: list[str], stdin: bytes | None = None, timeout: int | None = None) -> Result:
         try:
-            proc = subprocess.run(
+            # The ssh client and host given at startup, no shell
+            proc = subprocess.run(  # noqa: S603
                 self.argv(words),
                 input=stdin if stdin is not None else b"",
                 capture_output=True,

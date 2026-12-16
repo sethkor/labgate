@@ -214,7 +214,7 @@ class Rule:
         """None when this rule allows the call (segs: the request path's segments, already checked), else why not."""
         if method != self.method or len(segs) != len(self.segs):
             return "no rule"
-        pairs = list(zip(self.segs, segs))
+        pairs = list(zip(self.segs, segs, strict=True))
         if any(isinstance(want, str) and want != got for want, got in pairs):   # the fixed segments first: no rule
             return "no rule"
         for want, got in pairs:

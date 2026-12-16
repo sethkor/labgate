@@ -232,7 +232,7 @@ def install(dst, urls, yaml_text=None):
     shutil.copytree(LIB, lib, ignore=shutil.ignore_patterns("__pycache__"))
     with open(os.path.join(dst, "labgate.yaml"), "w") as f:
         f.write(with_urls(urls, yaml_text))
-    for root, dirs, files in os.walk(dst):
+    for root, _dirs, files in os.walk(dst):
         os.chmod(root, 0o755)
         for f in files:
             os.chmod(os.path.join(root, f), 0o644)

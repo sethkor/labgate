@@ -2,11 +2,18 @@
 target-version = "py311"
 line-length = 120
 
+[lint]
+# Ruff's defaults plus bugbear, bandit (security), pyupgrade and simplify (OpenSSF warnings_strict, issue #5). A
+# finding that's a false positive gets a per-line noqa giving the reason.
+extend-select = ["B", "S", "UP", "SIM"]
+
 [lint.per-file-ignores]
 # The gateway core is kept as it is written where it's developed, so the two trees stay comparable line by line:
 # its style (one import line, blind excepts that fail closed or open on purpose, a NaN check, the plugin loader's
-# exec) is not changed here.
+# exec, try/except/pass and if/else blocks) is not changed here.
 "lib/labgate/**" = ["BLE001", "I001", "S110", "UP017", "PLW1510", "SIM117", "SIM201", "SIM115", "FURB188", "PLR0124",
-                    "S102", "SIM401", "ISC004", "F401"]
+                    "S102", "SIM401", "ISC004", "F401", "SIM105", "SIM108"]
 # The core's test helpers, kept the same way
 "tests/{labgatecore,stubhttp}.py" = ["F401", "RUF059", "FURB167", "SIM115", "PLW1510"]
+# Tests run fixed commands from PATH and make the stub gateway's files executable
+"{tests,mcp/tests}/**" = ["S603", "S607", "S103"]

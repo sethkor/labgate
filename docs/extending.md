@@ -101,10 +101,13 @@ PLUGIN_API = 1            # the plugin contract this file was written for (labga
 NAME = "truenas"          # the target's name, and the plugins.<name> section of labgate.yaml (the file's name)
 KEY = "TRUENAS_API_KEY"   # its API key in secrets.env
 
-# The only paths the agent may read (GET or HEAD, with or without a ?query). Many TrueNAS GETs answer with secrets
-# (SSH host keys, certificates' private keys, cloud and mail passwords), so reads are an allowlist: add a path only
-# once you've seen that its answer holds no secret.
+# The only paths the agent may read (GET or HEAD). Many TrueNAS GETs answer with secrets (SSH host keys,
+# certificates' private keys, cloud and mail passwords), so reads are an allowlist: add a path only once you've seen
+# that its answer holds no secret.
 READS = ("/system/info", "/system/version", "/pool", "/pool/dataset", "/disk", "/alert/list")
+# The query a read may have: paging and sorting only (other options can make TrueNAS include more, secrets too)
+_PARAM = r"(?:limit|offset|count|sort)=[A-Za-z0-9_.,-]*"
+QUERY = _PARAM + "(?:&" + _PARAM + ")*"
 
 
 def _base(env):
@@ -121,7 +124,9 @@ def _allowed(method, path, body):
     the key is read or anything is sent."""
     if method not in ("GET", "HEAD"):
         return None
-    p = path.split("?", 1)[0]
+    p, _, q = path.partition("?")
+    if q and not re.fullmatch(QUERY, q):
+        return f"{method} {policy.path_only(path)}: only limit, offset, count and sort in a read's query"
     if "%" in p or "\\" in p or "//" in p or ".." in p.split("/"):
         return f"{method} {policy.path_only(path)}: no encoded characters, .., // or \\ in a path"
     if p not in READS:
@@ -131,10 +136,10 @@ def _allowed(method, path, body):
 
 def _access(role):
     """help --json's access entry: the listed reads, and what writes: allows this role. Its path guards hold because
-    only READS' exact paths are read (no webhook segment among them) and writes: refuses the rest."""
+    only READS' exact paths are read (no webhook segment among them), and write rules check them on every write."""
     return {"methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
             "path_guards": ["no-percent", "no-webhook-segment", "no-dotdot-or-double-slash"],
-            "reads": [{"methods": ["GET", "HEAD"], "path": re.escape(p) + r"(?:\?\S*)?"} for p in READS],
+            "reads": [{"methods": ["GET", "HEAD"], "path": re.escape(p) + "(?:\\?" + QUERY + ")?"} for p in READS],
             "writes": help.writes_doc(TARGET.writes, role)}
 
 
@@ -269,7 +274,7 @@ secrets.env), add `truenas` there too; otherwise it's refused as "isn't enabled 
 ```sh
 ssh labgate@<gateway> check                    # a line "truenas ok"; "plugin truenas: left out, …" says why not
 ssh labgate@<gateway> help                     # truenas among the targets (help --json: the same, for programs)
-ssh labgate@<gateway> truenas GET /system/info --jq '{version, hostname}'
+ssh labgate@<gateway> "truenas GET /system/info --jq '{version, hostname}'"
 ```
 
 `--jq` narrows the answer on the gateway, so the agent only sees what it asked for. The repository's

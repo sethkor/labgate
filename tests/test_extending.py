@@ -82,7 +82,9 @@ class TrueNASPlugin(unittest.TestCase):
         self.assertEqual(len(t), 1, out[:300])
         self.assertEqual(t[0]["title"], "TrueNAS SCALE")
         self.assertEqual(t[0]["access"]["writes"], {"mode": "none"})
-        self.assertIn(r"/system/info(?:\?\S*)?", [r["path"] for r in t[0]["access"]["reads"]])
+        reads = [r["path"] for r in t[0]["access"]["reads"]]
+        self.assertTrue(any(re.fullmatch(r, "/system/info?limit=1") for r in reads), reads)
+        self.assertFalse(any(re.fullmatch(r, "/disk?extra.passwords=true") for r in reads), reads)
 
     def test_write_refused_without_writes(self):
         gw = self.gateway("")
@@ -93,7 +95,8 @@ class TrueNASPlugin(unittest.TestCase):
 
     def test_secret_reads_refused(self):
         gw = self.gateway("")
-        for path in ("/ssh", "/keychaincredential", "/pool/../ssh", "/system/info/../../ssh", "/pool%2F..%2Fssh"):
+        for path in ("/ssh", "/keychaincredential", "/pool/../ssh", "/system/info/../../ssh", "/pool%2F..%2Fssh",
+                     "/disk?extra.passwords=true", "/disk?limit=1&extra=x", "/disk?limit=%31"):
             rc, _, err, _ = self.run_gw(gw, "truenas", "GET", path)
             self.assertEqual(rc, 3, (path, err))
         self.assertEqual(self.sent(), [])

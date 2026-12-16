@@ -39,12 +39,13 @@ def _allowed(method, path, body):
     if "%" in p or "\\" in p or "//" in p or ".." in p.split("/"):
         return f"{method} {policy.path_only(path)}: no encoded characters, .., // or \\ in a path"
     if p not in READS:
-        return f"{method} {p}: not a read this gateway allows on {NAME} (the plugin's READS)"
+        return f"{method} {policy.path_only(path)}: not a read this gateway allows on {NAME} (the plugin's READS)"
     return None
 
 
 def _access(role):
-    """help --json's access entry: the listed reads, and what writes: allows this role."""
+    """help --json's access entry: the listed reads, and what writes: allows this role. Its path guards hold because
+    only READS' exact paths are read (no webhook segment among them) and writes: refuses the rest."""
     return {"methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
             "path_guards": ["no-percent", "no-webhook-segment", "no-dotdot-or-double-slash"],
             "reads": [{"methods": ["GET", "HEAD"], "path": re.escape(p) + r"(?:\?\S*)?"} for p in READS],

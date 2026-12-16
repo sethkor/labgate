@@ -28,10 +28,9 @@ targets:
     url: https://pbs-offsite.example.com:8007
 ```
 
-A name is 2 to 31 lower-case letters, digits and `-`, starting with a letter. Each target has its own URL, its own keys, its
-own `writes:` (read-only until you add one: [design.md](design.md#writes-the-write-allowlist); UniFi Access stays
-read-only whatever `writes:` says) and its own lines in the
-audit log.
+A name is 2 to 31 lower-case letters, digits and `-`, starting with a letter. Each target has its own URL, its own keys,
+its own `writes:` (read-only until you add one: [design.md](design.md#writes-the-write-allowlist); UniFi Access stays
+read-only whatever `writes:` says) and its own lines in the audit log.
 
 **Its keys** are named after the target: the name in capitals, `-` becoming `_`, then the type's suffix.
 
@@ -126,12 +125,13 @@ def _allowed(method, path, body):
     if "%" in p or "\\" in p or "//" in p or ".." in p.split("/"):
         return f"{method} {policy.path_only(path)}: no encoded characters, .., // or \\ in a path"
     if p not in READS:
-        return f"{method} {p}: not a read this gateway allows on {NAME} (the plugin's READS)"
+        return f"{method} {policy.path_only(path)}: not a read this gateway allows on {NAME} (the plugin's READS)"
     return None
 
 
 def _access(role):
-    """help --json's access entry: the listed reads, and what writes: allows this role."""
+    """help --json's access entry: the listed reads, and what writes: allows this role. Its path guards hold because
+    only READS' exact paths are read (no webhook segment among them) and writes: refuses the rest."""
     return {"methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
             "path_guards": ["no-percent", "no-webhook-segment", "no-dotdot-or-double-slash"],
             "reads": [{"methods": ["GET", "HEAD"], "path": re.escape(p) + r"(?:\?\S*)?"} for p in READS],
@@ -193,8 +193,8 @@ What each part does:
 - `TARGET`: where the device is (`base`), how to sign in (`auth`, from the key in secrets.env), how to check its
   certificate (`ctx`), what `check` calls (`probe`), which calls may go on (`allowed`: the reads in `READS`,
   every other read refused; writes go on to `writes:`), and `needs`: the target is off until its key is set.
-- `_access`: what `help --json` tells the agent it may read and write, so it matches `_allowed` and `writes:`.
   `lib/labgate/targets/__init__.py`'s `Target` lists everything else a target can have (extra verbs, more reads).
+- `_access`: what `help --json` tells the agent it may read and write, so it matches `_allowed` and `writes:`.
 - `_url` and `_writes`: the checks for its two settings. A bad value stops every call and names the file and line,
   as a bad `labgate.yaml` does.
 - `register(api)`: what labgate calls to load it. `api.target` adds the target; `api.config_key` the settings.
@@ -218,9 +218,9 @@ plugins:
 ```
 
 The section's name is the plugin file's name. **Set the `url:` before the key** (next step): once the key is set and
-`truenas` is enabled, a missing `url:` stops every call to every target on the gateway, not only TrueNAS's, with a message naming
-`plugins.truenas.url`, until you add it or `delkey TRUENAS_API_KEY`. (A built-in target with no URL is simply off; a
-plugin can't do that, because labgate reads a plugin's settings only after its target is in.)
+`truenas` is enabled, a missing `url:` stops every call to every target on the gateway, not only TrueNAS's, with a
+message naming `plugins.truenas.url`, until you add it or `delkey TRUENAS_API_KEY`. (A built-in target with no URL is
+simply off; a plugin can't do that, because labgate reads a plugin's settings only after its target is in.)
 
 **5. Set the API key** from your admin key (it asks for the value without showing it):
 
@@ -244,7 +244,8 @@ could read the key); `check` warns while it's set, and `delkey TRUENAS_TLS_INSEC
 ### Writes
 
 The target is **read-only** until you allow writes: `GET` and `HEAD` of the paths in `READS` go, and every other
-call is refused before anything is sent (and posted, when Slack is set up). To allow some writes, list them under the plugin's settings:
+call is refused before anything is sent (and posted, when Slack is set up). To allow some writes, list them under
+the plugin's settings:
 
 ```yaml
 plugins:
@@ -299,6 +300,6 @@ and tests and fixes with every release, so you don't have to keep a plugin up to
   signs in and what an agent should and shouldn't be able to do. Say if you've a plugin that works: it's most of the
   work.
 - **Or send a pull request**, when they're open ([CONTRIBUTING.md](../CONTRIBUTING.md#pull-requests)): one module in
-  `lib/labgate/targets/` (`unifi_protect.py` and `proxmox_backup.py` are the smallest), its entry in `lib/labgate/config.py`'s `TYPES` (its
-  key names) and `lib/labgate/targets/typemap.py`, a run against the stub HTTPS server in
-  `tests/test-labgate-targets.sh`, and its rows in the README and the example `labgate.yaml`.
+  `lib/labgate/targets/` (`unifi_protect.py` and `proxmox_backup.py` are the smallest), its entry in
+  `lib/labgate/config.py`'s `TYPES` (its key names) and `lib/labgate/targets/typemap.py`, a run against the stub HTTPS
+  server in `tests/test-labgate-targets.sh`, and its rows in the README and the example `labgate.yaml`.

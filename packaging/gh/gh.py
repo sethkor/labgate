@@ -4,11 +4,11 @@ A plugin shipped with labgate: packaging/gh/install-gh.sh installs it at /etc/la
 with labgate's site-data scanner (tools/scan_site_data.py) beside the core at /etc/labgate/lib/scan_site_data.py. It
 adds target gh (opt-in: name it in the instance's targets file), enabled once GITHUB_TOKEN is in secrets.env:
 
-- `gh <METHOD> <path> [body]`: one REST call to GitHub's API as the bot account. Reads (GET, HEAD) of /user and of the
-  listed repositories, journal only. Writes, in the listed repositories only and nothing else: a new issue, a
-  comment, labels added or removed, closing an issue, a new pull request from a branch into the default branch,
-  editing the title or body of an issue, comment or pull request the bot wrote, and closing the bot's own open pull
-  request that nobody approved. Each write is posted before it's sent, as labgate's device writes are.
+- `gh <METHOD> <path> [body]`: one REST call to GitHub's API as the bot account. Reads (GET, HEAD) of /user,
+  /rate_limit and the listed repositories, journal only. Writes, in the listed repositories only and nothing else: a
+  new issue, a comment, labels added or removed, closing an issue, a new pull request from a branch into the default
+  branch, editing the title or body of an issue, comment or pull request the bot wrote, and closing the bot's own open
+  pull request that nobody approved. Each write is posted before it's sent, as labgate's device writes are.
 - `gh invitations`: accept the bot's pending invitations to listed repositories (only with accept_invitations).
 
 Refused always, for every role: merging, reviews (so approving), reopening, editing anyone else's text, adding or

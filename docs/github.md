@@ -30,8 +30,8 @@ close an issue that has one. Every write is logged on the gateway and, with Slac
 
 **Public repositories:** anything the bot writes there is published at once. Mark a repository `public: true` and the
 gateway scans each title, body and label first, with labgate's site-data scanner and your own denylist (your domain,
-host and people names), and refuses the call on a match. The scanner also refuses private and public IP
-addresses, MAC addresses and tokens, so write a four-part version number another way (v2.1.0 build 5). A repository you don't mark
+host and people names), and refuses the call on a match. The scanner also refuses private and public IP addresses, MAC
+addresses and tokens, so write a four-part version number another way (v2.1.0 build 5). A repository you don't mark
 public must be private on GitHub: the gateway checks before each write, so one made public later isn't written to
 unscanned.
 
@@ -115,7 +115,7 @@ ssh labgate@gh-gw.example.com gh GET /repos/example-org/app/issues --jq '.[].tit
 echo '{"body": "Hello from the agent"}' | ssh labgate@gh-gw.example.com gh POST /repos/example-org/app/issues/1/comments @-
 ```
 
-A refused call says why and exits 3, with nothing sent to GitHub. `help --json` lists the writes the agent may make,
+A refused call says why and exits 3, and the write isn't sent (some checks read from GitHub first). `help --json` lists the writes the agent may make,
 for its tools to read.
 
 ## Optional extras
@@ -132,5 +132,6 @@ plugins:
 ```
 
 `rerun` covers every workflow in the repository, so only turn it on where no workflow deploys or releases: a re-run
-replays its commit with the rights of whoever started it. Name only workflows that check code in `dispatch`: and `dispatch` runs the copy of the workflow file on the branch the agent names, which the agent
-may have changed. An invitation with Admin access is never accepted; you accept that one yourself.
+replays its commit with the rights of whoever started it. In `dispatch`, name only workflows that check code:
+`dispatch` runs the copy of the workflow file on the branch the agent names, which the agent may have changed. An
+invitation with Admin access is never accepted; you accept that one yourself.

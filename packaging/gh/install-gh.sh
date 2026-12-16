@@ -21,6 +21,12 @@ die() { echo "install-gh.sh: $*" >&2; exit 1; }
 [[ -f $here/gh.py && -f $top/tools/scan_site_data.py ]] \
   || die "no gh.py or tools/scan_site_data.py: run it from the unpacked release"
 
+# A GitHub gateway has no devices: refuse a labgate.yaml with targets: (gh would be refused there anyway, and naming
+# gh alone in a new targets file would turn every device target off)
+if grep -q '^targets:' "$LABGATE_DIR/labgate.yaml" 2>/dev/null; then
+  die "$LABGATE_DIR/labgate.yaml has targets: this is a device gateway; use a gateway of its own (docs/github.md)"
+fi
+
 install -m 0644 -o root -g root "$top/tools/scan_site_data.py" "$LABGATE_DIR/lib/scan_site_data.py"
 install -m 0644 -o root -g root "$here/gh.py" "$LABGATE_DIR/lib/plugins/gh.py"
 # gh is opt-in: the instance's targets file names it (install.sh writes none)

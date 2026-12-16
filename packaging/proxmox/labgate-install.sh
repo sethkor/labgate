@@ -469,9 +469,13 @@ GW_NONE=0; [[ $GW != none ]] || { GW=""; GW_NONE=1; }
 if (( ! DRY_RUN )); then
   pvesh get /cluster/nextid --vmid "$VMID" >/dev/null ||
     die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say, above): pick another container ID (--vmid)"
-  old=$(pct list 2>/dev/null | awk -v h="$CT_HOSTNAME" 'NR > 1 && $NF == h {print $1}' | head -1) || old=""
+  # On any node in the cluster: "<vmid> <node>" of the first container with that name
+  old=$(pvesh get /cluster/resources --type vm --output-format json 2>/dev/null | python3 -I -c '
+import json, sys
+print(next(("%s %s" % (r.get("vmid"), r.get("node")) for r in json.load(sys.stdin)
+            if r.get("type") == "lxc" and r.get("name") == sys.argv[1]), ""))' "$CT_HOSTNAME" 2>/dev/null) || old=""
   [[ -z $old ]] ||
-    die "container $old is already called $CT_HOSTNAME (an earlier run's?): remove it first (pct stop $old; pct destroy $old) if it's a leftover, or give another --hostname"
+    die "container ${old% *} on node ${old#* } is already called $CT_HOSTNAME (an earlier run's?): remove it first (on that node: pct stop ${old% *}; pct destroy ${old% *}) if it's a leftover, or give another --hostname"
 fi
 if [[ $IP != dhcp && -z $GW && $GW_NONE == 0 ]]; then
   die "a fixed --ip needs --gw: your router's address (without one the container can't reach the internet to install), or --gw none"
@@ -791,6 +795,8 @@ The right fix is a certificate the gateway can check (docs/names-and-certificate
 off for this device: the connection stays encrypted, but something on your network could pretend to be it.
 Turn it back on later: $( (( NO_ADMIN )) && echo "on this node, pct enter $VMID, then remove ${PREFIX}_TLS_INSECURE from the gateway user's secrets.env" || echo "ssh gw-admin delkey ${PREFIX}_TLS_INSECURE")"
     if (( INTERACTIVE )) && yes_no "Turn off certificate checks for $DEVICE_NAME for now?" n; then
+      # The gateway is installed and its key stored by now: a failure here isn't one to remove the container for
+      LEFT="the gateway is installed, only the override wasn't stored: set it by hand ($( (( NO_ADMIN )) && echo "pct enter $VMID, then add ${PREFIX}_TLS_INSECURE=1 to the gateway user's secrets.env" || echo "ssh -t gw-admin setkey ${PREFIX}_TLS_INSECURE, and type 1"))"
       ct_setkey "${PREFIX}_TLS_INSECURE" 1
       run_check && OK=1
     fi

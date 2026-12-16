@@ -48,6 +48,7 @@ cat > "$B/pvesh" <<'EOF'
 #!/usr/bin/env bash
 echo "pvesh $*" >> "$STUB_LOG"
 [[ $* == "get /cluster/nextid" ]] && echo 123
+[[ $* == "get /cluster/resources --type vm --output-format json" ]] && echo "${STUB_RESOURCES:-[]}"
 if [[ $* == "get /cluster/nextid --vmid "* ]]; then
   id=${!#}
   [[ " ${STUB_TAKEN:-} " != *" $id "* ]] || { echo "VM $id already exists" >&2; exit 1; }
@@ -285,7 +286,8 @@ refused "a name the gateway keeps for something else" "a device name whose key w
   --agent-address 192.0.2.10 --device-name slack-x
 refused "for proxmox-ve and proxmox-backup only" "a token ID for another type" "${base[@]}" "${good[@]}" \
   --agent-address 192.0.2.10 --device-token-id 'labgate@pve!gw'
-STUB_LIST="789        running                 labgate" refused "container 789 is already called labgate" \
+STUB_RESOURCES='[{"vmid":105,"type":"qemu","name":"other","node":"pve-b"},{"vmid":789,"type":"lxc","name":"labgate","node":"pve-b"}]' \
+  refused "container 789 on node pve-b is already called labgate" \
   "a gateway container left by an earlier run" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10
 refused "no terminal to ask on" "interactive without a terminal" --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" </dev/null
 

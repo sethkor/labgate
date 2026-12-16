@@ -43,6 +43,7 @@ class TrueNASPlugin(unittest.TestCase):
         self.stub.start()
         self.addCleanup(self.stub.stop)
         self.stub.answer("GET", r"/api/v2\.0/system/info", body={"version": "TrueNAS-SCALE-24.10", "hostname": "nas"})
+        self.stub.answer("GET", r"/api/v2\.0/pool", body=[])
         self.stub.answer("POST", r"/api/v2\.0/replication/id/[0-9]+/run", body=7)
 
     def gateway(self, plugin_yaml, secrets=None):
@@ -81,6 +82,7 @@ class TrueNASPlugin(unittest.TestCase):
         self.assertEqual(len(t), 1, out[:300])
         self.assertEqual(t[0]["title"], "TrueNAS SCALE")
         self.assertEqual(t[0]["access"]["writes"], {"mode": "none"})
+        self.assertIn(r"/system/info(?:\?\S*)?", [r["path"] for r in t[0]["access"]["reads"]])
 
     def test_write_refused_without_writes(self):
         gw = self.gateway("")
@@ -91,9 +93,16 @@ class TrueNASPlugin(unittest.TestCase):
 
     def test_secret_reads_refused(self):
         gw = self.gateway("")
-        rc, _, err, _ = self.run_gw(gw, "truenas", "GET", "/keychaincredential")
-        self.assertEqual(rc, 3, err)
+        for path in ("/ssh", "/keychaincredential", "/pool/../ssh", "/system/info/../../ssh", "/pool%2F..%2Fssh"):
+            rc, _, err, _ = self.run_gw(gw, "truenas", "GET", path)
+            self.assertEqual(rc, 3, (path, err))
         self.assertEqual(self.sent(), [])
+
+    def test_listed_read_with_a_query_goes(self):
+        gw = self.gateway("")
+        rc, out, err, _ = self.run_gw(gw, "truenas", "GET", "/pool?limit=1")
+        self.assertEqual((rc, out.strip()), (0, "[]"), err)
+        self.assertEqual(self.sent(), [("GET", "/api/v2.0/pool?limit=1")])
 
     def test_writes_rule_allows_that_write_only(self):
         gw = self.gateway("    writes:\n      - POST /replication/id/{id}/run\n")

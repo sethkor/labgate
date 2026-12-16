@@ -56,7 +56,7 @@ To use other names (a key you already keep under another name in your secrets ma
 
 A plugin is one Python file in `/etc/labgate/lib/plugins/` that adds a target to the gateway. labgate loads it at
 every call, after its own targets. Most device APIs a homelab has work the same way: an HTTPS address, an API key
-sent in a header with every request, and JSON back. For those a plugin is about 70 lines, and the one below can be
+sent in a header with every request, and JSON back. For those a plugin is about 100 lines, and the one below can be
 copied and changed.
 
 ### What a plugin can and can't do
@@ -76,9 +76,10 @@ announced that it's moving from this REST API to a WebSocket one; your NAS serve
 
 **1. Make an API key in TrueNAS.** In its web interface, open API Keys (under your user's menu or Credentials,
 depending on the version) and add one. The key acts with its user's rights: if your version lets you, make it for a
-user that can only read. Even a read-only key can read secrets the NAS keeps (SSH keys, certificates' private
-keys, cloud-sync credentials), so the plugin below treats GETs of those as writes: refused unless `writes:` allows
-them. Check your version's API docs for others and add them to `get_denied`.
+user that can only read. Even a read-only key can read secrets the NAS keeps: many of its API's reads answer
+with SSH host keys, certificates' private keys, or cloud and mail passwords. So the plugin below lets the agent read
+only the paths in its `READS` list, and refuses every other read before anything is sent. Add a path to `READS` only
+once you've checked that its answer holds no secret.
 
 **2. The plugin.** This is `docs/examples/plugins/truenas.py` in the repository, and in the release tarball from the
 next release on:
@@ -91,14 +92,20 @@ plugins.truenas in labgate.yaml (url, and optionally writes); its API key is TRU
 ssh -t labgate@<gateway> setkey TRUENAS_API_KEY. The target stays off until that key is set.
 Standard library and labgate's own modules only.
 """
+import re
 import sys
 
-from labgate import config, gateway, http, policy, writes
+from labgate import config, gateway, help, http, policy, writes
 from labgate.targets import Target
 
 PLUGIN_API = 1            # the plugin contract this file was written for (labgate.PLUGIN_API)
 NAME = "truenas"          # the target's name, and the plugins.<name> section of labgate.yaml (the file's name)
 KEY = "TRUENAS_API_KEY"   # its API key in secrets.env
+
+# The only paths the agent may read (GET or HEAD, with or without a ?query). Many TrueNAS GETs answer with secrets
+# (SSH host keys, certificates' private keys, cloud and mail passwords), so reads are an allowlist: add a path only
+# once you've seen that its answer holds no secret.
+READS = ("/system/info", "/system/version", "/pool", "/pool/dataset", "/disk", "/alert/list")
 
 
 def _base(env):
@@ -110,18 +117,37 @@ def _base(env):
     return url + "/api/v2.0"
 
 
+def _allowed(method, path, body):
+    """None when the call may go on (a listed read; any other call goes on to writes:), else why not. It runs before
+    the key is read or anything is sent."""
+    if method not in ("GET", "HEAD"):
+        return None
+    p = path.split("?", 1)[0]
+    if "%" in p or "\\" in p or "//" in p or ".." in p.split("/"):
+        return f"{method} {policy.path_only(path)}: no encoded characters, .., // or \\ in a path"
+    if p not in READS:
+        return f"{method} {p}: not a read this gateway allows on {NAME} (the plugin's READS)"
+    return None
+
+
+def _access(role):
+    """help --json's access entry: the listed reads, and what writes: allows this role."""
+    return {"methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+            "path_guards": ["no-percent", "no-webhook-segment", "no-dotdot-or-double-slash"],
+            "reads": [{"methods": ["GET", "HEAD"], "path": re.escape(p) + r"(?:\?\S*)?"} for p in READS],
+            "writes": help.writes_doc(TARGET.writes, role)}
+
+
 TARGET = Target(
     base=_base,
     auth=lambda env: {"Authorization": f"Bearer {env.get(KEY, '')}"},
     ctx=lambda env: http.tls(env, NAME.upper()),   # verified; TRUENAS_TLS_INSECURE=1 is the emergency override
     probe=("GET", "/system/info"),                 # what `check` calls
-    # GETs whose answers can hold secrets (SSH keys, certificates' private keys, cloud credentials): a GET of any path
-    # with one of these segments counts as a write, so it's refused unless writes: allows it
-    get_denied=("keychaincredential", "certificate", "certificateauthority", "credentials"),
+    allowed=_allowed,                              # reads only from READS
     needs=KEY,                                     # off until the key is in secrets.env
     writes=writes.READ_ONLY,                       # every write refused until plugins.truenas.writes allows it
     title="TrueNAS SCALE",
-    help={"call": "REST call under /api/v2.0, e.g. GET /system/info"})
+    help={"call": "REST call under /api/v2.0, reads from a fixed list, e.g. GET /system/info", "access": _access})
 
 
 def _line(node):
@@ -165,8 +191,9 @@ What each part does:
 - `PLUGIN_API = 1`: the plugin contract it was written for. A labgate release that changes the contract bumps the
   number, and a plugin with the old one is left out (below) until it's updated: the release notes say what changed.
 - `TARGET`: where the device is (`base`), how to sign in (`auth`, from the key in secrets.env), how to check its
-  certificate (`ctx`), what `check` calls (`probe`), which GETs count as writes (`get_denied`), and `needs`:
-  the target is off until its key is set.
+  certificate (`ctx`), what `check` calls (`probe`), which calls may go on (`allowed`: the reads in `READS`,
+  every other read refused; writes go on to `writes:`), and `needs`: the target is off until its key is set.
+- `_access`: what `help --json` tells the agent it may read and write, so it matches `_allowed` and `writes:`.
   `lib/labgate/targets/__init__.py`'s `Target` lists everything else a target can have (extra verbs, more reads).
 - `_url` and `_writes`: the checks for its two settings. A bad value stops every call and names the file and line,
   as a bad `labgate.yaml` does.
@@ -216,8 +243,8 @@ could read the key); `check` warns while it's set, and `delkey TRUENAS_TLS_INSEC
 
 ### Writes
 
-The target is **read-only** until you allow writes: `GET` and `HEAD` go, and every other call is refused before
-anything is sent (and posted, when Slack is set up). To allow some writes, list them under the plugin's settings:
+The target is **read-only** until you allow writes: `GET` and `HEAD` of the paths in `READS` go, and every other
+call is refused before anything is sent (and posted, when Slack is set up). To allow some writes, list them under the plugin's settings:
 
 ```yaml
 plugins:

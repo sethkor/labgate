@@ -5,14 +5,20 @@ plugins.truenas in labgate.yaml (url, and optionally writes); its API key is TRU
 ssh -t labgate@<gateway> setkey TRUENAS_API_KEY. The target stays off until that key is set.
 Standard library and labgate's own modules only.
 """
+import re
 import sys
 
-from labgate import config, gateway, http, policy, writes
+from labgate import config, gateway, help, http, policy, writes
 from labgate.targets import Target
 
 PLUGIN_API = 1            # the plugin contract this file was written for (labgate.PLUGIN_API)
 NAME = "truenas"          # the target's name, and the plugins.<name> section of labgate.yaml (the file's name)
 KEY = "TRUENAS_API_KEY"   # its API key in secrets.env
+
+# The only paths the agent may read (GET or HEAD, with or without a ?query). Many TrueNAS GETs answer with secrets
+# (SSH host keys, certificates' private keys, cloud and mail passwords), so reads are an allowlist: add a path only
+# once you've seen that its answer holds no secret.
+READS = ("/system/info", "/system/version", "/pool", "/pool/dataset", "/disk", "/alert/list")
 
 
 def _base(env):
@@ -24,18 +30,37 @@ def _base(env):
     return url + "/api/v2.0"
 
 
+def _allowed(method, path, body):
+    """None when the call may go on (a listed read; any other call goes on to writes:), else why not. It runs before
+    the key is read or anything is sent."""
+    if method not in ("GET", "HEAD"):
+        return None
+    p = path.split("?", 1)[0]
+    if "%" in p or "\\" in p or "//" in p or ".." in p.split("/"):
+        return f"{method} {policy.path_only(path)}: no encoded characters, .., // or \\ in a path"
+    if p not in READS:
+        return f"{method} {p}: not a read this gateway allows on {NAME} (the plugin's READS)"
+    return None
+
+
+def _access(role):
+    """help --json's access entry: the listed reads, and what writes: allows this role."""
+    return {"methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+            "path_guards": ["no-percent", "no-webhook-segment", "no-dotdot-or-double-slash"],
+            "reads": [{"methods": ["GET", "HEAD"], "path": re.escape(p) + r"(?:\?\S*)?"} for p in READS],
+            "writes": help.writes_doc(TARGET.writes, role)}
+
+
 TARGET = Target(
     base=_base,
     auth=lambda env: {"Authorization": f"Bearer {env.get(KEY, '')}"},
     ctx=lambda env: http.tls(env, NAME.upper()),   # verified; TRUENAS_TLS_INSECURE=1 is the emergency override
     probe=("GET", "/system/info"),                 # what `check` calls
-    # GETs whose answers can hold secrets (SSH keys, certificates' private keys, cloud credentials): a GET of any path
-    # with one of these segments counts as a write, so it's refused unless writes: allows it
-    get_denied=("keychaincredential", "certificate", "certificateauthority", "credentials"),
+    allowed=_allowed,                              # reads only from READS
     needs=KEY,                                     # off until the key is in secrets.env
     writes=writes.READ_ONLY,                       # every write refused until plugins.truenas.writes allows it
     title="TrueNAS SCALE",
-    help={"call": "REST call under /api/v2.0, e.g. GET /system/info"})
+    help={"call": "REST call under /api/v2.0, reads from a fixed list, e.g. GET /system/info", "access": _access})
 
 
 def _line(node):

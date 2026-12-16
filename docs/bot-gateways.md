@@ -94,7 +94,7 @@ gateway's files is worth at most a day, and only for reads.
 **Offers** fixed read verbs over SSH, with the same forced command and roles as labgate, for example:
 
 ```sh
-ssh cloud@cloudgw.example.com aws whoami example-account
+ssh labgate@cloudgw.example.com aws whoami example-account
 ```
 
 Every call is logged and every refusal is announced. AWS's own CloudTrail records the certificate's sessions and the

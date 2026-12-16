@@ -1,0 +1,12 @@
+# Every 15 minutes: each action runs at its own interval (the aws certificate check every 3 hours). Installed and
+# enabled by packaging/aws/install-aws.sh.
+[Unit]
+Description=labgate: the plugins' fixed actions, every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -444,7 +444,8 @@ def load_back(text, t):
 def _journal(since, uid):
     cmd = ["journalctl", "-q", "--no-pager", "-o", "cat", "-t", gateway.GW, f"_UID={uid}", f"--since={since}"]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        # Fixed journalctl command, no shell
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)  # noqa: S603
     except (OSError, subprocess.TimeoutExpired) as e:
         sys.exit(f"{gateway.PROG}: journalctl didn't run ({type(e).__name__})")
     if p.returncode != 0:

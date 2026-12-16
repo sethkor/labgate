@@ -62,10 +62,11 @@ class VerifyReleaseTag(unittest.TestCase):
             f.write(text if text is not None else
                     "".join(f'{n} namespaces="git" {" ".join(self.keys[n][1])}\n' for n in names))
 
-    def tag(self, tag, at=None, key="release", sign="signed"):
+    def tag(self, tag, at=None, key="release", sign="signed", summary="Fixed a thing."):
         how = {"signed": ["-s"], "annotated": ["-a"], "lightweight": []}[sign]
+        msg = ["-m", f"labgate {tag}"] + (["-m", summary] if summary else [])
         self.git("-c", "gpg.format=ssh", "-c", f"user.signingkey={self.keys[key][0]}", "tag", *how,
-                 *(["-m", f"labgate {tag}"] if how else []), tag, at or self.merge)
+                 *(msg if how else []), tag, at or self.merge)
 
     def verify(self, tag):
         r = subprocess.run(["bash", VERIFY, tag, self.signers, "main"], cwd=self.d, env=ENV, capture_output=True,
@@ -119,6 +120,14 @@ class VerifyReleaseTag(unittest.TestCase):
         for tag, why in (("v0.0.0", "0.0.0 means unreleased"), ("v1.0", "isn't vX.Y.Z"), ("0.1.0", "isn't vX.Y.Z")):
             with self.subTest(tag=tag):
                 self.assertRefused(tag, why)
+
+    def test_a_tag_without_a_summary_is_refused(self):
+        # Only the first line: the body (what release.yml publishes) is empty, and the signature isn't a summary
+        self.tag("v0.1.0", summary="")
+        self.assertRefused("v0.1.0", "has no summary of changes")
+        self.git("tag", "-d", "v0.1.0")
+        self.tag("v0.1.0", summary=" ")
+        self.assertRefused("v0.1.0", "has no summary of changes")
 
     def test_a_missing_tag_is_refused(self):
         self.assertRefused("v0.1.0", "isn't an annotated tag")

@@ -547,7 +547,9 @@ def _secret_sources(cfg, path, node):
         if "token" in e:
             s.token = _matching(KEY_NAME, "a secrets.env key's name: A-Z, 0-9 and _, starting with a letter")(
                 path, e["token"][1], f"{where}.token")
-            if s.token == "HL_TARGETS" or "SLACK" in s.token or s.token.endswith(("_URL", "_TLS_INSECURE")):
+            # A secrets.env key's name, not a secret
+            if (s.token == "HL_TARGETS"  # noqa: S105
+                    or "SLACK" in s.token or s.token.endswith(("_URL", "_TLS_INSECURE"))):
                 raise _err(path, e["token"][1], f"{where}.token: {s.token} isn't a key a token can be")
             s.token_env = s.token
         if "token_env" in e:

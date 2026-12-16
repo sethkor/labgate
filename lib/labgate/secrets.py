@@ -226,7 +226,8 @@ def _collect(src, argv, run, fd, env, cwd):
         parent = os.getpid()
         try:   # preexec_fn: the fetch starts no thread before its reads (cli skips plugins_report for it; its Slack
             # posts come after), so the child is a copy of a single-threaded process
-            p = subprocess.Popen(argv, executable=run, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
+            # The admin's fetch command from config, no shell
+            p = subprocess.Popen(argv, executable=run, env=env, cwd=cwd, stdin=subprocess.DEVNULL,  # noqa: S603
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True, pass_fds=(fd,),
                                  start_new_session=True,
                                  preexec_fn=lambda: _child_setup(parent))  # noqa: PLW1509

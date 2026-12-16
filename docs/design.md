@@ -47,8 +47,10 @@ give each set its own gateway (its own guest, keys, secrets file and alerts) rat
 examples are your devices and a bot account's credentials. Taking over one gateway then yields only what that one
 holds.
 
-The API gateway is useful on its own and comes first. The ops gateway needs an install on every hypervisor node and
-is published later.
+The API gateway is useful on its own and came first. The ops gateway's riskiest part, short-lived root on the nodes,
+is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass): you type a 6-digit code from
+your authenticator app and get a root SSH certificate that works for one hour, from one address, with every use
+announced. Its other half, Proxmox reads and named actions behind fixed verbs, is still planned.
 
 ## Placement: outside the agent's trust domain
 

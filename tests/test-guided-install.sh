@@ -259,6 +259,12 @@ refused "only for unifi-access|for unifi-access only" "a certificate pin for ano
 refused "doesn't apply to home-assistant" "the certificate override for a type without one" "${base[@]}" \
   --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key --device-type home-assistant \
   --device-address 192.0.2.30 --device-key-file "$T/devkey" --device-tls-insecure
+refused "can't read $T/no-such-webhook" "an unreadable Slack webhook file (never quietly no Slack)" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --slack-webhook "$T/no-such-webhook"
+refused "a name the gateway keeps for something else" "a device name whose key would hold SLACK" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --device-name slack-x
+refused "for proxmox-ve and proxmox-backup only" "a token ID for another type" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --device-token-id 'labgate@pve!gw'
 refused "no terminal to ask on" "interactive without a terminal" --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" </dev/null
 
 # --- A dry run: what would be done, nothing made ---------------------------------------------------------------------
@@ -291,6 +297,11 @@ expect "the pinned installer downloads its own release, unasked" \
   "grep -q 'releases/download/$ver/labgate-$ver.tar.gz' '$T/out' && grep -q '$sha' '$T/out'" "$T/out"
 fresh
 bash "$pinned" --non-interactive --dry-run --version v9.9.8 "${good[@]}" --agent-address 192.0.2.10 > "$T/out" 2>&1
+fresh
+bash "$pinned" --non-interactive --dry-run --tarball "$T/labgate-$ver.tar.gz" "${good[@]}" --agent-address 192.0.2.10 \
+  > "$T/out2" 2>&1
+expect "a given tarball is checked against the pinned sha256 too" \
+  "grep -q \"checking --tarball against this installer's own release\" '$T/out2' && grep -q 'release checked: sha256 $sha' '$T/out2'" "$T/out2"
 expect "another --version needs its own --sha256" "grep -q 'sha256 is needed with --version v9.9.8' '$T/out'" "$T/out"
 
 (( fails == 0 )) || { echo "$fails failed"; exit 1; }

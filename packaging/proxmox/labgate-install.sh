@@ -213,6 +213,7 @@ KEY_RE='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@opens
 # A public key: a file (its first key line) or the line itself. VAL is "type base64", without the comment.
 check_pubkey() {
   local text=$1 line
+  [[ $text != \~/* ]] || text=$HOME/${text#\~/}   # a path typed with ~/ (read doesn't expand it)
   if [[ -f $text ]]; then
     [[ -r $text ]] || { ERR="can't read $text"; return 1; }
     if grep -q 'PRIVATE KEY' "$text"; then
@@ -315,6 +316,10 @@ fi
 if [[ -n $TARBALL ]]; then
   [[ -z $VERSION ]] || die "--tarball or --version, not both"
   [[ -r $TARBALL ]] || die "can't read --tarball $TARBALL"
+  if [[ -z $SHA256 && -n $PINNED_SHA256 ]]; then
+    SHA256=$PINNED_SHA256   # a release's copy checks a tarball it's given against its own release's sha256 too
+    say "checking --tarball against this installer's own release, $PINNED_VERSION (--sha256 for another)"
+  fi
 else
   VERSION=${VERSION:-$PINNED_VERSION}
   if [[ -z $SHA256 && $VERSION == "$PINNED_VERSION" ]]; then SHA256=$PINNED_SHA256; fi
@@ -509,6 +514,18 @@ esac
 note "Its $SECRET_WHAT. $SECRET_HELP
 It goes straight into the container and is never shown or kept here. labgate only reads with it until you allow
 writes in labgate.yaml."
+# The key names the gateway itself refuses for a device (config.py's RESERVED_KEYS and its SLACK/_URL rule, and the
+# plugins' secrets: gateway.PLUGIN_SECRET_KEYS), refused here before any container is made
+knames=("$SECRET_NAME")
+[[ $DEVICE_TYPE != proxmox-* ]] || knames+=("${PREFIX}_TOKEN_ID")
+for k in "${knames[@]}"; do
+  if [[ $k == *SLACK* || $k == HL_TARGETS || $k == OP_SERVICE_ACCOUNT_TOKEN || $k == GITHUB_TOKEN || $k == MAIL_* ||
+        $k == MAILBOX_* ]]; then
+    die "the name $DEVICE_NAME would store its key as $k, a name the gateway keeps for something else: pick another --device-name"
+  fi
+done
+[[ -z $DEVICE_TOKEN_ID || $DEVICE_TYPE == proxmox-* ]] ||
+  die "--device-token-id is for proxmox-ve and proxmox-backup only"
 if [[ $DEVICE_TYPE == proxmox-* ]]; then
   ask DEVICE_TOKEN_ID --device-token-id "The API token's ID (like labgate@pve!gw)" "" check_token_id
 fi
@@ -534,7 +551,9 @@ fi
 
 WEBHOOK=""
 if [[ -n $SLACK_FILE ]]; then
-  check_webhook "$(one_line "$SLACK_FILE")" || die "--slack-webhook: $ERR"; WEBHOOK=$VAL
+  w=$(one_line "$SLACK_FILE")   # an assignment, so one_line's refusal stops the run (an argument's wouldn't)
+  [[ -n $w && $w != none ]] || die "--slack-webhook: $SLACK_FILE holds no webhook URL"
+  check_webhook "$w" || die "--slack-webhook: $ERR"; WEBHOOK=$VAL
 elif (( INTERACTIVE )); then
   note "5. Slack (optional): labgate can post its alerts (refused calls, key changes, writes) to a Slack channel
 through an incoming webhook (docs/slack.md). Press Enter to skip; you can add it later."
@@ -669,9 +688,19 @@ elif cmd == "setkey":
     keys._key_start("setkey", name)
     with keys.secrets_lock("setkey", name):
         lines = [x for x in keys._read_secrets() if x.split("=", 1)[0].strip() != name] + [f"{name}={value}"]
-        keys._write_secrets(lines)
+        try:
+            keys._write_secrets(lines)
+        except BaseException as e:
+            keys._key_end("setkey", name, f"failed:{type(e).__name__}")
+            raise
         keys._key_end("setkey", name, "saved")
     print(f"{P}: {name} stored ({len(value)} characters)")
+    # setkey over the admin key posts each change; here, on the node, the same line to the alerts channel when the
+    # gateway has one (a certificate override as the emergency it is)
+    from labgate import gateway, policy
+    if policy.notifying() and not policy.post(f"{keys._icon('setkey', name)} {gateway.GW}: the guided installer, on the "
+                                              f"Proxmox VE node: `setkey {name}` saved"):
+        print(f"{P}: warning: couldn't post {name}'s change to Slack (check the webhook)")
 else:
     sys.exit(f"{P}: unknown helper command {cmd}")
 PY

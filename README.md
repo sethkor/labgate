@@ -10,9 +10,9 @@ A small, auditable gateway that lets an AI agent work on your homelab's devices 
 credentials.
 
 The agent runs `ssh gw <target> <METHOD> <path>`. The gateway (`labgate-api`) checks the call against the caller's
-role, posts writes to Slack before it makes them, makes the call with a key only it holds, and returns the answer
-(narrowed with `--jq`, so the agent's context stays small). No shell, no forwarding, no free-form access: every SSH
-key has a forced command and a role.
+role, announces writes in Slack (the first of each 5-minute window before it's made, the rest in a summary when
+the window ends), makes the call with a key only it holds, and returns the answer (narrowed with `--jq`, so the agent's
+context stays small). No shell, no forwarding, no free-form access: every SSH key has a forced command and a role.
 
 ## Supported devices
 
@@ -40,7 +40,7 @@ separate, tiny machine that only answers a fixed set of calls:
 flowchart LR
   A[Agent machine<br/>holds an SSH key, no device keys] -- "ssh: forced command, role, from=" --> G[API gateway<br/>holds the device keys]
   G -- "HTTPS, allowed calls only" --> D[Router, NVR, home automation, ...]
-  G -- "every write, before it runs" --> S[Slack]
+  G -- "every write announced" --> S[Slack]
 ```
 
 A compromised agent can still make the calls its role allows (that's the point), but can't take the keys away,
@@ -154,11 +154,37 @@ Things to know while trying it:
 - **The try container is cut down:** it posts nothing (`notify: none`), runs no timers and accepts keys from any
   address.
 
+## Related gateways
+
+labgate is one of several small gateways, each holding one kind of power, so taking over one gives an attacker only
+what that one holds ([design](docs/design.md#one-gateway-per-trust-domain)):
+
+```mermaid
+flowchart LR
+  A[Agent machine<br/>SSH keys only, no device<br/>or bot tokens] -- "ssh: device API calls" --> L[labgate<br/>holds device API keys]
+  L --> D[Router, NVR, Home Assistant,<br/>Proxmox VE, Backup Server]
+  P[You, with your<br/>authenticator app] -- "6-digit code" --> B[pvebreakglass<br/>on the Proxmox nodes]
+  B -- "root SSH certificate,<br/>one hour, one address" --> N[Proxmox VE nodes]
+  A -. "ssh: fixed write verbs" .-> G[A gateway of your own<br/>holds a bot account's token]
+  G -.-> H[GitHub, mail, ...]
+```
+
+- **labgate** (this repository) holds your devices' API keys. The agent can call them only as its role allows, and
+  with Slack set up, every write is announced: the first of each 5-minute window before it's made, the rest in a
+  summary when the window ends ([threat model](docs/threat-model.md)).
+- **[pvebreakglass](https://github.com/sethkor/pvebreakglass)** is the path to root on your Proxmox VE nodes, for when
+  a person needs it: a 6-digit code gets a root SSH certificate that works for one hour, only from the address that
+  asked, and every use is announced. No standing root key sits on any machine. It is the short-lived root part of
+  labgate's planned ops gateway, published on its own.
+- **A gateway per bot account** (dotted above) is a pattern you apply yourself, not code in this repository. If your
+  agent opens pull requests, sends mail or posts reviews through an account of its own, put that account's token on
+  a separate small gateway with a forced command and a few fixed verbs, just as labgate does for device keys. The
+  agent then never holds the token, and a compromise of one gateway doesn't reach the other's keys.
+
+You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP address works too.
+
 ## Related projects
 
-- [pvebreakglass](https://github.com/sethkor/pvebreakglass): break-glass root for Proxmox VE nodes. A 6-digit
-  code gets a root SSH certificate that works for one hour, from one address, and every use is announced. It is the
-  short-lived root part of labgate's planned ops gateway, published on its own.
 - [pvebakery](https://github.com/sethkor/pvebakery): an image pipeline for Proxmox VE, to build and refresh the
   gateway's guest from a recipe instead of patching it in place. Its
   [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate) is a starting point.

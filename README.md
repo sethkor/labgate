@@ -47,49 +47,6 @@ A compromised agent can still make the calls its role allows (that's the point),
 can't make calls outside its role, and can't write without you seeing it. The details, and what labgate does
 *not* protect against: [docs/threat-model.md](docs/threat-model.md).
 
-## Try it in 10 minutes (Docker: try-only)
-
-> **Try-only.** Whoever can run `docker` on a machine can read the keys inside its containers, and a container
-> usually runs next to the agent: the very thing labgate exists to avoid. Use this to see how it behaves, then
-> [install it properly](#install).
-
-```sh
-git clone https://github.com/sethkor/labgate && cd labgate
-docker build -f packaging/docker/Dockerfile -t labgate-try .
-
-# Two throwaway keys for the try (from= is optional in the try container only): an agent key for calls, as a
-# real agent's, and an admin key for setkey
-ssh-keygen -t ed25519 -N '' -f ./try-agent
-ssh-keygen -t ed25519 -N '' -f ./try-admin
-{ printf 'restrict,command="/usr/local/bin/labgate-ssh agent" %s\n' "$(cut -d' ' -f1,2 try-agent.pub)"
-  printf 'restrict,pty,command="/usr/local/bin/labgate-ssh admin" %s\n' "$(cut -d' ' -f1,2 try-admin.pub)"; } > try-keys
-
-# Your console's address: the example config's unifi-network target, read-only
-sed 's|https://unifi.home.arpa|https://<your console>|' packaging/config/labgate.yaml.example > try.yaml
-
-docker run --rm -d --name labgate-try -p 127.0.0.1:2222:22 \
-  -v "$PWD/try-keys:/run/labgate/authorized_keys:ro" -v "$PWD/try.yaml:/run/labgate/labgate.yaml:ro" labgate-try
-
-ssh -i try-agent -p 2222 labgate@127.0.0.1 help           # what this role may run here (help --json: machine-readable)
-ssh -t -i try-admin -p 2222 labgate@127.0.0.1 setkey UNIFI_NETWORK_API_KEY   # paste a UniFi API key when it asks
-ssh -i try-agent -p 2222 labgate@127.0.0.1 unifi-network GET /proxy/network/integration/v1/sites --jq '.data[].name'
-
-docker rm -f labgate-try && rm -f try-agent* try-admin* try-keys try.yaml   # the key went with the container
-```
-
-Things to know while trying it:
-
-- **Use the `agent` key for calls**, as a real agent would. The example config gives it no `writes:`, so any write
-  it tries is refused.
-- **The `admin` key (with `pty`) is for `setkey`.** `writes:` doesn't limit admin keys, so a write made with it is
-  sent.
-- **The console's address** can be a DNS name or an IP address (`https://192.0.2.1`). With an IP address its
-  certificate won't match, so calls are refused. For the try only, `setkey UNIFI_NETWORK_TLS_INSECURE` with the
-  value `1` skips the check (still encrypted; `check` warns). The proper fix:
-  [docs/names-and-certificates.md](docs/names-and-certificates.md).
-- **The try container is cut down:** it posts nothing (`notify: none`), runs no timers and accepts keys from any
-  address.
-
 ## Install
 
 All paths run the same [`install.sh`](install.sh) on a dedicated Debian 12 or 13 machine, from a **pinned
@@ -99,12 +56,18 @@ release**: a version tag and the tarball's sha256 from the [releases page](https
 | Path | For | How |
 |---|---|---|
 | **Proxmox LXC** (recommended) | Proxmox VE users | On a node, as root: `packaging/proxmox/create-lxc.sh --keys ./authorized_keys --version vX.Y.Z --sha256 <sha256>`: an unprivileged Debian container, 1 core, 256 MB, then `install.sh` inside it |
-| **Image built by pvebakery** | Proxmox VE users who rebuild guests rather than patch them | pvebakery's [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate): a container image built from a pinned release with `install.sh`, your keys supplied at launch, the device keys kept on a data volume across refreshes. An example to adapt; it hasn't been run on a real node yet |
+| **Proxmox LXC image built by pvebakery** | Proxmox VE users who rebuild guests rather than patch them | pvebakery's [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate): a container image built from a pinned release with `install.sh`, your keys supplied at launch, the device keys kept on a data volume across refreshes. An example to adapt; it hasn't been run on a real node yet |
 | **VM through cloud-init** | Any hypervisor or cloud with Debian cloud images | [`packaging/cloud-init/user-data.yaml`](packaging/cloud-init/user-data.yaml): fill in the version, sha256 and keys |
 | **install.sh** | A Debian 12/13 machine you've set aside for it | `sudo ./install.sh --keys ./authorized_keys` from the unpacked release (`--dry-run` first shows what it changes; it needs python3-yaml to read `labgate.yaml`, so `apt-get install python3-yaml` first on a fresh machine) |
-| Docker | Trying it only | [Above](#try-it-in-10-minutes-docker-try-only) |
+| Docker | Trying it only | [Below](#try-it-in-10-minutes-docker-try-only) |
 
-Then:
+**On Proxmox VE**, `create-lxc.sh` makes the container once, and you upgrade it in place with each release's
+`install.sh`. To rebuild it from a recipe instead, tested before it ships and refreshed on the same identity, use
+[pvebakery](https://github.com/sethkor/pvebakery), an image pipeline for Proxmox VE, starting from its
+[labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate) (an example to adapt, not yet run
+on a real node).
+
+Then, whichever path you took (with pvebakery, its example's README says where the keys and secrets go):
 
 1. **Keys:** one per caller, each with a role and `from=` the caller's own address. `install.sh` accepts
    addresses and networks only, no host names or patterns (`*`, `?`), and refuses a key with no `from=` or a very
@@ -143,6 +106,49 @@ curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/labgate-v$v.t
 gh attestation verify labgate-v$v.tar.gz --bundle labgate-v$v.tar.gz.sigstore.json -R sethkor/labgate \
   --signer-workflow sethkor/labgate/.github/workflows/release.yml --source-ref refs/heads/main
 ```
+
+## Try it in 10 minutes (Docker: try-only)
+
+> **Try-only.** Whoever can run `docker` on a machine can read the keys inside its containers, and a container
+> usually runs next to the agent: the very thing labgate exists to avoid. Use this to see how it behaves; for real
+> use, [install it](#install) as above.
+
+```sh
+git clone https://github.com/sethkor/labgate && cd labgate
+docker build -f packaging/docker/Dockerfile -t labgate-try .
+
+# Two throwaway keys for the try (from= is optional in the try container only): an agent key for calls, as a
+# real agent's, and an admin key for setkey
+ssh-keygen -t ed25519 -N '' -f ./try-agent
+ssh-keygen -t ed25519 -N '' -f ./try-admin
+{ printf 'restrict,command="/usr/local/bin/labgate-ssh agent" %s\n' "$(cut -d' ' -f1,2 try-agent.pub)"
+  printf 'restrict,pty,command="/usr/local/bin/labgate-ssh admin" %s\n' "$(cut -d' ' -f1,2 try-admin.pub)"; } > try-keys
+
+# Your console's address: the example config's unifi-network target, read-only
+sed 's|https://unifi.home.arpa|https://<your console>|' packaging/config/labgate.yaml.example > try.yaml
+
+docker run --rm -d --name labgate-try -p 127.0.0.1:2222:22 \
+  -v "$PWD/try-keys:/run/labgate/authorized_keys:ro" -v "$PWD/try.yaml:/run/labgate/labgate.yaml:ro" labgate-try
+
+ssh -i try-agent -p 2222 labgate@127.0.0.1 help           # what this role may run here (help --json: machine-readable)
+ssh -t -i try-admin -p 2222 labgate@127.0.0.1 setkey UNIFI_NETWORK_API_KEY   # paste a UniFi API key when it asks
+ssh -i try-agent -p 2222 labgate@127.0.0.1 unifi-network GET /proxy/network/integration/v1/sites --jq '.data[].name'
+
+docker rm -f labgate-try && rm -f try-agent* try-admin* try-keys try.yaml   # the key went with the container
+```
+
+Things to know while trying it:
+
+- **Use the `agent` key for calls**, as a real agent would. The example config gives it no `writes:`, so any write
+  it tries is refused.
+- **The `admin` key (with `pty`) is for `setkey`.** `writes:` doesn't limit admin keys, so a write made with it is
+  sent.
+- **The console's address** can be a DNS name or an IP address (`https://192.0.2.1`). With an IP address its
+  certificate won't match, so calls are refused. For the try only, `setkey UNIFI_NETWORK_TLS_INSECURE` with the
+  value `1` skips the check (still encrypted; `check` warns). The proper fix:
+  [docs/names-and-certificates.md](docs/names-and-certificates.md).
+- **The try container is cut down:** it posts nothing (`notify: none`), runs no timers and accepts keys from any
+  address.
 
 ## Related projects
 

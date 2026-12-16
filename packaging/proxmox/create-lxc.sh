@@ -88,7 +88,10 @@ if [[ -z $VMID ]]; then
   if (( DRY_RUN )) && ! command -v pvesh >/dev/null; then VMID=900; else VMID=$(pvesh get /cluster/nextid); fi
 fi
 [[ $VMID =~ ^[1-9][0-9]{2,8}$ ]] || die "--vmid must be a guest ID (100 or more)"
-if (( ! DRY_RUN )) && pct status "$VMID" >/dev/null 2>&1; then die "guest $VMID already exists: pick another --vmid"; fi
+# Free anywhere in the cluster (a VM's ID too, or another node's guest): /cluster/nextid with a vmid says
+if (( ! DRY_RUN )) && ! pvesh get /cluster/nextid --vmid "$VMID" >/dev/null; then
+  die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say, above): pick another --vmid"
+fi
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 

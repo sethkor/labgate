@@ -92,7 +92,7 @@ def _q(v):
 
 def render(answers):
     """labgate.yaml's text from init's answers ({name, caller_role, notify, webhook_file, targets: [{name, type, url,
-    site, writes}]})."""
+    site, cert_sha256, writes}]}). Also the guided installer's (packaging/proxmox/labgate-install.sh)."""
     lines = [f"# labgate.yaml, written by `{gateway.PROG} init`. Read-only (0444): to change",
              "# it, copy it, edit the copy and put it in place as root. Keys never go here: they stay in",
              "# secrets.env or a secret source.",
@@ -110,6 +110,8 @@ def render(answers):
             lines.append(f"    url: {url}")
             if t.get("site"):
                 lines.append(f"    site: {_q(t['site'])}")
+            if t.get("cert_sha256"):
+                lines.append(f"    cert_sha256: {_q(t['cert_sha256'])}")
             if t["writes"] == "open":
                 lines.append("    writes: open   # any write, audited (and posted first with a notifier)")
             else:
@@ -231,6 +233,9 @@ def _questions(ask):
         t = {"name": n, "type": typ, "url": _ask(ask, f"{n}'s URL", _urls(config.TYPES[typ]["url_list"]))}
         if "site" in config.TYPES[typ]["keys"]:
             t["site"] = _ask(ask, f"{n}'s site", _matching(config.SITE, "letters, digits, _ and -"), "default")
+        if "cert_sha256" in config.TYPES[typ]["keys"]:   # unifi-access: without its pin every connection is refused
+            t["cert_sha256"] = _ask(ask, f"{n}'s certificate SHA-256 (openssl x509 -noout -fingerprint -sha256)",
+                                    _matching(config.CERT_SHA256, "64 hex digits, or 32 colon-separated pairs"))
         t["writes"] = _ask(ask, f"{n}'s writes (absent: read-only; open: any write)", _choice(WRITES_CHOICES),
                            "absent")
         try:   # the file so far, with this target, as the gateway would load it (key slots, clashes): else ask again

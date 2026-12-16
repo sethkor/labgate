@@ -151,6 +151,16 @@ st = os.lstat(other) if os.path.exists(other) else None
 check("init --out: a gateway with no targets and notify: none, 0444",
       rc == 0 and st is not None and stat.S_IMODE(st.st_mode) == 0o444
       and "notify: none" in open(other).read(), (rc, shown, err))
+access = os.path.join(T, "access.yaml")
+pin = ":".join(["AB"] * 32)
+rc, shown, err = init_pty(ig, ["gw5", "", "none", "door", "unifi-access", "https://access.example:12445",
+                               "not-a-pin", pin, "", ""], "--out", access)
+try:
+    door = config.load(access, os.getuid(), later=True).targets["door"]
+    check("init: unifi-access asks its certificate pin (a bad one asked again) and writes it",
+          rc == 0 and "64 hex digits" in err and door.cert_sha256 == "ab" * 32, (rc, err, door.cert_sha256))
+except (config.ConfigError, KeyError) as e:
+    check("init: unifi-access asks its certificate pin (a bad one asked again) and writes it", False, (rc, err, e))
 check("init: no temporary file left", not any(".init-" in f for f in os.listdir(T) + os.listdir(ig.dir)),
       os.listdir(T))
 rc, out, err, audit = ig.run("init", "--out", other, "extra", env=LOCAL)

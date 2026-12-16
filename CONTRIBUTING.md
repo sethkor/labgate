@@ -63,10 +63,12 @@ rest. A tag push on its own releases nothing.
 3. **Actions → Release → Run workflow**, branch `main`, version `vX.Y.Z`. The workflow refuses unless you started
    it, on `main`, and `tools/verify-release-tag.sh` passes (vX.Y.Z, matching `VERSION`, signed by an allowed key,
    with a summary, on `main`'s first-parent history) with the tag on the commit the run is for. Then it runs the CI
-   checks again on that commit and publishes the tarball (without CI, tests or the dev tooling), `SHA256SUMS`, and a
-   build provenance attestation of the tarball, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json` (README.md,
-   "Install", says how to check both), with release notes that start with the tag's summary. If `main` moved
-   between the tag and the run, it refuses: tag the new head with a new version.
+   checks again on that commit and publishes the tarball (without CI, tests or the dev tooling), the guided installer
+   `labgate-install.sh` with the version and the tarball's sha256 built in (`tools/pin-installer.sh`), `SHA256SUMS`
+   of both, and a build provenance attestation of both, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json` (README.md,
+   "Install", says how to check the tarball, and the release notes how to fetch and check the installer), with release
+   notes that start with the tag's summary. If `main` moved between the tag and the run, it refuses: tag the new head
+   with a new version.
 
 Fix a mistake with a new version, not by editing the release: with the repository's immutable releases setting on
 (it should be), a published release can't be changed at all. Because a release is a Run workflow on `main`, its

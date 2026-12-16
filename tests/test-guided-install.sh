@@ -1,0 +1,349 @@
+#!/usr/bin/env bash
+# The guided installer (packaging/proxmox/labgate-install.sh), with no Proxmox VE: stub pct, pvesh, pvesm and pveam on
+# PATH, and a fake container root. The stub pct logs every call, copies what's pushed into the fake root, runs what
+# the installer runs in the container there (the gateway's own Python, from the release tarball built here), and
+# stands in for install.sh (copies the code, the config and the webhook into place). Checked: the authorized_keys
+# written (restrict, forced command, pty only for admin, from= addresses only, a DNS name looked up), the container
+# create-lxc.sh makes, the labgate.yaml init's render writes, the device key stored as setkey stores it (and never on
+# a command line), the finish (ssh command, Host gw block, first read), a generated agent key shown once and not kept,
+# unifi-access's port and pin, the certificate override, the interactive questions on a pty (each answer read, a
+# bad one asked again, the key typed hidden), the dry run (nothing made), the release pin
+# (tools/pin-installer.sh), and refusals of bad answers before anything is made: a pattern or an unknown name as an
+# address, a too-wide network, a wrong sha256, a release from before the installer, a private key, the admin key the
+# agent's, http://, an unknown type, a reserved name, no key file. Needs root (CI's Debian container), python3-yaml, openssh-client.
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo=$(dirname "$here")
+inst=$repo/packaging/proxmox/labgate-install.sh
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+fails=0
+pass() { echo "ok: $1"; }
+fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
+expect() { if eval "$2"; then pass "$1"; else fail "$1"; [[ -z ${3:-} ]] || sed 's/^/    /' "$3" | tail -40; fi; }
+
+if [[ $(id -u) != 0 ]]; then echo "skipped: needs root (CI's Debian container)"; exit 0; fi
+
+# A release tarball of this tree, as release.yml's (no .git, no tests)
+ver=v9.9.9
+mkdir -p "$T/pkg/labgate-$ver"
+(cd "$repo" && tar --exclude=.git --exclude=./tests -cf - .) | tar -xf - -C "$T/pkg/labgate-$ver"
+tar -czf "$T/labgate-$ver.tar.gz" -C "$T/pkg" "labgate-$ver"
+sha=$(sha256sum "$T/labgate-$ver.tar.gz" | cut -d' ' -f1)
+# And one like a release from before the installer: no keys.store
+mkdir -p "$T/old/labgate-v0.1.0"; cp -a "$T/pkg/labgate-$ver/." "$T/old/labgate-v0.1.0"
+sed -i 's/^def store(/def _not_store(/' "$T/old/labgate-v0.1.0/lib/labgate/keys.py"
+tar -czf "$T/labgate-v0.1.0.tar.gz" -C "$T/old" labgate-v0.1.0
+
+ssh-keygen -q -t ed25519 -N "" -C agent -f "$T/agent" </dev/null
+ssh-keygen -q -t ed25519 -N "" -C admin -f "$T/admin" </dev/null
+apub=$(cut -d' ' -f1,2 "$T/agent.pub")
+dpub=$(cut -d' ' -f1,2 "$T/admin.pub")
+printf 'test-api-key-1234\n' > "$T/devkey"
+printf 'https://hooks.slack.com/services/T000/B000/XXXX\n' > "$T/webhook"
+
+# --- Stubs ---------------------------------------------------------------------------------------------------------
+B=$T/bin; mkdir -p "$B"
+export STUB_ROOT=$T/ct STUB_LOG=$T/pct.log
+cat > "$B/pvesh" <<'EOF'
+#!/usr/bin/env bash
+echo "pvesh $*" >> "$STUB_LOG"
+[[ $* == "get /cluster/nextid" ]] && echo 123
+[[ $* == "get /cluster/resources --type vm --output-format json" ]] && echo "${STUB_RESOURCES:-[]}"
+if [[ $* == "get /cluster/nextid --vmid "* ]]; then
+  id=${!#}
+  [[ " ${STUB_TAKEN:-} " != *" $id "* ]] || { echo "VM $id already exists" >&2; exit 1; }
+  echo "$id"
+fi
+EOF
+cat > "$B/pvesm" <<'EOF'
+#!/usr/bin/env bash
+echo "pvesm $*" >> "$STUB_LOG"
+printf 'Name Type Status Total Used Available %%\nlocal-zfs zfspool active 1 1 1 1%%\n'
+EOF
+cat > "$B/pveam" <<'EOF'
+#!/usr/bin/env bash
+echo "pveam $*" >> "$STUB_LOG"
+case $1 in
+  available) echo "system          debian-13-standard_13.1-2_$(dpkg --print-architecture).tar.zst" ;;
+  list) echo "NAME SIZE" ;;
+esac
+exit 0
+EOF
+cat > "$B/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "curl $*" >> "$STUB_LOG"; exit 1
+EOF
+cat > "$B/pct" <<'EOF'
+#!/usr/bin/env bash
+# pct, faked: the container is $STUB_ROOT
+R=$STUB_ROOT
+echo "pct $*" >> "$STUB_LOG"   # plain words (the checks grep them), one call a line but the helper's code
+rw() {  # the container's paths the installer uses, in the fake root
+  case $1 in
+    /etc/labgate/lib|/etc/labgate/labgate-api|/root/*) echo "$R$1" ;;
+    HOME=/var/lib/labgate) echo "HOME=$R/var/lib/labgate" ;;
+    *) echo "$1" ;;
+  esac
+}
+case $1 in
+  status) exit 2 ;;
+  create|start) exit 0 ;;
+  push) mkdir -p "$(dirname "$R$4")"; cp "$3" "$R$4"; exit 0 ;;
+  exec) shift 3 ;;   # exec <vmid> --
+  *) exit 0 ;;
+esac
+case $1 in
+  getent) exit 0 ;;
+  hostname) echo "192.0.2.50 "; exit 0 ;;
+  ssh-keygen) echo "256 SHA256:stubhostkey root@labgate (ED25519)"; exit 0 ;;
+  rm) exit 0 ;;   # kept, to be checked
+  sh) exec sh -c "${3//\/root\//$R/root/}" ;;
+  */install.sh)   # install.sh, faked: the code, the config and the webhook into place
+    shift; src=$R/root/labgate-src; d=$R/etc/labgate
+    mkdir -p "$d/lib"; rm -rf "$d/lib/labgate"; cp -R "$src/lib/labgate" "$d/lib/"; install -m 0755 "$src/labgate-api" "$d/"
+    [[ -e $d/labgate.yaml ]] || install -m 0644 "$src/packaging/config/labgate.yaml.example" "$d/labgate.yaml"
+    while [[ $# -gt 0 ]]; do
+      case $1 in
+        --config) install -m 0644 "$(rw "$2")" "$d/labgate.yaml" ;;
+        --slack-webhook) install -m 0640 "$(rw "$2")" "$d/slack-webhook" ;;
+      esac
+      shift 2
+    done
+    exit 0 ;;
+esac
+[[ $1 == setsid ]] && shift 2               # setsid -w
+[[ $1 == runuser ]] && shift 3              # runuser -u labgate --
+args=(); for a in "$@"; do args+=("$(rw "$a")"); done
+exec "${args[@]}"
+EOF
+chmod +x "$B"/*
+export PATH=$B:$PATH
+
+fresh() { rm -rf "$STUB_ROOT" "$STUB_LOG"; mkdir -p "$STUB_ROOT/root"; : > "$STUB_LOG"; }
+
+# on_pty ANSWERS-FILE CMD...: CMD on a terminal (a pty), each line of ANSWERS-FILE typed once the terminal shows a
+# question (output ending ": "); what it showed (\r\n as \n), then "EXIT <code>" and "UNUSED <answers not asked
+# for>". Gives up after 120 s quiet, killing it (EXIT timeout).
+cat > "$T/pty.py" <<'PY'
+import os, pty, select, signal, sys
+answers = [a for a in open(sys.argv[1]).read().split("\n")][:-1]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+out, since = b"", b""
+while True:
+    r, _, _ = select.select([fd], [], [], 120)
+    if not r:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        sys.stdout.write(out.decode(errors="replace").replace("\r\n", "\n") + "\nEXIT timeout\n")
+        sys.exit(0)
+    try:
+        b = os.read(fd, 4096)
+    except OSError:
+        break
+    if not b:
+        break
+    out += b
+    since += b
+    if answers and since.endswith(b": "):
+        os.write(fd, (answers.pop(0) + "\n").encode())
+        since = b""
+_, status = os.waitpid(pid, 0)
+sys.stdout.write(out.decode(errors="replace").replace("\r\n", "\n"))
+print(f"\nEXIT {os.waitstatus_to_exitcode(status)}\nUNUSED {len(answers)}")
+PY
+on_pty() { local a=$1; shift; python3 -I "$T/pty.py" "$a" "$@"; }
+base=(--non-interactive --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha")
+w=/usr/local/bin/labgate-ssh
+
+# --- A full run: unifi-network, agent and admin keys -----------------------------------------------------------------
+fresh
+bash "$inst" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \
+  --admin-key "$T/admin.pub" --admin-address 198.51.100.7 \
+  --device-type unifi-network --device-url https://127.0.0.1:1 --device-key-file "$T/devkey" --device-tls-insecure \
+  > "$T/out" 2>&1
+rc=$?
+expect "full run: installed, the check not passed (no device), exit 3" "[[ $rc == 3 ]]" "$T/out"
+printf '%s\n' "# labgate: written by labgate-install.sh. Who may call the gateway, and as which role." \
+  "restrict,from=\"192.0.2.10\",command=\"$w agent\" $apub agent" \
+  "restrict,pty,from=\"198.51.100.7\",command=\"$w admin\" $dpub admin" > "$T/want-keys"
+expect "authorized_keys pushed as written: restrict, forced command, from=, pty for admin only" \
+  "cmp -s '$T/want-keys' '$STUB_ROOT/root/labgate-keys'" "$STUB_ROOT/root/labgate-keys"
+expect "create-lxc.sh made container 123 on the default storage, DHCP on vmbr0, 1 core, 256 MB" \
+  "grep -q '^pct create 123 .*--cores 1 --memory 256 .*--rootfs local-zfs:2 --net0 name=eth0,bridge=vmbr0,ip=dhcp,firewall=1' '$STUB_LOG'" "$STUB_LOG"
+y=$STUB_ROOT/etc/labgate/labgate.yaml
+expect "labgate.yaml from init's render: the target, its URL and site, read-only, no notifier" \
+  "grep -q '^  unifi-network:' '$y' && grep -q 'type: \"unifi-network\"' '$y' && grep -q 'url: \"https://127.0.0.1:1\"' '$y' && grep -q 'site: \"default\"' '$y' && grep -q '^notify: none' '$y' && grep -q 'name: \"labgate\"' '$y' && ! grep -q '^ *writes:' '$y'" "$y"
+expect "labgate.yaml loads as the gateway's" \
+  "python3 -I -c 'import sys; sys.path.insert(0, \"$repo/lib\"); from labgate import config; config.parse(open(\"$y\").read(), \"$y\", later=True)'"
+expect "installed with install.sh --config" "grep -q '^pct exec 123 -- /root/labgate-src/install.sh --config /root/labgate-guided.yaml\$' '$STUB_LOG'" "$STUB_LOG"
+s=$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env
+expect "the device key stored as setkey stores it (secrets.env, 0600)" \
+  "grep -qx 'UNIFI_NETWORK_API_KEY=test-api-key-1234' '$s' && [[ \$(stat -c %a '$s') == 600 ]]"
+expect "--device-tls-insecure stored as its override" "grep -qx 'UNIFI_NETWORK_TLS_INSECURE=1' '$s'"
+expect "the device key never on a command line" "! grep -q test-api-key-1234 '$STUB_LOG' && ! grep -q test-api-key-1234 '$T/out'"
+expect "check ran in the container as the gateway user" "grep -q 'runuser -u labgate -- env -i HOME=/var/lib/labgate .*/etc/labgate/labgate-api check' '$STUB_LOG'" "$STUB_LOG"
+expect "the finish: Host gw block, the first read, the admin alias, the host key" \
+  "grep -qx 'Host gw' '$T/out' && grep -qx '  HostName 192.0.2.50' '$T/out' && grep -qx '  User labgate' '$T/out' && grep -q \"ssh gw unifi-network GET /proxy/network/integration/v1/sites --jq '.data\\[\\].name'\" '$T/out' && grep -qx 'Host gw-admin' '$T/out' && grep -q 'SHA256:stubhostkey' '$T/out'" "$T/out"
+
+# --- proxmox-ve, a DNS name for the agent, a generated agent key, Slack, no admin key --------------------------------
+# On a terminal: a generated private key is shown only on one
+fresh
+echo > "$T/enter"
+# (and the cluster's guest list unreadable: the same-name check is skipped, said)
+STUB_RESOURCES='not json' on_pty "$T/enter" bash "$inst" "${base[@]}" --agent-address localhost --generate-agent-key \
+  --no-admin-key --vmid 456 --ip 192.0.2.60/24 --gw 192.0.2.1 --vlan 20 --device-type proxmox-ve --device-name pve \
+  --device-address 127.0.0.1 --device-token-id 'labgate@pve!gw' --device-key-file "$T/devkey" --slack-webhook "$T/webhook" > "$T/out" 2>&1
+expect "second run: exit 3" "grep -qx 'EXIT 3' '$T/out'" "$T/out"
+expect "the generated key: it waits for Enter before making the container" \
+  "grep -qx 'UNUSED 0' '$T/out' && grep -q 'Saved it? Press Enter to make the container' '$T/out'" "$T/out"
+expect "an unreadable guest list: a warning, and the run goes on" \
+  "grep -q \"couldn't list the cluster's guests, so an earlier run's container wasn't looked for\" '$T/out'" "$T/out"
+k=$STUB_ROOT/root/labgate-keys
+expect "a DNS name is looked up: from= has its addresses, not the name" \
+  "grep -q 'restrict,from=\"[^\"]*127.0.0.1' '$k' && ! grep -q localhost '$k' && grep -q 'localhost is .*127.0.0.1' '$T/out'" "$T/out"
+expect "the generated agent key: in the keys file, its private key shown once, nothing kept" \
+  "[[ \$(grep -c 'BEGIN OPENSSH PRIVATE KEY' '$T/out') == 1 ]] && [[ \$(grep -c 'command=\"$w agent\" ssh-ed25519 ' '$k') == 1 ]] && ! compgen -G '/dev/shm/labgate-key.*' >/dev/null" "$T/out"
+expect "no admin key line" "! grep -q 'labgate-ssh admin' '$k'"
+expect "fixed address, gateway and VLAN passed to the container" \
+  "grep -q '^pct create 456 .*--net0 name=eth0,bridge=vmbr0,ip=192.0.2.60/24,firewall=1,gw=192.0.2.1,tag=20' '$STUB_LOG'" "$STUB_LOG"
+y=$STUB_ROOT/etc/labgate/labgate.yaml
+expect "proxmox-ve's URL with its port, Slack through the installed webhook" \
+  "grep -q 'url: \"https://127.0.0.1:8006\"' '$y' && grep -q 'webhook_file: \"/etc/labgate/slack-webhook\"' '$y' && cmp -s '$T/webhook' '$STUB_ROOT/etc/labgate/slack-webhook'" "$y"
+s=$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env
+expect "the token ID and secret stored" "grep -qx 'PVE_TOKEN_ID=labgate@pve!gw' '$s' && grep -qx 'PVE_TOKEN_SECRET=test-api-key-1234' '$s'"
+expect "proxmox-ve's first read" "grep -q 'ssh gw pve GET /version' '$T/out' && ! grep -qx 'Host gw-admin' '$T/out'" "$T/out"
+
+# --- unifi-access: its API's port and its certificate pin ------------------------------------------------------------
+fresh
+bash "$inst" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key \
+  --device-type unifi-access --device-name door --device-address 127.0.0.1 \
+  --device-cert-sha256 "sha256 Fingerprint=$(printf 'AB:%.0s' {1..31})AB" --device-key-file "$T/devkey" > "$T/out" 2>&1
+y=$STUB_ROOT/etc/labgate/labgate.yaml
+expect "unifi-access: port 12445, the pin as openssl prints it, the token stored" \
+  "grep -q 'url: \"https://127.0.0.1:12445\"' '$y' && grep -q 'cert_sha256: \"AB:' '$y' && grep -qx 'DOOR_TOKEN=test-api-key-1234' '$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env'" "$T/out"
+
+# --- Refused before anything is made ---------------------------------------------------------------------------------
+refused() {  # refused <message (grep -E)> <name> <installer args...>
+  local msg=$1 name=$2; shift 2
+  fresh
+  if bash "$inst" "$@" > "$T/out" 2>&1; then
+    fail "$name: accepted"; tail -20 "$T/out"
+  elif ! grep -qE -e "$msg" "$T/out"; then
+    fail "$name: refused, but not with /$msg/"; tail -20 "$T/out"
+  elif grep -qE '^pct (create|exec|push)' "$STUB_LOG"; then
+    fail "$name: refused, but after touching a container"
+  else
+    pass "$name"
+  fi
+}
+good=(--agent-key "$T/agent.pub" --no-admin-key --device-type unifi-network --device-url https://192.0.2.1
+      --device-key-file "$T/devkey")
+refused "isn't an IP address, a network or a DNS name" "a pattern as the agent's address" "${base[@]}" "${good[@]}" --agent-address '192.0.2.*'
+refused "can't find agent.invalid's address" "a name that doesn't resolve" "${base[@]}" "${good[@]}" --agent-address agent.invalid
+refused "wider than a /8" "a too-wide network (install.sh's own check)" "${base[@]}" "${good[@]}" --agent-address 198.51.100.0/7
+refused "isn't an IP address" "an address out of range" "${base[@]}" "${good[@]}" --agent-address 192.0.2.300
+refused "a release from before this installer" "a release too old for it" --non-interactive \
+  --tarball "$T/labgate-v0.1.0.tar.gz" --agent-address 192.0.2.10 "${good[@]}"
+refused "its sha256 is [0-9a-f]{64}, not 0{64}" "a wrong sha256" --non-interactive --tarball "$T/labgate-$ver.tar.gz" \
+  --sha256 "$(printf '0%.0s' {1..64})" --agent-address 192.0.2.10 "${good[@]}"
+refused "must be 64 lower-case hex" "a malformed sha256" --non-interactive --version "$ver" --sha256 xyz \
+  --agent-address 192.0.2.10 "${good[@]}"
+refused "is a private key" "a private key as the agent's" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent" \
+  --no-admin-key --device-type unifi-network --device-url https://192.0.2.1 --device-key-file "$T/devkey"
+refused "the admin key is the agent's key" "the admin key the agent's" "${base[@]}" --agent-address 192.0.2.10 \
+  --agent-key "$T/agent.pub" --admin-key "$T/agent.pub" --admin-address 192.0.2.20 --device-type unifi-network \
+  --device-url https://192.0.2.1 --device-key-file "$T/devkey"
+refused "--admin-key FILE and --admin-address ADDR, or --no-admin-key" "no admin answer" "${base[@]}" \
+  --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --device-type unifi-network --device-url https://192.0.2.1 \
+  --device-key-file "$T/devkey"
+refused "--no-admin-key or --admin-key/--admin-address, not both" "an admin key and --no-admin-key" "${base[@]}" \
+  "${good[@]}" --agent-address 192.0.2.10 --admin-key "$T/admin.pub"
+refused "--no-admin-key or --admin-key/--admin-address, not both" "an admin address and --no-admin-key" \
+  "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --admin-address 192.0.2.20
+refused "HTTPS only" "http:// for the device" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \
+  --no-admin-key --device-type unifi-network --device-address http://192.0.2.1 --device-key-file "$T/devkey"
+refused "one of: unifi-network" "an unknown type" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \
+  --no-admin-key --device-type router --device-url https://192.0.2.1 --device-key-file "$T/devkey"
+refused "labgate-api's own words" "a reserved target name" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 \
+  --device-name check
+refused "never on the command line" "no key file" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \
+  --no-admin-key --device-type unifi-network --device-url https://192.0.2.1
+refused "shows the private key on the terminal" "a generated key with no terminal to show it on" "${base[@]}" \
+  --agent-address 192.0.2.10 --generate-agent-key --no-admin-key --device-type unifi-network \
+  --device-url https://192.0.2.1 --device-key-file "$T/devkey"
+STUB_TAKEN=777 refused "ID 777 is already used by a guest in this cluster" "a container ID taken (by any guest)" \
+  "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --vmid 777
+refused "a fixed --ip needs --gw" "a fixed address without its router" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --ip 192.0.2.60/24
+refused "only for unifi-access|for unifi-access only" "a certificate pin for another type" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --device-cert-sha256 "$(printf 'ab%.0s' {1..32})"
+refused "doesn't apply to home-assistant" "the certificate override for a type without one" "${base[@]}" \
+  --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key --device-type home-assistant \
+  --device-address 192.0.2.30 --device-key-file "$T/devkey" --device-tls-insecure
+refused "can't read $T/no-such-webhook" "an unreadable Slack webhook file (never quietly no Slack)" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --slack-webhook "$T/no-such-webhook"
+refused "a name the gateway keeps for something else" "a device name whose key would hold SLACK" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --device-name slack-x
+refused "for proxmox-ve and proxmox-backup only" "a token ID for another type" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --device-token-id 'labgate@pve!gw'
+STUB_RESOURCES='[{"vmid":105,"type":"qemu","name":"other","node":"pve-b"},{"vmid":789,"type":"lxc","name":"labgate","node":"pve-b"}]' \
+  refused "container 789 on node pve-b is already called labgate" \
+  "a gateway container left by an earlier run" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10
+refused "no terminal to ask on" "interactive without a terminal" --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" </dev/null
+
+# --- A dry run: what would be done, nothing made ---------------------------------------------------------------------
+fresh
+bash "$inst" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --dry-run > "$T/out" 2>&1
+rc=$?
+expect "dry run: exit 0, create-lxc.sh's commands shown, no container touched" \
+  "[[ $rc == 0 ]] && grep -q '^+ pct create 123 ' '$T/out' && ! grep -qE '^pct (create|exec|push)' '$STUB_LOG'" "$T/out"
+
+# --- Interactive: the questions on a terminal, a bad answer asked again, each answer read ---------------------------
+fresh
+printf '%s\n' '192.0.2.*' 192.0.2.10 make n home-assistant '' 192.0.2.30 https://192.0.2.31:8123 hidden-secret-5678 '' \
+  > "$T/answers"
+on_pty "$T/answers" bash "$inst" --dry-run --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" \
+  --admin-key "$T/admin.pub" --admin-address 198.51.100.7 > "$T/out" 2>&1
+expect "interactive: every answer asked for, a bad address asked again, a changed URL kept, the dry run shown" \
+  "grep -qx 'EXIT 0' '$T/out' && grep -qx 'UNUSED 0' '$T/out' && grep -q \"isn't an IP address, a network or a DNS name\" '$T/out' && grep -q 'home-assistant (home-assistant) at https://192.0.2.31:8123' '$T/out' && grep -q 'restrict,from=\"192.0.2.10\"' '$T/out' && grep -q \"would make the agent's key pair\" '$T/out' && grep -q 'Slack: none' '$T/out' && grep -q 'HOME_ASSISTANT_TOKEN' '$T/out'" "$T/out"
+expect "interactive: the key typed is hidden" "! grep -q hidden-secret-5678 '$T/out'" "$T/out"
+
+# --- The release's pin -----------------------------------------------------------------------------------------------
+pinned=$T/labgate-install.sh
+bash "$repo/tools/pin-installer.sh" "$ver" "$sha" "$inst" "$pinned" > "$T/out" 2>&1
+expect "pin-installer.sh builds the version and sha256 in" \
+  "grep -qx 'PINNED_VERSION=\"$ver\"' '$pinned' && grep -qx 'PINNED_SHA256=\"$sha\"' '$pinned'" "$T/out"
+expect "pin-installer.sh refuses an already pinned file, a bad tag and a bad sha256" \
+  "! bash '$repo/tools/pin-installer.sh' '$ver' '$sha' '$pinned' '$T/x' 2>/dev/null && ! bash '$repo/tools/pin-installer.sh' 9.9 '$sha' '$inst' '$T/x' 2>/dev/null && ! bash '$repo/tools/pin-installer.sh' '$ver' abc '$inst' '$T/x' 2>/dev/null"
+fresh
+bash "$pinned" --non-interactive --dry-run "${good[@]}" --agent-address 192.0.2.10 > "$T/out" 2>&1
+expect "the pinned installer downloads its own release, unasked" \
+  "grep -q 'releases/download/$ver/labgate-$ver.tar.gz' '$T/out' && grep -q '$sha' '$T/out'" "$T/out"
+fresh
+bash "$pinned" --non-interactive --dry-run --version v9.9.8 "${good[@]}" --agent-address 192.0.2.10 > "$T/out" 2>&1
+fresh
+bash "$pinned" --non-interactive --dry-run --tarball "$T/labgate-$ver.tar.gz" "${good[@]}" --agent-address 192.0.2.10 \
+  > "$T/out2" 2>&1
+expect "a given tarball is checked against the pinned sha256 too" \
+  "grep -q \"checking --tarball against this installer's own release\" '$T/out2' && grep -q 'release checked: sha256 $sha' '$T/out2'" "$T/out2"
+expect "another --version needs its own --sha256" "grep -q 'sha256 is needed with --version v9.9.8' '$T/out'" "$T/out"
+
+# --- The installer's copies of the gateway's lists match the gateway's -----------------------------------------------
+expect "VERBS, RESERVED_KEYS and PLUGIN_SECRET_KEYS match gateway.VERBS, config.RESERVED_KEYS, gateway.PLUGIN_SECRET_KEYS" \
+  "python3 -I - '$inst' '$repo/lib' <<'PY'
+import re, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[2])
+from labgate import config, gateway
+text = open(sys.argv[1]).read()
+got = {k: set(re.search(rf'^{k}=\"([^\"]*)\"', text, re.M).group(1).split())
+       for k in ('VERBS', 'RESERVED_KEYS', 'PLUGIN_SECRET_KEYS')}
+want = {'VERBS': set(gateway.VERBS), 'RESERVED_KEYS': set(config.RESERVED_KEYS),
+        'PLUGIN_SECRET_KEYS': set(gateway.PLUGIN_SECRET_KEYS)}
+sys.exit(0 if got == want else f'installer {got} != gateway {want}')
+PY"
+
+(( fails == 0 )) || { echo "$fails failed"; exit 1; }
+echo "all passed"

@@ -340,6 +340,48 @@ check("notify: none: setkey's and delkey's end posts are journal notices too",
       len(ends) == 2 and all(l.startswith("notice: ") and "VAL-867" not in l for l in ends))
 if fails > failed_before:
     print("     lines:", new)
+# keys.store (the guided installer's setkey, the value given): no terminal; setkey's name checks, lock and lines; a
+# refused name or an empty value leaves secrets.env as it was
+def store_try(name, value):
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return keys.store(name, value)
+    except SystemExit as e:
+        return policy.exit_text(e) or "refused"
+n = len(open(LOG).read().splitlines())
+r = store_try("STORE_868", "  val-868 \n")
+before = open(gateway.SECRETS).read()
+new = open(LOG).read().splitlines()[n:]
+check("store: stored with no terminal, trimmed, its length returned, start and saved lines, never the value",
+      r == 7 and "STORE_868=val-868\n" in before and len(key_line("setkey", "target=STORE_868 status=saved")) == 1
+      and len(key_line("setkey", "target=STORE_868 reason=unnotified status=start")) == 1
+      and not any("val-868" in l for l in new) and "val-868" not in open(policy.NOTICE_SINK).read())
+why = {"SLACK_HOOK": "no Slack credential", "DEV_URL": "device URLs live in", "bad name": "key names are A-Z",
+       "lower": "key names are A-Z"}
+refusals = {k: store_try(k, "v") for k in why}
+refusals["STORE_869"] = store_try("STORE_869", " \n"); why["STORE_869"] = "no value given"
+ok = all(isinstance(r, str) and why[k] in r for k, r in refusals.items())
+check("store: a SLACK, _URL or malformed name, or an empty value, refused for that reason and nothing changed",
+      ok and open(gateway.SECRETS).read() == before)
+if not ok:
+    print("     results:", refusals)
+open(secrets.SETKEY_KEYS_FILE, "w").write("OTHER_870\n")
+r = store_try("STORE_868", "changed")
+os.remove(secrets.SETKEY_KEYS_FILE)
+check("store: a setkey-keys file without the name refuses it, unchanged",
+      isinstance(r, str) and "setkey-keys" in r and open(gateway.SECRETS).read() == before)
+# Not through labgate-ssh (HL_RESTRICTED unset), as the installer calls it: the same name checks, and stored
+restricted = os.environ.pop("HL_RESTRICTED")
+n = len(open(LOG).read().splitlines())
+try:
+    r, slack = store_try("STORE_871", "val-871"), store_try("SLACK_871", "v")
+finally:
+    os.environ["HL_RESTRICTED"] = restricted
+new = open(LOG).read().splitlines()[n:]
+check("store, not through labgate-ssh: stored, a SLACK name still refused, no setkey audit line",
+      r == 7 and "STORE_871=val-871" in open(gateway.SECRETS).read() and isinstance(slack, str)
+      and "no Slack credential" in slack and "SLACK_871" not in open(gateway.SECRETS).read()
+      and not any(l.startswith("event=setkey ") for l in new))
 hl.NOTIFIER = "slack"
 out = io.StringIO()
 with contextlib.redirect_stdout(out):

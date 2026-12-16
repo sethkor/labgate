@@ -118,7 +118,7 @@ while [[ $# -gt 0 ]]; do
     --device-tls-insecure) DEVICE_TLS_INSECURE=1; shift ;;
     --gateway-name) GATEWAY_NAME=${2:?}; shift 2 ;;
     --slack-webhook) SLACK_FILE=${2:?}; shift 2 ;;
-    --non-interactive|--yes) INTERACTIVE=0; shift ;;
+    --non-interactive) INTERACTIVE=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -644,7 +644,7 @@ EOF
   AGENT_PRIV=""
 fi
 bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" ||
-  die "creating the container failed (above). If container $VMID was made, it's left there for you to look at (pct destroy $VMID removes it)"
+  die "creating the container failed (above). If container $VMID was made, it may already let the keys above in: look at it, then remove it (pct stop $VMID; pct destroy $VMID) before you run this again"
 say "(create-lxc.sh's \"next:\" line above is for a manual install: this installer does those steps itself)"
 LEFT="container $VMID is made but not finished, and it already lets the keys above in: remove it (pct stop $VMID; pct destroy $VMID) before you run this again, or finish it by hand (README.md, Install)"
 
@@ -713,10 +713,11 @@ else:
     sys.exit(f"{P}: unknown helper command {cmd}")
 PY
 )
-# as_gw CMD...: CMD in the container as the gateway user, in a session of its own and its output stripped to plain
-# text (install.sh's as_user does the same: nothing it prints can drive your terminal)
+# as_gw CMD...: CMD in the container as the gateway user, in a session of its own, its output stripped to plain text
+# and given at most 15 minutes, as install.sh's as_user does (nothing it prints can drive your terminal). Its stdin is
+# the caller's: a pipe for a key, /dev/null for check (run_check), never this terminal.
 as_gw() {
-  pct exec "$VMID" -- setsid -w runuser -u labgate -- env -i HOME=$CT_HOME PATH=$CT_PATH "$@" 2>&1 |
+  timeout -k 10 900 pct exec "$VMID" -- setsid -w runuser -u labgate -- env -i HOME=$CT_HOME PATH=$CT_PATH "$@" 2>&1 |
     LC_ALL=C tr -cd '\11\12\40-\176'
 }
 ct_setkey() {   # ct_setkey NAME VALUE
@@ -752,7 +753,7 @@ DEVICE_SECRET=""
 
 run_check() {
   say "checking: labgate-api check (the gateway calls $DEVICE_NAME with its key)"
-  CHECK=$(as_gw /etc/labgate/labgate-api check) || true
+  CHECK=$(as_gw /etc/labgate/labgate-api check </dev/null) || true
   echo "    ${CHECK//$'\n'/$'\n'    }"
   grep -Eq "^$DEVICE_NAME +ok\$" <<<"$CHECK"
 }

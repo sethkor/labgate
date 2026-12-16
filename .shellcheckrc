@@ -2,6 +2,3 @@
 # helpers passed by name, stubs on PATH), which shellcheck 0.10 (Debian 13's, on a private copy's own runners) reports
 # and GitHub's older shellcheck doesn't. An info-level finding that is wrong for this code, so it's off everywhere.
 disable=SC2317
-# SC2329 ("this function is never invoked"), shellcheck 0.11's: the same for functions called by name
-# (packaging/proxmox/labgate-install.sh's answer checks, which its ask() runs). Older shellcheck ignores the code.
-disable=SC2329

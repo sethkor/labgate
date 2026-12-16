@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329   # the answer checks are called by name (ask's CHECK), which shellcheck 0.11 can't see
 # labgate's guided installer for Proxmox VE: one command on a node, as root, then plain questions, ending with a
 # working first call. It makes the SSH keys file, downloads and checks the pinned release, creates the container
 # with that release's create-lxc.sh (which runs install.sh inside it), writes labgate.yaml through `labgate-api
@@ -453,8 +454,10 @@ fi
 [[ $VLAN != none ]] || VLAN=""
 GW_NONE=0; [[ $GW != none ]] || { GW=""; GW_NONE=1; }
 [[ -z $GW || $IP != dhcp ]] || die "--gw goes with a fixed --ip"
-# A gateway container left by an earlier run that stopped part-way still lets its keys in: refuse to make a second
+# A gateway container left by an earlier run that stopped part-way still lets its keys in: refuse to make a second.
+# And an ID that's taken: create-lxc.sh would refuse it, and the advice after that failure isn't for someone else's guest
 if (( ! DRY_RUN )); then
+  if pct status "$VMID" >/dev/null 2>&1; then die "guest $VMID already exists: pick another container ID (--vmid)"; fi
   old=$(pct list 2>/dev/null | awk -v h="$CT_HOSTNAME" 'NR > 1 && $NF == h {print $1}' | head -1) || old=""
   [[ -z $old ]] ||
     die "container $old is already called $CT_HOSTNAME (an earlier run's?): remove it first (pct stop $old; pct destroy $old) if it's a leftover, or give another --hostname"
@@ -497,9 +500,13 @@ if [[ $DEVICE_TYPE == unifi-access ]]; then
   hp=${DEVICE_URL#https://}
   port_re='(^[^:]+|\]):[0-9]+$'   # a port after a name, an IPv4 address or a [bracketed IPv6 address]
   [[ $hp =~ $port_re ]] || hp=$hp:443
+  # A name is sent as SNI, as the gateway's own http.fingerprint_command does (a server may pick its certificate by
+  # it); an address isn't
+  sni=(); h=${hp%:*}; [[ $h == \[* || $h =~ ^[0-9.]+$ ]] || sni=(-servername "$h")
   [[ -n $DEVICE_CERT ]] || note "UniFi Access is checked by its certificate's fingerprint (its SHA-256), not by a name."
   if [[ -z $DEVICE_CERT ]] && (( INTERACTIVE && ! DRY_RUN )) && command -v openssl >/dev/null && yes_no "Read it from the device now?" y; then
-    fp=$(openssl s_client -connect "$hp" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null) || fp=""
+    fp=$(openssl s_client -connect "$hp" "${sni[@]}" </dev/null 2>/dev/null |
+         openssl x509 -noout -fingerprint -sha256 2>/dev/null) || fp=""
     if [[ -n $fp ]]; then
       echo "  The device at $hp shows: ${fp#*=}"
       yes_no "Use it? (only if you're sure this is your device)" y && DEVICE_CERT=${fp#*=}
@@ -507,7 +514,7 @@ if [[ $DEVICE_TYPE == unifi-access ]]; then
       echo "  Couldn't read it from $hp."
     fi
   fi
-  ask DEVICE_CERT --device-cert-sha256 "Its certificate SHA-256 (openssl s_client -connect $hp | openssl x509 -noout -fingerprint -sha256)" "" check_cert
+  ask DEVICE_CERT --device-cert-sha256 "Its certificate SHA-256 (openssl s_client -connect $hp${sni[*]:+ ${sni[*]}} </dev/null | openssl x509 -noout -fingerprint -sha256)" "" check_cert
 elif [[ -n $DEVICE_CERT ]]; then
   die "--device-cert-sha256 is for unifi-access only (the other types check the certificate's name and issuer)"
 fi

@@ -5,7 +5,7 @@
 
 Your agent may do more than call your devices. It may open pull requests through a GitHub account of its own, have
 its work reviewed by an AI reviewer, or read your cloud accounts. Each of those needs a credential, and a credential
-on the agent's machine can be read by anything that gets the agent's user: a bad tool, a web page the model obeys,
+on the agent's machine can be read by anything running as the agent's user account: a bad tool, a web page the model obeys,
 or malware.
 
 The fix is labgate's own idea: **put the credential on a small gateway of its own that answers only a few fixed
@@ -32,11 +32,12 @@ the credential never leaves the gateway.
 
 ## The writes gateway
 
-**Holds** the bot account's token: a fine-grained token for just the repositories the agent works on. Optionally the
-account's push key and its mailbox (read-only) too.
+**Holds** the bot account's token: a fine-grained token for just the repositories the agent works on, where the
+repositories' owner allows one (a classic token is much broader, so the fixed verbs matter even more then).
+Optionally the account's push key, so branch pushes go through the gateway too, and its mailbox (read-only).
 
 **Offers** a few verbs, each one fixed call to GitHub: open an issue, comment, add a label, open a pull request into
-the default branch, edit or close a pull request the bot account opened. The agent sends the words; the gateway
+the default branch, edit or close a pull request the bot account opened, push a branch (never the default branch). The agent sends the words; the gateway
 builds the request:
 
 ```sh
@@ -49,8 +50,8 @@ ssh bot@botgw.example.com comment example-org/example-repo 12 < comment.md
 reopening, editing other people's text, changing repository settings, starting release workflows, and setting or
 removing labels that record a person's decision. Why not just a narrow token? GitHub's token permissions are coarse:
 one that can open a pull request can also close anyone's, and one that can push can often merge. The gateway draws
-the line where you want it. Add a branch rule that needs a person's approval as well, so even a leaked token can't
-merge on its own.
+the line where you want it. Add a branch rule that needs a person's approval as well, and give the bot account write access, not admin, with
+no way to bypass that rule, so even a leaked token can't merge on its own.
 
 **Public repositories:** everything the agent writes is published at once. Agents copy what they've seen, such as a
 host name from a log, so have the gateway check each title and body against a list of your site's names and refuse
@@ -82,7 +83,8 @@ activity) but change nothing.
 
 **Holds no stored access key.** Instead it has a private key and a short-lived certificate (24 hours, say, renewed
 automatically by something you trust more than the gateway). AWS's IAM Roles Anywhere swaps that certificate for a
-one-hour session, and that session can do one thing: take on a read-only role in each account. A stolen copy of the
+one-hour session. Give the role behind that session one permission only: taking on a read-only role in each account.
+Renew with a fresh key pair each time (the new private key never leaves the gateway), so a stolen copy of the
 gateway's files is worth at most a day, and only for reads.
 
 **Offers** fixed read verbs over SSH, with the same forced command and roles as labgate, for example:
@@ -91,8 +93,8 @@ gateway's files is worth at most a day, and only for reads.
 ssh cloud@cloudgw.example.com aws whoami example-account
 ```
 
-Every call is logged, every refusal is announced, and AWS's own CloudTrail records each call against the
-certificate, a second record to compare with the gateway's. If you ever add writes, put each behind a person's
+Every call is logged and every refusal is announced. AWS's own CloudTrail records the certificate's sessions and the
+roles they took on, a second record to compare with the gateway's. If you ever add writes, put each behind a person's
 6-digit code from an authenticator app, as [pvebreakglass](https://github.com/sethkor/pvebreakglass) does for root.
 
 A supported labgate target for this may come later ([its issue](https://github.com/sethkor/labgate/issues/33)).
@@ -101,7 +103,7 @@ A supported labgate target for this may come later ([its issue](https://github.c
 
 Each gateway gets **its own small guest**: not a role on labgate, and not sharing with each other. They hold
 different power, for different callers, with different risks, so taking over one should give only what that one
-holds. The writes gateway's token can't get past the gate's required check, the reviewer can't reach the gate's key,
+holds. With the branch rule above, the writes gateway's token can't get past the gate's required check, the reviewer can't reach the gate's key,
 and none of them reach your device keys.
 
 The gateways themselves are small fixed code, so an unprivileged container is fine. The reviewer runs a large AI tool
@@ -112,7 +114,7 @@ so it can't keep or copy it.
 
 ## Can labgate's code do this?
 
-Not as it ships. labgate's `writes:` rules match a call's method, path and body keys
+Not as it ships. labgate's `writes:` rules match a call's method, path, body keys and values, and role
 ([writes](design.md#writes-the-write-allowlist)); a writes gateway also needs checks like "did the bot account open
 this pull request?", which need code. You could write a [plugin](extending.md) for GitHub reads, but **never put it
 on the gateway that holds your device keys**: a plugin runs with that gateway's trust, and the bot token would sit

@@ -45,8 +45,9 @@ cat > "$B/pvesh" <<'EOF'
 echo "pvesh $*" >> "$STUB_LOG"
 [[ $* == "get /cluster/nextid" ]] && echo 123
 if [[ $* == "get /cluster/nextid --vmid "* ]]; then
-  [[ " ${STUB_TAKEN:-} " != *" ${*##* } "* ]] || { echo "VM ${*##* } already exists" >&2; exit 1; }
-  echo "${*##* }"
+  id=${!#}
+  [[ " ${STUB_TAKEN:-} " != *" $id "* ]] || { echo "VM $id already exists" >&2; exit 1; }
+  echo "$id"
 fi
 EOF
 cat > "$B/pvesm" <<'EOF'

@@ -469,11 +469,14 @@ GW_NONE=0; [[ $GW != none ]] || { GW=""; GW_NONE=1; }
 if (( ! DRY_RUN )); then
   pvesh get /cluster/nextid --vmid "$VMID" >/dev/null ||
     die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say, above): pick another container ID (--vmid)"
-  # On any node in the cluster: "<vmid> <node>" of the first container with that name
+  # On any node in the cluster: "<vmid> <node>" of the first container with that name. If the cluster's guests
+  # can't be listed, this check is skipped with a warning (fails open: create-lxc.sh still refuses a taken ID).
+  # python3 is on every Proxmox VE node (ifupdown2 is written in it).
   old=$(pvesh get /cluster/resources --type vm --output-format json 2>/dev/null | python3 -I -c '
 import json, sys
 print(next(("%s %s" % (r.get("vmid"), r.get("node")) for r in json.load(sys.stdin)
-            if r.get("type") == "lxc" and r.get("name") == sys.argv[1]), ""))' "$CT_HOSTNAME" 2>/dev/null) || old=""
+            if r.get("type") == "lxc" and r.get("name") == sys.argv[1]), ""))' "$CT_HOSTNAME" 2>/dev/null) ||
+    { old=""; say "warning: couldn't list the cluster's guests, so an earlier run's container wasn't looked for"; }
   [[ -z $old ]] ||
     die "container ${old% *} on node ${old#* } is already called $CT_HOSTNAME (an earlier run's?): remove it first (on that node: pct stop ${old% *}; pct destroy ${old% *}) if it's a leftover, or give another --hostname"
 fi
@@ -795,10 +798,13 @@ The right fix is a certificate the gateway can check (docs/names-and-certificate
 off for this device: the connection stays encrypted, but something on your network could pretend to be it.
 Turn it back on later: $( (( NO_ADMIN )) && echo "on this node, pct enter $VMID, then remove ${PREFIX}_TLS_INSECURE from the gateway user's secrets.env" || echo "ssh gw-admin delkey ${PREFIX}_TLS_INSECURE")"
     if (( INTERACTIVE )) && yes_no "Turn off certificate checks for $DEVICE_NAME for now?" n; then
-      # The gateway is installed and its key stored by now: a failure here isn't one to remove the container for
-      LEFT="the gateway is installed, only the override wasn't stored: set it by hand ($( (( NO_ADMIN )) && echo "pct enter $VMID, then add ${PREFIX}_TLS_INSECURE=1 to the gateway user's secrets.env" || echo "ssh -t gw-admin setkey ${PREFIX}_TLS_INSECURE, and type 1"))"
-      ct_setkey "${PREFIX}_TLS_INSECURE" 1
-      run_check && OK=1
+      # The gateway is installed and its key stored by now: a failure here is said, and the run goes on to print how
+      # to connect (and exits 3), rather than dying with advice to remove a working gateway
+      if printf '1\n' | as_gw python3 -I -c "$PY" "$CT_LIB" setkey "${PREFIX}_TLS_INSECURE"; then
+        run_check && OK=1
+      else
+        say "warning: the override wasn't stored (above). Set it later: $( (( NO_ADMIN )) && echo "pct enter $VMID, then add ${PREFIX}_TLS_INSECURE=1 to the gateway user's secrets.env" || echo "ssh gw-admin setkey ${PREFIX}_TLS_INSECURE (the Host block below), and type 1")"
+      fi
     fi
   fi
 fi

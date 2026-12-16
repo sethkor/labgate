@@ -87,7 +87,6 @@ rw() {  # the container's paths the installer uses, in the fake root
 }
 case $1 in
   status) exit 2 ;;
-  list) printf 'VMID       Status     Lock         Name\n'; [[ -z ${STUB_LIST:-} ]] || echo "$STUB_LIST"; exit 0 ;;
   create|start) exit 0 ;;
   push) mkdir -p "$(dirname "$R$4")"; cp "$3" "$R$4"; exit 0 ;;
   exec) shift 3 ;;   # exec <vmid> --
@@ -192,12 +191,15 @@ expect "the finish: Host gw block, the first read, the admin alias, the host key
 # On a terminal: a generated private key is shown only on one
 fresh
 echo > "$T/enter"
-on_pty "$T/enter" bash "$inst" "${base[@]}" --agent-address localhost --generate-agent-key --no-admin-key --vmid 456 \
-  --ip 192.0.2.60/24 --gw 192.0.2.1 --vlan 20 --device-type proxmox-ve --device-name pve --device-address 127.0.0.1 \
-  --device-token-id 'labgate@pve!gw' --device-key-file "$T/devkey" --slack-webhook "$T/webhook" > "$T/out" 2>&1
+# (and the cluster's guest list unreadable: the same-name check is skipped, said)
+STUB_RESOURCES='not json' on_pty "$T/enter" bash "$inst" "${base[@]}" --agent-address localhost --generate-agent-key \
+  --no-admin-key --vmid 456 --ip 192.0.2.60/24 --gw 192.0.2.1 --vlan 20 --device-type proxmox-ve --device-name pve \
+  --device-address 127.0.0.1 --device-token-id 'labgate@pve!gw' --device-key-file "$T/devkey" --slack-webhook "$T/webhook" > "$T/out" 2>&1
 expect "second run: exit 3" "grep -qx 'EXIT 3' '$T/out'" "$T/out"
 expect "the generated key: it waits for Enter before making the container" \
   "grep -qx 'UNUSED 0' '$T/out' && grep -q 'Saved it? Press Enter to make the container' '$T/out'" "$T/out"
+expect "an unreadable guest list: a warning, and the run goes on" \
+  "grep -q \"couldn't list the cluster's guests, so an earlier run's container wasn't looked for\" '$T/out'" "$T/out"
 k=$STUB_ROOT/root/labgate-keys
 expect "a DNS name is looked up: from= has its addresses, not the name" \
   "grep -q 'restrict,from=\"[^\"]*127.0.0.1' '$k' && ! grep -q localhost '$k' && grep -q 'localhost is .*127.0.0.1' '$T/out'" "$T/out"

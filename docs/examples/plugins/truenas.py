@@ -29,8 +29,8 @@ TARGET = Target(
     auth=lambda env: {"Authorization": f"Bearer {env.get(KEY, '')}"},
     ctx=lambda env: http.tls(env, NAME.upper()),   # verified; TRUENAS_TLS_INSECURE=1 is the emergency override
     probe=("GET", "/system/info"),                 # what `check` calls
-    # GETs whose answers can hold secrets (SSH keys, certificates' private keys, cloud credentials): any path with one
-    # of these segments counts as a write, so it's refused unless writes: allows it
+    # GETs whose answers can hold secrets (SSH keys, certificates' private keys, cloud credentials): a GET of any path
+    # with one of these segments counts as a write, so it's refused unless writes: allows it
     get_denied=("keychaincredential", "certificate", "certificateauthority", "credentials"),
     needs=KEY,                                     # off until the key is in secrets.env
     writes=writes.READ_ONLY,                       # every write refused until plugins.truenas.writes allows it

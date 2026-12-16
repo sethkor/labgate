@@ -115,8 +115,8 @@ TARGET = Target(
     auth=lambda env: {"Authorization": f"Bearer {env.get(KEY, '')}"},
     ctx=lambda env: http.tls(env, NAME.upper()),   # verified; TRUENAS_TLS_INSECURE=1 is the emergency override
     probe=("GET", "/system/info"),                 # what `check` calls
-    # GETs whose answers can hold secrets (SSH keys, certificates' private keys, cloud credentials): any path with one
-    # of these segments counts as a write, so it's refused unless writes: allows it
+    # GETs whose answers can hold secrets (SSH keys, certificates' private keys, cloud credentials): a GET of any path
+    # with one of these segments counts as a write, so it's refused unless writes: allows it
     get_denied=("keychaincredential", "certificate", "certificateauthority", "credentials"),
     needs=KEY,                                     # off until the key is in secrets.env
     writes=writes.READ_ONLY,                       # every write refused until plugins.truenas.writes allows it
@@ -190,8 +190,8 @@ plugins:
     url: https://truenas.example.com      # https only; an IP address works too (https://192.0.2.10)
 ```
 
-The section's name is the plugin file's name. **Set the `url:` before the key** (next step): once the key is set,
-a missing `url:` stops every call to every target on the gateway, not only TrueNAS's, with a message naming
+The section's name is the plugin file's name. **Set the `url:` before the key** (next step): once the key is set and
+`truenas` is enabled, a missing `url:` stops every call to every target on the gateway, not only TrueNAS's, with a message naming
 `plugins.truenas.url`, until you add it or `delkey TRUENAS_API_KEY`. (A built-in target with no URL is simply off; a
 plugin can't do that, because labgate reads a plugin's settings only after its target is in.)
 

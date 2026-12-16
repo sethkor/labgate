@@ -7,8 +7,9 @@
 # TAG must be vX.Y.Z (not v0.0.0, which means unreleased), match the VERSION file in its commit, be an annotated tag
 # signed (git tag -s, an SSH key) by a key in ALLOWED_SIGNERS (default .github/allowed_signers: ssh-keygen's format,
 # one "<principal> namespaces="git" <key>" per line), and point at a commit on MAIN's first-parent history (default
-# origin/main: merged through a PR, not a commit only on a branch). Its message needs a body after the first line: the
-# summary of changes release.yml puts in the release notes. Run it in a clone that has the tag and MAIN.
+# origin/main: merged through a PR, not a commit only on a branch). Its message needs a body after the first line and
+# a blank line: the summary of changes release.yml puts in the release notes. Run it in a clone that has the tag and
+# MAIN.
 #
 # This catches a release tagged by mistake. It is not what a consumer trusts: whoever can merge to main can change
 # ALLOWED_SIGNERS, and whoever can push a branch can release from a workflow of its own that skips this (its provenance
@@ -25,10 +26,10 @@ die() { echo "verify-release-tag: $tag: $*" >&2; exit 1; }
 commit=$(git rev-parse --verify -q "refs/tags/$tag^{commit}") || die "doesn't point at a commit"
 version=$(git show "$commit:VERSION" 2>/dev/null) || die "its commit has no VERSION file"
 [[ v$version == "$tag" ]] || die "its VERSION says $version"
-# The body leaves out the first line and the signature
+# The body leaves out the subject (every line before the first blank one) and the signature
 summary=$(git for-each-ref --format='%(contents:body)' "refs/tags/$tag")
 [[ $summary =~ [^[:space:]] ]] ||
-  die "its message has no summary of changes after the first line (CONTRIBUTING.md, Releasing)"
+  die "its message has no summary of changes after the first line and a blank line (CONTRIBUTING.md, Releasing)"
 grep -Eqs '^[^#[:space:]]' "$signers" || die "no allowed signer in $signers"
 signers=$(cd "$(dirname "$signers")" && pwd)/$(basename "$signers")   # git reads a relative path from elsewhere
 git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "refs/tags/$tag" ||

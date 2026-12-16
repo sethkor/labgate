@@ -4,7 +4,7 @@
 # ("Install") refuses, so a genuine release always comes from main, and this file is always main's copy.
 #
 # The tag must be vX.Y.Z, match VERSION, be signed by a key in .github/allowed_signers, have a summary of changes in its
-# message after the first line (the top of the release notes) and point at the commit this run is for
+# message after the first line and a blank line (the top of the release notes) and point at the commit this run is for
 # (tools/verify-release-tag.sh, then main's head). The checks (ci.yml) run again on that commit; then the
 # tarball (git archive, without CI and tests: the build step's pathspecs), SHA256SUMS and a build provenance
 # attestation of the tarball, in GitHub's attestation store and attached as its Sigstore bundle,
@@ -70,7 +70,7 @@ jobs:
           at=$(git rev-parse "refs/tags/$TAG^{commit}")
           [[ $at == "$GITHUB_SHA" ]] || { echo "::error::$TAG is on $at, not this run's $GITHUB_SHA (main's head" \
             "when it started): tag main's head, then run this again"; exit 1; }
-      # The signed message's body (no first line, no signature), checked above: the release notes' summary of changes
+      # The signed message's body (no subject, no signature), checked above: the release notes' summary of changes
       - name: Keep the tag's summary of changes
         env:
           TAG: ${{ steps.who.outputs.tag }}

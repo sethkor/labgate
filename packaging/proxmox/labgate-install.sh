@@ -357,13 +357,14 @@ ask AGENT_ADDRESS --agent-address "Its IP address or DNS name (like 192.0.2.10 o
 
 AGENT_PRIV=""
 # The agent's key pair made here, in memory-backed storage where there is one: the private key is kept only in this
-# shell's memory, to be shown once at the end, and its file is deleted at once
+# shell's memory, to be shown once just before the container is made (on a terminal, the run then waits for Enter),
+# and its file is deleted at once
 gen_agent_key() {
   local kdir
   [[ -z $AGENT_KEY ]] || die "--agent-key or --generate-agent-key, not both"
   if (( DRY_RUN )); then
     AGENT_KEY="ssh-ed25519 DryRunNoKeyMade"
-    say "would make the agent's key pair, show its private key once at the end, and keep neither"
+    say "would make the agent's key pair, show its private key once before making the container (on a terminal, then wait for Enter), and keep neither"
     return 0
   fi
   [[ -t 1 ]] || die "--generate-agent-key shows the private key on the terminal, and this output isn't one (a log?): make the key on the agent machine and give --agent-key"
@@ -382,7 +383,8 @@ if (( GEN_AGENT_KEY )); then
 elif [[ -z $AGENT_KEY ]] && (( INTERACTIVE )); then
   note "Its SSH public key. Best made on the agent machine itself: ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw
 then paste the line from ~/.ssh/labgate_gw.pub here (it starts ssh-ed25519), or give that file's path.
-No key yet? Type make and one is made here: its private key is shown once at the end for you to copy, never kept."
+No key yet? Type make and one is made here: its private key is shown once, after you say yes
+and before the container is made, for you to copy; it's never kept."
   ask AGENT_KEY --agent-key "The agent's public key, its .pub file, or make" "" check_key_or_make
   if [[ $AGENT_KEY == make ]]; then AGENT_KEY=""; GEN_AGENT_KEY=1; gen_agent_key; fi
 else

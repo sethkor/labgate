@@ -3,10 +3,10 @@
 > **A pattern, not supported code.** Nothing on this page ships in labgate. It describes gateways you can build
 > yourself with labgate's ideas. The names and commands below are examples, not labgate commands.
 
-Your agent may do more than call your devices. It may open pull requests through a GitHub account of its own, have
-its work reviewed by an AI reviewer, or read your cloud accounts. Each of those needs a credential, and a credential
-on the agent's machine can be read by anything running as the agent's user account: a bad tool, a web page the model obeys,
-or malware.
+Your agent may do more than call your devices. It may open pull requests through a GitHub account of its own, have its
+work reviewed by an AI reviewer, or read your cloud accounts. Each of those needs a credential, and a credential on
+the agent's machine can be read by anything running as the agent's user account: a bad tool, a web page the model
+obeys, or malware.
 
 The fix is labgate's own idea: **put the credential on a small gateway of its own that answers only a few fixed
 calls** ([one gateway per trust domain](design.md#one-gateway-per-trust-domain)). This page sketches three:
@@ -37,8 +37,8 @@ repositories' owner allows one (a classic token is much broader, so the fixed ve
 Optionally the account's push key, so branch pushes go through the gateway too, and its mailbox (read-only).
 
 **Offers** a few verbs, each one fixed call to GitHub: open an issue, comment, add a label, open a pull request into
-the default branch, edit or close a pull request the bot account opened, push a branch (never the default branch). The agent sends the words; the gateway
-builds the request:
+the default branch, edit or close a pull request the bot account opened, push a branch (never the default branch). The
+agent sends the words; the gateway builds the request:
 
 ```sh
 ssh bot@botgw.example.com comment example-org/example-repo 12 < comment.md
@@ -46,12 +46,12 @@ ssh bot@botgw.example.com comment example-org/example-repo 12 < comment.md
 
 `botgw.example.com` is the gateway's DNS name; an IP address works too.
 
-**Refuses** everything else, and that's the point. Above all: merging and approving (a person does those),
-reopening, editing other people's text, changing repository settings, starting release workflows, and setting or
-removing labels that record a person's decision. Why not just a narrow token? GitHub's token permissions are coarse:
-one that can open a pull request can also close anyone's, and one that can push can often merge. The gateway draws
-the line where you want it. Add a branch rule that needs a person's approval as well, and give the bot account write access, not admin, with
-no way to bypass that rule, so even a leaked token can't merge on its own.
+**Refuses** everything else, and that's the point. Above all: merging and approving (a person does those), reopening,
+editing other people's text, changing repository settings, starting release workflows, and setting or removing labels
+that record a person's decision. Why not just a narrow token? GitHub's token permissions are coarse: one that can open
+a pull request can also close anyone's, and one that can push can often merge. The gateway draws the line where you
+want it. Add a branch rule that needs a person's approval as well, and give the bot account write access, not admin,
+with no way to bypass that rule, so even a leaked token can't merge on its own.
 
 **Public repositories:** everything the agent writes is published at once. Agents copy what they've seen, such as a
 host name from a log, so have the gateway check each title and body against a list of your site's names and refuse
@@ -101,10 +101,10 @@ A supported labgate target for this may come later ([its issue](https://github.c
 
 ## Where to run them
 
-Each gateway gets **its own small guest**: not a role on labgate, and not sharing with each other. They hold
-different power, for different callers, with different risks, so taking over one should give only what that one
-holds. With the branch rule above, the writes gateway's token can't get past the gate's required check, the reviewer can't reach the gate's key,
-and none of them reach your device keys.
+Each gateway gets **its own small guest**: not a role on labgate, and not sharing with each other. They hold different
+power, for different callers, with different risks, so taking over one should give only what that one holds. With the
+branch rule above, the writes gateway's token can't get past the gate's required check, the reviewer can't reach the
+gate's key, and none of them reach your device keys.
 
 The gateways themselves are small fixed code, so an unprivileged container is fine. The reviewer runs a large AI tool
 on hostile text, so it gets a VM. Everything else in [placement](placement.md) applies: never on the agent's machine,

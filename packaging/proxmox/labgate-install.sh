@@ -58,7 +58,8 @@ Keys (who may call the gateway):
   --agent-address ADDR       the agent machine's IP address or DNS name (a name is looked up here, and the
                              address it has now is what's used), or a network like 192.0.2.0/24; comma-separated
   --agent-key FILE           the agent's public key (a .pub file, or the key line itself)
-  --generate-agent-key       make the agent's key pair here instead: the private key is shown once, never kept
+  --generate-agent-key       make the agent's key pair here instead: the private key is shown once, never kept; on a
+                             terminal it then waits for Enter before making the container, even with --non-interactive
   --agent-identity PATH      where the agent keeps its private key, for the printed ~/.ssh/config (default $AGENT_IDENTITY)
   --admin-key FILE           your admin public key, made where you work (never on the agent machine)
   --admin-address ADDR       the address your admin key connects from (as --agent-address)
@@ -462,8 +463,8 @@ GW_NONE=0; [[ $GW != none ]] || { GW=""; GW_NONE=1; }
 # And an ID that's taken anywhere in the cluster (a VM's too): create-lxc.sh would fail on it, and the advice after that
 # failure isn't for someone else's guest. /cluster/nextid with a vmid says whether that one is free.
 if (( ! DRY_RUN )); then
-  pvesh get /cluster/nextid --vmid "$VMID" >/dev/null 2>&1 ||
-    die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say): pick another container ID (--vmid)"
+  pvesh get /cluster/nextid --vmid "$VMID" >/dev/null ||
+    die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say, above): pick another container ID (--vmid)"
   old=$(pct list 2>/dev/null | awk -v h="$CT_HOSTNAME" 'NR > 1 && $NF == h {print $1}' | head -1) || old=""
   [[ -z $old ]] ||
     die "container $old is already called $CT_HOSTNAME (an earlier run's?): remove it first (pct stop $old; pct destroy $old) if it's a leftover, or give another --hostname"
@@ -712,7 +713,7 @@ if cmd == "config":
     setup._write_new(out, text)
     print(f"{P}: labgate.yaml written ({tname}, {ttype}, {url})")
 elif cmd == "setkey":
-    # setkey's own checks, lock and lines (labgate.keys.store), the value from stdin rather than a terminal
+    # setkey's own checks and lock (labgate.keys.store), the value from stdin rather than a terminal
     from labgate import gateway, keys, policy
     name = args[0]
     n = keys.store(name, sys.stdin.readline())

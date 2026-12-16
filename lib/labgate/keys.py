@@ -133,7 +133,8 @@ def _save(name, value):
 def store(name, value):
     """setkey with the value given rather than typed: the guided installer's (packaging/proxmox/labgate-install.sh),
     run as the gateway user through `pct exec` by root on the Proxmox VE node. No SSH verb reaches it, so no SSH key
-    can set a key without a terminal. The same checks, lock and lines as setkey; returns the value's length."""
+    can set a key without a terminal. The same checks and lock as setkey, and its audit lines when run through
+    labgate-ssh (the installer's run isn't, so it writes none: it logs a notice itself); returns the value's length."""
     _setkey_name(name)
     value = value.strip()
     if not value:

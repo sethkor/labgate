@@ -76,7 +76,8 @@ Device (the first one; add more later in labgate.yaml):
   --slack-webhook FILE       a file holding a Slack webhook URL for alerts (optional)
 
   --non-interactive          ask nothing: every answer from the flags (or its default)
-  --dry-run                  show what would be done; change nothing
+  --dry-run                  show what would be done; change nothing (with --tarball, it also checks the
+                             keys file and shows create-lxc.sh's commands)
   -h, --help                 this help
 EOF
 }
@@ -622,7 +623,8 @@ if (( DRY_RUN )); then
   if [[ -n $SRC ]]; then
     bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" --dry-run
   else
-    run packaging/proxmox/create-lxc.sh "${lxc[@]}"
+    run "<the release's packaging/proxmox/create-lxc.sh>" "${lxc[@]}"
+    say "a dry run without --tarball downloads nothing, so the keys file isn't checked by install.sh and create-lxc.sh's own commands aren't shown: give --tarball FILE (the release's tarball) to see both"
   fi
   say "would then, in container $VMID: write labgate.yaml (gateway $GATEWAY_NAME; $DEVICE_NAME, $DEVICE_TYPE, $DEVICE_URL, read-only) through init's checks and install it with install.sh --config$([[ $WEBHOOK == none ]] || echo " --slack-webhook")"
   say "would store $SECRET_NAME${DEVICE_TOKEN_ID:+ and ${PREFIX}_TOKEN_ID}$( (( ! DEVICE_TLS_INSECURE )) || echo " and ${PREFIX}_TLS_INSECURE") as setkey does, then run labgate-api check"
@@ -644,7 +646,7 @@ fi
 bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" ||
   die "creating the container failed (above). If container $VMID was made, it's left there for you to look at (pct destroy $VMID removes it)"
 say "(create-lxc.sh's \"next:\" line above is for a manual install: this installer does those steps itself)"
-LEFT="container $VMID is installed but not finished; fix the above and run this again with another --vmid, or finish by hand (README.md, Install)"
+LEFT="container $VMID is made but not finished, and it already lets the keys above in: remove it (pct stop $VMID; pct destroy $VMID) before you run this again, or finish it by hand (README.md, Install)"
 
 # In the container: Python with the gateway's own modules (/etc/labgate/lib), as root for the config and as the
 # gateway user for its keys. Never a secret on a command line: the key value goes in on stdin.
@@ -695,6 +697,12 @@ elif cmd == "setkey":
             raise
         keys._key_end("setkey", name, "saved")
     print(f"{P}: {name} stored ({len(value)} characters)")
+    # A journal line under the gateway's name (setkey's own audit line is written only for an SSH caller): the
+    # change is on record even with notify: none. Never the value.
+    import syslog
+    from labgate import gateway
+    syslog.openlog(gateway.GW)
+    syslog.syslog(syslog.LOG_NOTICE, f"event=setkey target={name} status=saved client=local reason=guided-install")
     # setkey over the admin key posts each change; here, on the node, the same line to the alerts channel when the
     # gateway has one (a certificate override as the emergency it is)
     from labgate import gateway, policy

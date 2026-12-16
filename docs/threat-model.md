@@ -3,7 +3,8 @@
 labgate lets an AI agent (or any automation) work with home-lab devices without the agent's machine holding any
 device credential. The first component, an **API gateway** (`labgate-api`), is for UniFi Network, UniFi Protect
 and UniFi Access consoles, Home Assistant, Proxmox VE and Proxmox Backup Server. A second gateway, an **ops gateway**,
-for host operations on Proxmox nodes, is planned. This page covers it only where it shapes the design.
+for host operations on Proxmox nodes, is planned. This page covers it only where it shapes the design. Short-lived
+root on the nodes, the riskiest part of host operations, is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass).
 
 This page says what the API gateway defends against, what it doesn't, and what is left over. The mechanisms are in
 [design.md](design.md). Where to run the gateway is in [placement.md](placement.md), and the alerts are in [slack.md](slack.md).

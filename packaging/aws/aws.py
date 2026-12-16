@@ -238,9 +238,7 @@ def usage(what):
 def others():
     """What else this gateway has: labgate.yaml's device targets with a url, other plugins' targets, and other
     plugins' roles (their commands could hold their own credentials)."""
-    devices = [n for n, t in gateway.CFG.targets.items() if t.urls]
-    return (devices + [n for n in policy.PLUGINS.targets if n != NAME]
-            + [f"role {n}" for n in policy.PLUGINS.roles if n != RENEW_ROLE])
+    return policy.other_targets(NAME, (RENEW_ROLE,))
 
 
 def mixed_ok():

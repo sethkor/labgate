@@ -19,11 +19,11 @@ key has a forced command and a role.
 | Device | Target type | Agent writes | Docs |
 |---|---|---|---|
 | UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | Documented end to end (the [try](#try-it-in-10-minutes-docker-try-only) uses it) |
-| UniFi Protect | `unifi-protect` | Only those `writes:` allows | Works; setup guide to come |
-| UniFi Access | `unifi-access` | None (read-only) | Works; setup guide to come |
-| Home Assistant | `home-assistant` | Only those `writes:` allows | Works; setup guide to come |
-| Proxmox VE | `proxmox-ve` | Only those `writes:` allows | Works; setup guide to come |
-| Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | Works; setup guide to come |
+| UniFi Protect | `unifi-protect` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
+| UniFi Access | `unifi-access` | None (read-only) | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
+| Home Assistant | `home-assistant` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
+| Proxmox VE | `proxmox-ve` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
+| Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
 
 Every target but UniFi Access is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it
 may make (or `open`). Each one's settings are in [the example config](packaging/config/labgate.yaml.example).

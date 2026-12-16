@@ -1,8 +1,8 @@
 # Gateways for bot accounts and cloud credentials: a pattern
 
-> **A pattern, not supported code**, except the cloud gateway for AWS, which labgate now ships ([aws.md](aws.md)).
-> The rest describes gateways you can build yourself with labgate's ideas. The names and commands below are examples,
-> not labgate commands.
+> **A pattern, not supported code**, except the writes gateway for GitHub and the cloud gateway for AWS, which labgate
+> now ships ([github.md](github.md), [aws.md](aws.md)). The rest describes gateways you can build yourself with
+> labgate's ideas. The names and commands below are examples, not labgate commands.
 
 Your agent may do more than call your devices. It may open pull requests through a GitHub account of its own, have its
 work reviewed by an AI reviewer, or read your cloud accounts. Each of those needs a credential, and a credential on
@@ -33,19 +33,20 @@ the credential never leaves the gateway.
 
 ## The writes gateway
 
-**Holds** the bot account's token: a fine-grained token for just the repositories the agent works on, where the
-repositories' owner allows one (a classic token is much broader, so the fixed verbs matter even more then).
-Optionally the account's push key, so branch pushes go through the gateway too, and its mailbox (read-only).
+labgate ships this one: the `gh` plugin, on a labgate instance of its own. Setup: [github.md](github.md).
 
-**Offers** a few verbs, each one fixed call to GitHub: open an issue, comment, add a label, open a pull request into
-the default branch, edit or close a pull request the bot account opened, push a branch (never the default branch). The
-agent sends the words; the gateway builds the request:
+**Holds** the bot account's token: a fine-grained token for just the repositories the agent works on, where the
+repositories' owner allows one (a classic token is much broader, so the fixed writes matter even more then).
+
+**Offers** a few fixed writes, each one call to GitHub: open an issue, comment, add or remove a label, close an issue,
+open a pull request into the default branch, edit the bot's own text, and close a pull request the bot opened. The
+agent sends the call; the gateway checks it before the token is used:
 
 ```sh
-ssh bot@botgw.example.com comment example-org/example-repo 12 < comment.md
+echo '{"body": "Done"}' | ssh labgate@gh-gw.example.com gh POST /repos/example-org/app/issues/12/comments @-
 ```
 
-`botgw.example.com` is the gateway's DNS name; an IP address works too.
+`gh-gw.example.com` is the gateway's DNS name; an IP address works too.
 
 **Refuses** everything else, and that's the point. Above all: merging and approving (a person does those), reopening,
 editing other people's text, changing repository settings, starting release workflows, and setting or removing labels
@@ -56,12 +57,13 @@ the bot account write access, not admin, with no way to bypass that rule. A plai
 any account with write access can approve someone else's pull request, the bot's included.
 
 **Public repositories:** everything the agent writes is published at once. Agents copy what they've seen, such as a
-host name from a log, so have the gateway check each title and body against a list of your site's names and refuse
-a match (labgate's [`tools/scan-site-data.sh`](../tools/scan-site-data.sh) does the same for files). Do it on the
+host name from a log, so the gateway checks each title and body against a list of your site's names and refuses a
+match (labgate's [`tools/scan-site-data.sh`](../tools/scan-site-data.sh) does the same for files). It's done on the
 gateway, where the agent can't skip it.
 
-**Mail**, if the account has a mailbox: reading only, no sending. Mail is text from anyone, so treat it like any
-other untrusted input ([prompt injection](threat-model.md#prompt-injection)).
+**Not in the shipped plugin** (yours to build, on its own guest, if you want them): pushing branches through the
+gateway, and reading the account's mailbox. Mail is text from anyone, so treat it like any other untrusted input
+([prompt injection](threat-model.md#prompt-injection)).
 
 ## The PR gate
 
@@ -116,8 +118,8 @@ so it can't keep or copy it.
 
 ## Can labgate's code do this?
 
-Not as it ships. labgate's `writes:` rules match a call's method, path, body keys and values, and role
-([writes](design.md#writes-the-write-allowlist)); a writes gateway also needs checks like "did the bot account open
-this pull request?", which need code. You could write a [plugin](extending.md) for GitHub reads, but **never put it
-on the gateway that holds your device keys**: a plugin runs with that gateway's trust, and the bot token would sit
-beside your device keys. Build any of these on a separate guest; it's yours to maintain.
+The writes gateway and the cloud gateway, yes: each is a plugin labgate ships, on an instance of its own
+([github.md](github.md), [aws.md](aws.md)). The PR gate, not as it ships. A gateway like these needs checks such as
+"did the bot account open this pull request?", which need code, so it's a [plugin](extending.md), and **never on the
+gateway that holds your device keys**: a plugin runs with that gateway's trust, and its credential would sit beside
+your device keys. labgate refuses the shipped ones there.

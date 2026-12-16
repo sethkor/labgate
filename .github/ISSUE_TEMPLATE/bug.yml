@@ -21,7 +21,7 @@ body:
       label: How it's installed
       options:
         - Proxmox LXC (packaging/proxmox/create-lxc.sh)
-        - Image built by pvebakery (its labgate example)
+        - Proxmox LXC image built by pvebakery (its labgate example)
         - VM through cloud-init (packaging/cloud-init)
         - install.sh on Debian
         - Docker (try-only)

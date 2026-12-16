@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329   # the answer checks are called by name (ask's CHECK), which shellcheck 0.11 can't see
-# labgate's guided installer for Proxmox VE: one command on a node, as root, then plain questions, ending with a
-# working first call. It makes the SSH keys file, downloads and checks the pinned release, creates the container
-# with that release's create-lxc.sh (which runs install.sh inside it), writes labgate.yaml through `labgate-api
-# init`'s own render and checks, stores the device's key in the container the way setkey does, runs `check`, and
-# prints the agent's SSH command, an ~/.ssh/config block and a first read.
+# labgate's guided installer for Proxmox VE: one command on a node, as root, then plain questions, ending with a check
+# and the agent's first command. It makes the SSH keys file, downloads and checks the pinned release, creates the
+# container with that release's create-lxc.sh (which runs install.sh inside it), writes labgate.yaml through
+# `labgate-api init`'s own render and checks, stores the device's key in the container the way setkey does, runs
+# `check`, and prints the agent's SSH command, an ~/.ssh/config block and a first read.
 #
 #   bash labgate-install.sh                       # asks its questions
 #   bash labgate-install.sh --non-interactive ... # every answer as a flag (--help lists them)

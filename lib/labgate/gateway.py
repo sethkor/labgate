@@ -131,6 +131,7 @@ MAX_RESPONSE = CFG.max_response_mib * 1024 * 1024   # gateway.max_response_mib: 
 STATE_DIR = CFG.state_dir if not CONFIG_ERROR else "/dev/null/no-state"   # nowhere: every call is refused anyway
 SEQ_FILE = os.path.join(STATE_DIR, "seq")
 ACTIONS_STATE = os.path.join(STATE_DIR, "actions-last.json")   # labgate-api --actions: each row's last run (labgate.cli)
+ACTIONS_LOCK = os.path.join(STATE_DIR, "actions.lock")         # held by the one --actions run going (labgate.cli)
 # The notifier (notify:): "slack" or "none" (the default: nothing posted, the start line of each write,
 # admin call, setkey and delkey marked reason=unnotified; labgate.policy). A bad labgate.yaml counts as a notifier
 # with no webhook, as before: every call is refused, and a refusal labgate-ssh posts is logged unreported, never unnoticed.

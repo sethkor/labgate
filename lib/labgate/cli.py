@@ -41,7 +41,7 @@ Paths are relative to each target's API root, e.g.
 # run(). This docstring is the usage text (labgate-api --help). Nothing imports this module but the entry: every
 # other module is below it. A name's patch point (tests) is its own module's attribute; every import at the top
 # (install.sh swaps lib/ under running calls).
-import contextlib, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, time
+import contextlib, fcntl, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, time
 
 from labgate import certs, config, gateway, http, keys, plugins, policy, secrets, setup, targets, writes
 from labgate import help as helpdoc   # not the builtin help
@@ -202,10 +202,37 @@ ACTIONS_SLACK = 30   # seconds early a row may run: the timer's own jitter must 
 def run_actions(ts):
     """labgate-api --actions: each ACTIONS row whose target is enabled and whose interval has passed since it last ran, in order;
     one JSON line of their answers. A row's last start is kept in gateway.ACTIONS_STATE (unreadable: every row is due,
-    so a lost file costs one extra run, never a skipped one). Exit 1 when any answered 400 or more. A credential that
-    can't be read refuses that row (fail closed, posted); the other rows still run."""
+    so a lost file costs one extra run, never a skipped one), saved as each row starts: a row a run never reached (a
+    run stopped by its timeout) stays due. Exit 1 when any answered 400 or more. A credential that can't be read
+    refuses that row (fail closed, posted); the other rows still run. A run while another holds gateway.ACTIONS_LOCK
+    runs nothing: {"actions": "already running"}, exit 0."""
     if os.environ.get("SSH_CONNECTION"):   # a client runs the commands themselves, not this
         policy.refuse("actions-timer", f"{gateway.PROG}: --actions is for the actions timer only")
+    # One run at a time: the timer's runs can't overlap, but a hand run during one could, and both would see the same
+    # rows due (an action that posts, posted twice). A second run runs nothing and exits 0; the lock goes with the
+    # run (its process ends, killed or not). No lock file (the state directory can't be written): it runs unlocked,
+    # as the last-run file's write: more often than its interval, never less.
+    try:
+        os.makedirs(gateway.STATE_DIR, mode=0o700, exist_ok=True)
+        lock = os.open(gateway.ACTIONS_LOCK, os.O_WRONLY | os.O_CREAT, 0o600)
+    except OSError:
+        lock = None
+    try:
+        if lock is not None:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                policy.audit("call", target="actions", status="already-running")
+                print(json.dumps({"actions": "already running"}, separators=(",", ":")))
+                return 0
+        return _run_due(ts)
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def _run_due(ts):
+    """run_actions' run, with its lock held."""
     try:
         with open(gateway.ACTIONS_STATE) as f:
             last = json.load(f)

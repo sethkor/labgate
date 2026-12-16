@@ -13,8 +13,8 @@ adds target gh (opt-in: name it in the instance's targets file), enabled once GI
 
 Refused always, for every role: merging, reviews (so approving), reopening, editing anyone else's text, adding or
 removing a protected label and closing an issue that has one, settings, releases, contents and workflow files, keys,
-secrets, collaborators, GraphQL, every other DELETE. Off unless set: re-running a workflow (rerun), starting a listed
-workflow on a branch (dispatch), accepting invitations (accept_invitations).
+secrets, collaborators, GraphQL, every other DELETE. Off unless set: re-running a run of a listed workflow (rerun),
+starting a listed workflow on a branch (dispatch), accepting invitations (accept_invitations).
 
 Policy in code, identifiers in config. Here, and reviewed with every release: the writes (method, path and body
 fields), and the checks behind them. In labgate.yaml (plugins.gh): the bot's login, its repositories (each public or
@@ -22,8 +22,8 @@ not, and its default branch), the protected labels, the denylist and the extras.
 of write. Text sent to a repository marked public (titles, bodies, labels) is scanned with the site-data scanner and
 the denylist first, and refused on a hit (fail closed: no denylist set, or no scanner, refuses those writes).
 
-A GitHub gateway is its own trust domain: gh calls are refused on a gateway that also has device targets or another
-plugin's target (policy.other_targets), so the bot's token and device keys never share a guest.
+A GitHub gateway is its own trust domain: gh calls are refused on a gateway that also has device targets, another
+plugin's target or another plugin's role (policy.other_targets), so the bot's token and device keys never share a guest.
 Standard library and labgate's own modules only.
 """
 import re
@@ -108,10 +108,6 @@ def _repos(path, node, key):
     return out
 
 
-def _repo_list(path, node, key):
-    return tuple(_repo_key(path, n, key, config._scalar(path, n, key)) for n in _items(node))
-
-
 def _labels(path, node, key):
     out = []
     for n in _items(node):
@@ -122,8 +118,8 @@ def _labels(path, node, key):
     return frozenset(out)
 
 
-def _dispatch(path, node, key):
-    """{owner/repo: (workflow file names)}."""
+def _workflows(path, node, key):
+    """{owner/repo: (workflow file names)}: rerun's and dispatch's."""
     out = {}
     for name, (knode, vnode) in config._mapping(path, node, key).items():
         files = []
@@ -141,7 +137,7 @@ def settings():
     s = gateway.CFG.plugins.get(NAME, {})
     return {"bot": s.get("bot"), "repos": s.get("repos", {}),
             "protected_labels": s.get("protected_labels", frozenset()),
-            "denylist": s.get("denylist"), "api_url": s.get("api_url", API), "rerun": s.get("rerun", ()),
+            "denylist": s.get("denylist"), "api_url": s.get("api_url", API), "rerun": s.get("rerun", {}),
             "dispatch": s.get("dispatch", {}), "accept_invitations": s.get("accept_invitations", False)}
 
 
@@ -230,7 +226,7 @@ def path_refusal(method, path, s):
     if rule is None:
         return (f"{method} {p} isn't one of gh's writes (issues, comments, labels, a new pull request, the bot's own "
                 "text and pull requests)"), None
-    if rule is RERUN and repo not in s["rerun"]:
+    if rule is RERUN and not s["rerun"].get(repo):
         return f"{method} {p}: re-running workflows isn't on for {repo} (plugins.gh.rerun)", None
     if rule is DISPATCH and re.fullmatch(DISPATCH[2], rest).group(1) not in s["dispatch"].get(repo, ()):
         return f"{method} {p}: that workflow isn't one plugins.gh.dispatch lists for {repo}", None
@@ -363,6 +359,10 @@ def owner_check(conn, method, path, body=None):
         if status != 200 or _obj(out).get("private") is not True:
             return (f"{method} {path}: GitHub doesn't say {repo} is private (status {status}): mark it public: true "
                     "in plugins.gh.repos, so its text is scanned")
+    if method == RERUN[1] and re.fullmatch(RERUN[2], rest):
+        return rerun_check(conn, path, repo, rest, s)
+    if method == DISPATCH[1] and re.fullmatch(DISPATCH[2], rest):
+        return branch_check(conn, path, (body or {}).get("ref"))
     if method != "PATCH":
         return None
     issue, pr = re.fullmatch(ISSUE_EDIT[2], rest), re.fullmatch(PR_EDIT[2], rest)
@@ -389,6 +389,41 @@ def owner_check(conn, method, path, body=None):
             return None
     if login.casefold() != s["bot"].casefold():
         return f"PATCH {path}: written by {policy._clean(login)}; gh edits only {s['bot']}'s own text"
+    return None
+
+
+def rerun_check(conn, path, repo, rest, s):
+    """None when the run (or the job's run) is one of a workflow plugins.gh.rerun lists for repo, read from GitHub
+    first, else why not: a re-run replays its commit with the rights of whoever started it."""
+    head = path[:len(path) - len(rest)]
+    run = re.fullmatch(rf"/actions/runs/({N})/.*", rest)
+    if run is None:   # a job: its run first
+        status, job = get(conn, head + rest.rsplit("/", 1)[0])
+        rid = _obj(job).get("run_id")
+        if status != 200 or not isinstance(rid, int) or isinstance(rid, bool):
+            return f"POST {path}: couldn't read the job's run (status {status})"
+    else:
+        rid = int(run.group(1))
+    status, out = get(conn, f"{head}/actions/runs/{rid}")
+    wf = _obj(out).get("path")
+    m = re.fullmatch(r"\.github/workflows/([^/@]+)", wf) if isinstance(wf, str) else None
+    if status != 200 or m is None:
+        return f"POST {path}: couldn't read the run's workflow (status {status})"
+    if m.group(1) not in s["rerun"].get(repo, ()):
+        return f"POST {path}: {policy._clean(m.group(1))[:60]} isn't a workflow plugins.gh.rerun lists for {repo}"
+    return None
+
+
+def branch_check(conn, path, ref):
+    """None when ref is a branch of the repository and no tag has its name (GitHub reads a short ref as either), read
+    from GitHub first, else why not."""
+    head = path.split("/actions/", 1)[0]
+    status, out = get(conn, f"{head}/branches/{ref}")
+    if status != 200 or _obj(out).get("name") != ref:
+        return f"POST {path}: {policy._clean(str(ref))[:60]} isn't a branch here (status {status})"
+    status, _ = get(conn, f"{head}/git/ref/tags/{ref}")
+    if status != 404:
+        return f"POST {path}: a tag is also named {policy._clean(str(ref))[:60]} (status {status}): use another branch"
     return None
 
 
@@ -591,8 +626,8 @@ def register(api):
     api.config_key("protected_labels", _labels, frozenset())
     api.config_key("denylist", lambda p, n, k: config._file_path(p, n, k, home=False), None)
     api.config_key("api_url", config._matching(API_URL, "https://<host>[:port][/path], no trailing /"), API)
-    api.config_key("rerun", _repo_list, ())
-    api.config_key("dispatch", _dispatch, {})
+    api.config_key("rerun", _workflows, {})
+    api.config_key("dispatch", _workflows, {})
     api.config_key("accept_invitations", _bool, False)
     api.refusals("gh-mixed")   # posted
     api.target(NAME, Target(

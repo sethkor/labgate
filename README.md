@@ -170,8 +170,10 @@ flowchart LR
   L --> D[Router, NVR, Home Assistant,<br/>Proxmox VE, Backup Server]
   P[You, with your<br/>authenticator app] -- "6-digit code" --> B[pvebreakglass<br/>on the Proxmox nodes]
   B -- "root SSH certificate,<br/>one hour, one address" --> N[Proxmox VE nodes]
-  A -. "ssh: fixed write verbs" .-> G[A gateway of your own<br/>holds a bot account's token]
-  G -.-> H[GitHub, mail, ...]
+  A -- "ssh: issues, comments,<br/>labels, its own PRs" --> GG[labgate with the gh plugin<br/>holds the bot's GitHub token]
+  GG --> GH[GitHub]
+  A -. "ssh: fixed verbs" .-> G[A gateway of your own<br/>holds another account's token]
+  G -.-> H[Mail, reviews, ...]
 ```
 
 - **labgate** (this repository) holds your devices' API keys. The agent can call them only as its role allows, and

@@ -21,10 +21,21 @@ die() { echo "install-gh.sh: $*" >&2; exit 1; }
 [[ -f $here/gh.py && -f $top/tools/scan_site_data.py ]] \
   || die "no gh.py or tools/scan_site_data.py: run it from the unpacked release"
 
-# A GitHub gateway has no devices: refuse a labgate.yaml with targets: (gh would be refused there anyway, and naming
-# gh alone in a new targets file would turn every device target off)
-if grep -q '^targets:' "$LABGATE_DIR/labgate.yaml" 2>/dev/null; then
-  die "$LABGATE_DIR/labgate.yaml has targets: this is a device gateway; use a gateway of its own (docs/github.md)"
+# A GitHub gateway has no device targets (docs/github.md). Refused here rather than writing a targets file naming only
+# gh, which would quietly turn this gateway's device targets off.
+if [[ -f $LABGATE_DIR/labgate.yaml ]]; then
+  devices=$(python3 -I - "$LABGATE_DIR/lib" "$LABGATE_DIR/labgate.yaml" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+from labgate import config
+with open(sys.argv[2], encoding="utf-8") as f:
+    cfg = config.parse(f.read(config.MAX_BYTES + 1), sys.argv[2], later=True)
+print(" ".join(n for n, t in cfg.targets.items() if t.urls))
+PY
+) || die "$LABGATE_DIR/labgate.yaml can't be read (above): nothing installed"
+  [[ -z $devices ]] || die "$LABGATE_DIR/labgate.yaml has device targets ($devices): a GitHub gateway is a" \
+    "labgate of its own, with no device targets (docs/github.md): nothing installed"
 fi
 
 install -m 0644 -o root -g root "$top/tools/scan_site_data.py" "$LABGATE_DIR/lib/scan_site_data.py"

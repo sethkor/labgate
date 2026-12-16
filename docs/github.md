@@ -14,7 +14,7 @@ flowchart LR
 **Use a gateway of its own** for GitHub: a separate small guest, never the labgate that holds your device keys or
 your AWS gateway. They're different trust domains, so taking over one must not give the other
 ([design](design.md#one-gateway-per-trust-domain)). labgate enforces it: `gh` calls are refused, and `check` warns,
-while the gateway also has a device target or another plugin's target.
+while the gateway also has a device target, or another plugin's target or role.
 
 **What the agent can do**, in the repositories you list and nothing else:
 
@@ -125,13 +125,14 @@ Each is off until you set it:
 ```yaml
 plugins:
   gh:
-    rerun: [example-org/app]              # re-run any workflow run or job in these repositories
+    rerun:                                # re-run a run or job of these workflows
+      example-org/app: [checks.yml]
     dispatch:                             # start these workflows on a branch (never the default branch)
       example-org/app: [checks.yml]
     accept_invitations: true              # `gh invitations` accepts invitations to the listed repositories
 ```
 
-`rerun` covers every workflow in the repository, so only turn it on where no workflow deploys or releases: a re-run
-replays its commit with the rights of whoever started it. In `dispatch`, name only workflows that check code:
-`dispatch` runs the copy of the workflow file on the branch the agent names, which the agent may have changed. An
-invitation with Admin access is never accepted; you accept that one yourself.
+Name only workflows that check code, never ones that deploy or release: a re-run replays its commit with the rights of
+whoever started it, and `dispatch` runs the copy of the workflow file on the branch the agent names, which the agent
+may have changed. `dispatch` takes a branch only, never a tag. An invitation with Admin access is never accepted; you
+accept that one yourself.

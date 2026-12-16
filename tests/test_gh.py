@@ -6,6 +6,7 @@ openssl, as the other suites."""
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -280,17 +281,36 @@ class GhPlugin(unittest.TestCase):
     # --- the extras ---------------------------------------------------------------------------------------------
 
     def test_rerun_and_dispatch_where_set(self):
-        gw = self.gateway(extra="    rerun: [example-org/app]\n    dispatch:\n      example-org/app: [open-pr.yml]\n")
-        self.stub.answer("POST", f"{R}/actions/runs/5/rerun-failed-jobs", 201, {})
+        gw = self.gateway(extra="    rerun: {example-org/app: [checks.yml]}\n"
+                                "    dispatch:\n      example-org/app: [open-pr.yml]\n")
+        self.stub.answer("GET", f"{R}/actions/runs/5", body={"path": ".github/workflows/checks.yml"})
+        self.stub.answer("GET", f"{R}/actions/runs/6", body={"path": ".github/workflows/release.yml"})
+        self.stub.answer("GET", f"{R}/actions/jobs/7", body={"run_id": 5})
+        self.stub.answer("GET", f"{R}/actions/jobs/8", body={"run_id": 6})
+        self.stub.answer("POST", f"{R}/actions/(?:runs/[0-9]+/rerun-failed-jobs|jobs/[0-9]+/rerun)", 201, {})
+        self.stub.answer("GET", f"{R}/branches/fix/x", body={"name": "fix/x"})
+        self.stub.answer("GET", f"{R}/branches/both", body={"name": "both"})
+        self.stub.answer("GET", f"{R}/git/ref/tags/both", body={"ref": "refs/tags/both"})
         self.stub.answer("POST", f"{R}/actions/workflows/open-pr.yml/dispatches", 204)
         self.goes(gw, "POST", f"{R}/actions/runs/5/rerun-failed-jobs")
+        self.goes(gw, "POST", f"{R}/actions/jobs/7/rerun")
         self.goes(gw, "POST", f"{R}/actions/workflows/open-pr.yml/dispatches", body={"ref": "fix/x"})
+        self.assertEqual(len(self.sent("POST")), 3)
+        # a run or job of a workflow rerun doesn't list, a tag, a branch a tag shares a name with: read, not sent
+        self.refused(gw, "POST", f"{R}/actions/runs/6/rerun-failed-jobs", why="release.yml isn't", nothing=False)
+        self.refused(gw, "POST", f"{R}/actions/jobs/8/rerun", why="release.yml isn't", nothing=False)
+        self.refused(gw, "POST", f"{R}/actions/workflows/open-pr.yml/dispatches", body={"ref": "v1.2.0"},
+                     why="isn't a branch", nothing=False)
+        self.refused(gw, "POST", f"{R}/actions/workflows/open-pr.yml/dispatches", body={"ref": "both"},
+                     why="a tag is also named", nothing=False)
+        # refused before anything is read
         self.refused(gw, "POST", f"{R}/actions/runs/5/rerun", body={"enable_debug_logging": True})
         self.refused(gw, "POST", f"{R}/actions/workflows/release.yml/dispatches", body={"ref": "fix/x"})
         for ref in ("main", "refs/heads/x", "HEAD", "a" * 40):
             self.refused(gw, "POST", f"{R}/actions/workflows/open-pr.yml/dispatches", body={"ref": ref})
         self.refused(gw, "POST", f"{P}/actions/runs/5/rerun")
-        gw = self.gateway(extra="    rerun: [example-org/other]\n    dispatch: {example-org/other: [open-pr.yml]}\n")
+        gw = self.gateway(extra="    rerun: {example-org/other: [checks.yml]}\n"
+                                "    dispatch: {example-org/other: [open-pr.yml]}\n")
         self.refused(gw, "POST", "/repos/example-org/other/actions/runs/5/rerun", why="listed repositories")
         self.refused(gw, "POST", "/repos/example-org/other/actions/workflows/open-pr.yml/dispatches",
                      body={"ref": "x"}, why="listed repositories")
@@ -332,6 +352,43 @@ class GhPlugin(unittest.TestCase):
         self.assertTrue(any(a["methods"] == ["POST"] and a["path"].endswith("/pulls") for a in allow))
         self.assertFalse(any("actions" in a["path"] for a in allow))   # rerun and dispatch aren't on
         self.assertEqual([v["name"] for v in t["verbs"] if v["name"] == "invitations"], ["invitations"])
+
+
+class Installer(unittest.TestCase):
+    """install-gh.sh, run for real (as root: it installs root's files) into a scratch labgate directory."""
+
+    def install(self, yaml_text):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        lg = os.path.join(tmp, "labgate")
+        os.makedirs(os.path.join(lg, "lib", "plugins"))
+        os.symlink(os.path.join(ROOT, "lib", "labgate"), os.path.join(lg, "lib", "labgate"))
+        open(os.path.join(lg, "labgate-api"), "w").close()
+        os.chmod(os.path.join(lg, "labgate-api"), 0o755)
+        with open(os.path.join(lg, "labgate.yaml"), "w") as f:
+            f.write(yaml_text)
+        p = subprocess.run(["bash", os.path.join(ROOT, "packaging", "gh", "install-gh.sh")],
+                           env=dict(os.environ, LABGATE_DIR=lg), capture_output=True, text=True, timeout=60,
+                           check=False)
+        return lg, p
+
+    @unittest.skipUnless(os.geteuid() == 0, "as root (CI)")
+    def test_installs_on_a_gateway_of_its_own(self):
+        lg, p = self.install(f"notify: none\nplugins:\n  gh:\n    bot: {BOT}\n")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(os.listdir(os.path.join(lg, "lib", "plugins")), ["gh.py"])
+        self.assertTrue(os.path.isfile(os.path.join(lg, "lib", "scan_site_data.py")))
+        with open(os.path.join(lg, "targets")) as f:
+            self.assertEqual(f.read().split(), ["gh"])
+
+    @unittest.skipUnless(os.geteuid() == 0, "as root (CI)")
+    def test_refuses_a_gateway_with_device_targets(self):
+        lg, p = self.install("notify: none\ntargets:\n  unifi-network:\n    url: https://unifi.example.com\n")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("has device targets (unifi-network)", p.stderr)
+        self.assertEqual(os.listdir(os.path.join(lg, "lib", "plugins")), [])
+        self.assertFalse(os.path.exists(os.path.join(lg, "targets")))
+        self.assertFalse(os.path.exists(os.path.join(lg, "lib", "scan_site_data.py")))
 
 
 class Docs(unittest.TestCase):

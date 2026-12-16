@@ -26,9 +26,9 @@ key has a forced command and a role.
 | Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | Works; setup guide to come |
 
 Every target but UniFi Access is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it
-may make (or `open`). Each
-one's settings are in [the example config](packaging/config/labgate.yaml.example). Other device types can be
-added as plugins in `/etc/labgate/lib/plugins/` (how: [`lib/labgate/plugins.py`](lib/labgate/plugins.py)).
+may make (or `open`). Each one's settings are in [the example config](packaging/config/labgate.yaml.example).
+Other device types can be added as plugins in `/etc/labgate/lib/plugins/` (how:
+[`lib/labgate/plugins.py`](lib/labgate/plugins.py)).
 
 ## Why
 

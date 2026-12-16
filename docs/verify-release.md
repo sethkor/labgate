@@ -12,5 +12,12 @@ and `--source-ref`, `gh` accepts provenance made by any workflow in the reposito
 
 ## The signed tag
 
-The release's tag is signed with the maintainer's SSH key: `git verify-tag vX.Y.Z` in a clone, against a copy of
-the key you keep yourself ([CONTRIBUTING.md](../CONTRIBUTING.md), "Releasing").
+The release's tag is signed with the maintainer's SSH key. Keep your own copy of that key in an allowed-signers file
+(`ssh-keygen`'s format, as in `.github/allowed_signers`: `<name> namespaces="git" <public key>`), then in a clone:
+
+```sh
+git -c gpg.ssh.allowedSignersFile=<your copy> verify-tag vX.Y.Z
+```
+
+Without `gpg.ssh.allowedSignersFile` git can't check an SSH signature at all. More on the key:
+[CONTRIBUTING.md](../CONTRIBUTING.md), "Releasing".

@@ -9,6 +9,8 @@ A plugin shipped with labgate: packaging/aws/install-aws.sh installs it at /etc/
 - role aws-renew (prefix aws-cert): `csr` makes a new private key on the gateway and prints its certificate signing
   request; `install` takes the signed certificate on stdin and switches to the new pair. The key never leaves the
   gateway. packaging/aws/labgate-aws-ca.sh runs both from wherever the CA's key is.
+- an action for the actions timer (labgate-actions.timer, which install-aws.sh installs): `aws cert-check` posts a
+  warning while the certificate has less than WARN_HOURS left, so a renewal that keeps failing is noticed.
 
 Policy in code, identifiers in config. Here, and reviewed with every release: the services and operations a call may
 name, the deny list, the argument rules, the refused flags and the limits. A labgate.yaml edit can't widen any of
@@ -16,7 +18,8 @@ them. In labgate.yaml (plugins.aws): the account map (name -> read-only role ARN
 Anywhere ARNs, and the CLI's and helper's paths. Every check runs before a credential is touched or anything is sent.
 
 An AWS gateway is its own trust domain: aws calls are refused on a gateway that also has device targets (a
-labgate.yaml target with a url) or another plugin's target, so AWS sessions and device keys never share a guest.
+labgate.yaml target with a url), another plugin's target or another plugin's role, so AWS sessions and device keys
+never share a guest.
 Standard library and labgate's own modules only; the AWS CLI and openssl run as programs.
 """
 import calendar
@@ -148,7 +151,8 @@ MAX_ITEMS = 1000               # --max-items added unless a smaller one is given
 JSON_PARAMS_MAX = 64           # keys in a JSON object of the operation's options (help --json's parameters)
 
 ACCOUNT = re.compile(r"[a-z][a-z0-9-]{0,39}")
-VERBS = ("accounts", "whoami")   # no account may be named one
+CERT_CHECK = "cert-check"      # the actions timer's command (aws cert-check)
+VERBS = ("accounts", "whoami", CERT_CHECK)   # no account may be named one
 PARTITION = r"arn:aws(?:-[a-z]+)*"
 ROLE_ARN = re.compile(PARTITION + r":iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,128}")
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -164,7 +168,9 @@ GATEWAY_PROFILE = "gateway"   # the CLI profile with credential_process; each ac
 SUBJECT = "labgate-aws"        # the CSR's subject; the signer sets the certificate's own (labgate-aws-ca.sh)
 CSR_TIMEOUT = 30
 CERT_MAX = 16 * 1024           # bytes of a certificate on stdin
-WARN_HOURS = 6                 # check warns when the certificate has less than this left
+WARN_HOURS = 6                 # check warns, and the actions timer posts, when the certificate has less than this left
+CERT_CHECK_EVERY = 3 * 3600    # s between the actions timer's certificate checks (a post each time it's short)
+NOT_BEFORE_SKEW = 300          # s a new certificate's notBefore may be ahead of the gateway's clock
 OPENSSL = "/usr/bin/openssl"
 
 
@@ -230,9 +236,11 @@ def usage(what):
 
 
 def others():
-    """The other targets this gateway has: labgate.yaml's device targets with a url, and other plugins' targets."""
+    """What else this gateway has: labgate.yaml's device targets with a url, other plugins' targets, and other
+    plugins' roles (their commands could hold their own credentials)."""
     devices = [n for n, t in gateway.CFG.targets.items() if t.urls]
-    return devices + [n for n in policy.PLUGINS.targets if n != NAME]
+    return (devices + [n for n in policy.PLUGINS.targets if n != NAME]
+            + [f"role {n}" for n in policy.PLUGINS.roles if n != RENEW_ROLE])
 
 
 def mixed_ok():
@@ -533,6 +541,13 @@ def run_cli(argv, env, cwd, timeout, out_max):
     return p.returncode, bytes(out), bytes(err), over
 
 
+def readable(v, limit=200):
+    """Text from AWS or the CLI for one line (check's): control characters dropped, whitespace runs one space, at
+    most limit characters. Spaces, quotes and = kept, unlike policy._clean (a journal field's)."""
+    v = re.sub(r"\s+", " ", CONTROL.sub(" ", str(v))).strip()
+    return (v[:limit] + "…") if len(v) > limit else v
+
+
 def clean_text(b):
     """Text from AWS or the CLI for the caller: control characters (but newline and tab) dropped. Data, never
     instructions."""
@@ -544,11 +559,12 @@ def not_configured(why):
                                         "refused, nothing sent)", NAME)
 
 
-def call(verb, logged, profile, argv, text=False, retry_items=False):
+def call(verb, logged, profile, argv, text=False, retry_items=False, detail=""):
     """Run the CLI once (twice with retry_items: again without the --max-items the gateway added, when the CLI says
     the operation takes none) and answer (status, out) for the core's emit: 200 and its JSON (or text), else 502 and
-    {"error": its stderr, "exit": its code}. One journal line (event=call target=aws method=<verb> path=<what>
-    status=<exit>:<bytes>), never the output. Past a limit: refused aws-limit, exit 3."""
+    {"error": its stderr, "exit": its code}. One journal line (event=call target=aws method=<verb> path=<what and
+    detail> status=<exit>:<bytes>), never the output; detail is the call's checked options (logged_options). Past a
+    limit: refused aws-limit, exit 3."""
     timeout, out_max = TIMEOUT, OUT_MAX   # read at the call: the tests set them
     s = settings()
     missing = [k for k in ("trust_anchor_arn", "profile_arn", "role_arn") if not s[k]]
@@ -569,7 +585,7 @@ def call(verb, logged, profile, argv, text=False, retry_items=False):
             argv = [w for i, w in enumerate(argv) if w != "--max-items" and argv[i - 1:i] != ["--max-items"]]
             rc, out, err, over = run_cli(argv, env, home, timeout, out_max)
     except OSError as e:   # the CLI missing or not runnable, the home unwritable: nothing was sent
-        policy.audit("call", target=NAME, method=verb, path=logged, status=f"error:{type(e).__name__}")
+        policy.audit("call", target=NAME, method=verb, path=logged + detail, status=f"error:{type(e).__name__}")
         return 502, {"error": f"the AWS CLI couldn't run ({type(e).__name__})"}
     finally:
         os.close(lock)
@@ -578,7 +594,7 @@ def call(verb, logged, profile, argv, text=False, retry_items=False):
                  f"it ran past {timeout} s")
         policy.refuse("aws-limit", f"{gateway.PROG}: aws: {logged}: {limit}, so it was cut (killed; the call went "
                                    "to AWS): narrow it with --query, --max-items or a prefix", NAME)
-    policy.audit("call", target=NAME, method=verb, path=logged, status=f"{rc}:{len(out)}")
+    policy.audit("call", target=NAME, method=verb, path=logged + detail, status=f"{rc}:{len(out)}")
     if rc != 0:
         return 502, {"error": clean_text(err).strip()[-ERR_MAX:] or f"the AWS CLI exited {rc}", "exit": rc}
     if text:
@@ -587,6 +603,17 @@ def call(verb, logged, profile, argv, text=False, retry_items=False):
         return 200, (json.loads(out) if out.strip() else {})
     except ValueError:
         return 200, clean_text(out)
+
+
+OPTION_LOG_MAX = 60   # characters of each option word in the journal line (the line's path field stops at 200)
+
+
+def logged_options(own, ctl):
+    """The call's options for its journal line, after every check: the operation's own words, then --region and
+    --query when given, each cut to OPTION_LOG_MAX (the audit line cleans them: spaces become _). Which role,
+    bucket or prefix a call read, never what came back."""
+    words = list(own) + [w for k in ("--region", "--query") if k in ctl for w in (k, ctl[k])]
+    return "".join(" " + (w[:OPTION_LOG_MAX] + "…" if len(w) > OPTION_LOG_MAX else w) for w in words)
 
 
 def aws_words(args, ts):
@@ -619,7 +646,8 @@ def aws_words(args, ts):
             argv += ["--query", ctl["--query"]]
         argv += ["--max-items", ctl.get("--max-items", str(MAX_ITEMS))]
     return call("CALL", f"{account}/{service}/{op}", f"acct-{account}", argv,
-                text=ls or ctl.get("--output") == "text", retry_items=not ls and "--max-items" not in ctl)
+                text=ls or ctl.get("--output") == "text", retry_items=not ls and "--max-items" not in ctl,
+                detail=logged_options(own, ctl))
 
 
 # --- the key pair: aws-cert csr and install (role aws-renew) -----------------------------------------------------
@@ -670,8 +698,9 @@ def _field(text, name):
 
 def cert_install():
     """The signed certificate from stdin, for pki/pending's key: checked (one certificate, its public key the pending
-    key's, valid now, for client use), then the pair becomes pki/current. The previous pair is kept for a call that
-    resolved it already; older ones are removed."""
+    key's, valid now (notBefore at most NOT_BEFORE_SKEW ahead, for clocks a little apart), for client use), then the
+    pair becomes pki/current. The previous pair is kept for a call that resolved it already; older ones are
+    removed."""
     pending = aws_dir("pki", "pending")
     key = os.path.join(pending, "key.pem")
     if not os.path.isfile(key):
@@ -686,6 +715,9 @@ def cert_install():
     rc, _ = openssl("x509", "-noout", "-checkend", "0", data=data)
     if rc:
         cert_refused("the certificate has expired")
+    start = cert_time(data, "startdate", "notBefore")
+    if start is None or start > time.time() + NOT_BEFORE_SKEW:
+        cert_refused("the certificate isn't valid yet (its notBefore is ahead of this gateway's clock)")
     rc, txt = openssl("x509", "-noout", "-text", data=data)
     if rc or "TLS Web Client Authentication" not in txt.decode("utf-8", "replace"):
         cert_refused("the certificate isn't for client use (extendedKeyUsage clientAuth)")
@@ -723,14 +755,54 @@ def cert_words(args, argv):
     policy.refuse(*RENEW_ONLY)
 
 
-def cert_left(cert):
-    """Seconds the certificate at cert has left, or None when it can't be read."""
-    rc, out = openssl("x509", "-noout", "-enddate", "-in", cert)
-    end = _field(out.decode("utf-8", "replace"), "notAfter") if rc == 0 else ""
+def cert_time(data, option, field):
+    """A certificate's (PEM bytes) notBefore or notAfter as epoch seconds, or None when it can't be read."""
+    rc, out = openssl("x509", "-noout", f"-{option}", data=data)
+    when = _field(out.decode("utf-8", "replace"), field) if rc == 0 else ""
     try:
-        return calendar.timegm(time.strptime(end, "%b %d %H:%M:%S %Y GMT")) - time.time()
+        return calendar.timegm(time.strptime(when, "%b %d %H:%M:%S %Y GMT"))
     except ValueError:
         return None
+
+
+def cert_left(cert, now=None):
+    """Seconds the certificate at cert has left (from now, the clock by default), or None when it can't be read."""
+    try:
+        with open(cert, "rb") as f:
+            data = f.read(CERT_MAX + 1)
+    except OSError:
+        return None
+    end = cert_time(data, "enddate", "notAfter")
+    return None if end is None else end - (time.time() if now is None else now)
+
+
+def cert_problem(left):
+    """check's and the timer's warning for a certificate with left seconds (None: unreadable), or None."""
+    if left is None:
+        return "the certificate can't be read"
+    if left < WARN_HOURS * 3600:
+        return f"the certificate has {max(0, int(left // 60))} minutes left: is renewal running?"
+    return None
+
+
+def cert_check(word, ts):
+    """aws cert-check, the actions timer's (labgate-api --actions, every CERT_CHECK_EVERY): while the certificate has
+    less than WARN_HOURS left, or can't be read, post a warning to the alerts channel (the journal with notify:
+    none). No certificate yet is check's to say, not a post. For the timer only: a client is refused.
+    HL_TEST_NOW (epoch seconds) stands in for the clock in tests, as for the core's certificate check; clients
+    can't set it (sshd passes no environment, and this refuses them)."""
+    if os.environ.get("SSH_CONNECTION"):
+        usage(f"{CERT_CHECK} is the actions timer's")
+    pair = current_pair()
+    if pair is None:
+        return 200, {"certificate": "none yet"}
+    problem = cert_problem(cert_left(pair[0], float(os.environ.get("HL_TEST_NOW") or time.time())))
+    if problem is None:
+        return 200, {"certificate": "ok"}
+    sent = policy.post_or_spool(f":warning: {gateway.GW}: aws: {policy.slack_text(problem)} "
+                                f"(`{gateway.hint('client_ssh')} check`; docs/aws.md, step 4)")
+    policy.audit("call", target=NAME, method="CERT-CHECK", status=f"warned:{sent}")
+    return 200, {"certificate": problem, "posted": sent}
 
 
 # --- check ----------------------------------------------------------------------------------------------------------
@@ -746,10 +818,9 @@ def aws_check(env):
     if pair is None:
         return ["WARNING: no certificate yet: run packaging/aws/labgate-aws-ca.sh renew where the CA is"]
     lines, left = [], cert_left(pair[0])
-    if left is None:
-        lines.append("WARNING: the certificate can't be read")
-    elif left < WARN_HOURS * 3600:
-        lines.append(f"WARNING: the certificate has {max(0, int(left // 60))} minutes left: is renewal running?")
+    problem = cert_problem(left)
+    if problem:
+        lines.append(f"WARNING: {problem}")
     try:
         s = settings()
         status, out = call("WHOAMI", GATEWAY_PROFILE, GATEWAY_PROFILE,
@@ -758,7 +829,7 @@ def aws_check(env):
         return lines + [f"error: {policy.exit_text(e)}"]
     if status != 200 or not isinstance(out, dict):
         why = out.get("error", status) if isinstance(out, dict) else status
-        return lines + [f"error: {policy._clean(why)[:200]}"]
+        return lines + [f"error: {readable(why)}"]
     hours = f", certificate {int(left // 3600)} h left" if left is not None else ""
     return lines + [f"ok, {policy._clean(out.get('Arn', '?'))}, {len(settings()['accounts'])} accounts{hours}"]
 
@@ -792,8 +863,10 @@ AWS_HELP = {
          "description": "sts get-caller-identity in an account, or as the gateway's own role",
          "params": [dict(_ACCOUNT, required=False)]},
         {"name": "accounts", "argv": ["accounts"], "effect": "read", "output": "json", "jq": True, "params": [],
-         "description": "the accounts, regions and services here; nothing sent"}]}
+         "description": "the accounts, regions and services here; nothing sent"}],
+    "hidden": {CERT_CHECK: "the actions timer's: it refuses a client"}}
 
+RENEW_ROLE = "aws-renew"
 RENEW_ONLY = ("aws-renew-only", "the aws-renew key may only run: csr, or install with the certificate on stdin")
 
 
@@ -807,8 +880,10 @@ def register(api):
     api.config_key("signing_helper", _safe_path, "/usr/local/bin/aws_signing_helper")
     api.config_key("session_name", config._matching(SESSION, "a role session name (2 to 64 of A-Z, a-z, 0-9 and "
                                                              "+=,.@_-)"), "labgate")
-    api.refusals("aws-not-allowed", "aws-role", "aws-limit", "aws-mixed", "aws-cert", "aws-renew-only")   # posted
-    api.role("aws-renew", Role(RENEW_ONLY, prefix="aws-cert", commands={"aws-cert": cert_words},
+    # posted; aws-renew-role is the core's refusal of aws-cert from any other key
+    api.refusals("aws-not-allowed", "aws-role", "aws-limit", "aws-mixed", "aws-cert", "aws-renew-only",
+                 f"{RENEW_ROLE}-role")
+    api.role(RENEW_ROLE, Role(RENEW_ONLY, prefix="aws-cert", commands={"aws-cert": cert_words},
                                reads_secrets=False, help=False))
     api.target(NAME, Target(
         base=lambda env: "aws-cli",   # no URL: the CLI picks AWS's endpoints, and no option may change them
@@ -817,6 +892,8 @@ def register(api):
         probe=None,
         probe_fn=aws_check,
         words=aws_words,
+        commands={CERT_CHECK: cert_check},
         reads=True,
         opt_in=True,
         title="AWS (read-only, through the AWS CLI)", help=AWS_HELP))
+    api.action(NAME, CERT_CHECK, CERT_CHECK_EVERY)

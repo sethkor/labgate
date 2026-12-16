@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -200,6 +201,19 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.runs()[1]["profile"], "acct-prod")
 
+    def test_journal_line_names_the_options(self):
+        gw = self.gateway()
+        self.pair(gw)
+        rc, _, err, audit = gw.run("aws", "prod", "iam", "get-role", "--role-name", "reader", "--query", "Role.Arn",
+                                   "--region", "eu-west-1")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("path=prod/iam/get-role_--role-name_reader_--region_eu-west-1_--query_Role.Arn", audit)
+        rc, _, err, audit = gw.run("aws", "prod", "s3api", "list-objects-v2", "--bucket", "b", "--prefix",
+                                   "p" * 100)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("--prefix_" + "p" * 60 + "…", audit)
+        self.assertNotIn("p" * 61, audit)
+
     def test_output_past_the_limit_is_cut(self):
         gw = self.gateway()
         self.pair(gw)
@@ -264,6 +278,20 @@ class AwsPlugin(unittest.TestCase):
         _, out, _, _ = gw.run("check", role="admin")
         self.assertIn("WARNING: this gateway also has unifi-network", out)
         self.assertEqual(self.runs(), [])
+
+    def test_not_with_another_plugins_role(self):
+        gw = self.gateway()
+        self.pair(gw)
+        other = os.path.join(gw.dir, "lib", "plugins", "other.py")
+        with open(other, "w") as f:
+            f.write("from labgate.plugins import Role\nPLUGIN_API = 1\n\n\ndef register(api):\n"
+                    "    api.role('vault', Role(('vault-only', 'vault runs hello only'), "
+                    "commands={'hello': lambda a, v: (200, {})}))\n")
+        os.chmod(other, 0o644)
+        _, audit = self.refused(gw, "accounts", why="role vault")
+        self.assertIn("aws-mixed", audit)
+        _, out, _, _ = gw.run("check", role="admin")
+        self.assertIn("WARNING: this gateway also has role vault", out)
 
     def test_bad_settings_stop_the_call(self):
         gw = self.gateway(extra="    session_name: 'a b'\n")
@@ -367,9 +395,60 @@ class AwsPlugin(unittest.TestCase):
 
     def test_agent_may_not_renew(self):
         gw = self.gateway()
-        rc, _, err, _ = gw.run("aws-cert", "csr")
+        rc, _, err, audit = gw.run("aws-cert", "csr")
         self.assertEqual(rc, 3, err)
+        self.assertIn("reason=aws-renew-role", audit)
         self.assertFalse(os.path.exists(os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki")))
+
+
+    @unittest.skipUnless(have_openssl3(), "needs OpenSSL 3")
+    def test_actions_timer_warns_of_an_expiring_certificate(self):
+        gw = self.gateway()
+        ca = os.path.join(self.tmp, "ca")
+        ssh = self.ssh_stub(gw)
+        self.assertEqual(self.ca(ssh, "init", ca).returncode, 0)
+        p = self.ca(ssh, "renew", ca, "gw")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # a client may not run it
+        self.refused(gw, "cert-check", code=2, why="actions timer's")
+        state = os.path.join(gw.home, ".local", "state", "labgate", "actions-last.json")
+        timer = {"SSH_CONNECTION": ""}   # the timer's run: not through sshd
+        rc, out, err, _ = gw.run("--actions", env=timer)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out), {"aws cert-check": {"certificate": "ok"}})
+        os.unlink(state)   # due again at once
+        later = dict(timer, HL_TEST_NOW=str(time.time() + 20 * 3600))   # about 4 hours left
+        rc, out, err, _ = gw.run("--actions", env=later)
+        self.assertEqual(rc, 0, err)
+        got = json.loads(out)["aws cert-check"]
+        self.assertRegex(got["certificate"], r"the certificate has [0-9]+ minutes left")
+        self.assertEqual(got["posted"], "unnotified")   # notify: none: it went to the journal
+        self.assertEqual(self.runs(), [])
+
+    @unittest.skipUnless(have_openssl3() and "-not_before" in subprocess.run(
+        ["openssl", "x509", "-help"], capture_output=True, text=True, check=False).stderr,
+        "needs openssl x509 -not_before (OpenSSL 3.4 or later)")
+    def test_install_refuses_a_certificate_not_valid_yet(self):
+        gw = self.gateway()
+        ca = os.path.join(self.tmp, "ca")
+        ssh = self.ssh_stub(gw)
+        self.assertEqual(self.ca(ssh, "init", ca).returncode, 0)
+        p = subprocess.run([ssh, "gw", "csr"], capture_output=True, text=True, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        csr, ext, cert = (os.path.join(self.tmp, n) for n in ("csr", "ext", "cert.pem"))
+        with open(csr, "w") as f:
+            f.write(p.stdout)
+        with open(ext, "w") as f:
+            f.write("extendedKeyUsage = clientAuth\n")
+        start = time.strftime("%Y%m%d%H%M%SZ", time.gmtime(time.time() + 3600))   # an hour ahead
+        subprocess.run(["openssl", "x509", "-req", "-in", csr, "-CA", os.path.join(ca, "ca.crt"), "-CAkey",
+                        os.path.join(ca, "ca.key"), "-not_before", start, "-days", "1", "-extfile", ext, "-out",
+                        cert], capture_output=True, check=True)
+        with open(cert) as crt:
+            p = subprocess.run([ssh, "gw", "install"], stdin=crt, capture_output=True, text=True, check=False)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("isn't valid yet", p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki", "current")))
 
 
 class Installer(unittest.TestCase):
@@ -398,12 +477,33 @@ class Installer(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(lg, "lib", "plugins")), [])
         self.assertFalse(os.path.exists(os.path.join(lg, "targets")))
 
+    @unittest.skipUnless(os.geteuid() == 0 and os.uname().machine in ("x86_64", "aarch64"), "as root (CI)")
+    def test_refuses_a_gateway_with_device_targets(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        lg = os.path.join(tmp, "labgate")
+        os.makedirs(os.path.join(lg, "lib", "plugins"))
+        os.symlink(os.path.join(ROOT, "lib", "labgate"), os.path.join(lg, "lib", "labgate"))
+        open(os.path.join(lg, "labgate-api"), "w").close()
+        os.chmod(os.path.join(lg, "labgate-api"), 0o755)
+        with open(os.path.join(lg, "labgate.yaml"), "w") as f:
+            f.write("notify: none\ntargets:\n  unifi-network:\n    url: https://unifi.example.com\n")
+        env = dict(os.environ, LABGATE_DIR=lg, BIN_DIR=os.path.join(tmp, "out"), CLI_DIR=os.path.join(tmp, "cli"))
+        p = subprocess.run(["bash", os.path.join(ROOT, "packaging", "aws", "install-aws.sh")], env=env,
+                           capture_output=True, text=True, timeout=60, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("has device targets (unifi-network)", p.stderr)
+        self.assertEqual(os.listdir(os.path.join(lg, "lib", "plugins")), [])
+        self.assertFalse(os.path.exists(os.path.join(lg, "targets")))
+        self.assertFalse(os.path.exists(os.path.join(tmp, "out")))
+
 
 class Pins(unittest.TestCase):
     def test_versions_and_hashes_are_pinned(self):
         text = read(os.path.join(ROOT, "packaging", "aws", "install-aws.sh"))
         for name in ("AWS_CLI_SHA256", "HELPER_SHA256"):
-            self.assertRegex(text, rf"(?m)^{name}=[0-9a-f]{{64}}$")
+            for arch in ("X86_64", "AARCH64"):
+                self.assertRegex(text, rf"(?m)^{name}_{arch}=[0-9a-f]{{64}}$")
         for name in ("AWS_CLI_VERSION", "HELPER_VERSION"):
             self.assertRegex(text, rf"(?m)^{name}=[0-9]+\.[0-9]+\.[0-9]+$")
         self.assertNotRegex(text, r"curl[^\n]*\|\s*(ba)?sh")

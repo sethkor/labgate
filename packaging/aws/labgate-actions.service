@@ -1,0 +1,17 @@
+# labgate: the plugins' fixed actions (labgate-api --actions); on an AWS gateway, the certificate check that posts a
+# warning while the certificate is close to expiring. Installed by packaging/aws/install-aws.sh. Runs as the service
+# user, as labgate-slack.service does.
+[Unit]
+Description=labgate: the plugins' fixed actions
+
+[Service]
+Type=oneshot
+User=labgate
+Group=labgate
+ExecStart=/usr/local/bin/labgate-api --actions
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/labgate
+PrivateTmp=yes
+TimeoutStartSec=300

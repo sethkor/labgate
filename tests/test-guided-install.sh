@@ -9,8 +9,8 @@
 # unifi-access's port and pin, the certificate override, the interactive questions on a pty (each answer read, a
 # bad one asked again, the key typed hidden), the dry run (nothing made), the release pin
 # (tools/pin-installer.sh), and refusals of bad answers before anything is made: a pattern or an unknown name as an
-# address, a too-wide network, a wrong sha256, a private key, the admin key the agent's, http://, an unknown type, a
-# reserved name, no key file. Needs root (CI's Debian container), python3-yaml, openssh-client.
+# address, a too-wide network, a wrong sha256, a release from before the installer, a private key, the admin key the
+# agent's, http://, an unknown type, a reserved name, no key file. Needs root (CI's Debian container), python3-yaml, openssh-client.
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(dirname "$here")

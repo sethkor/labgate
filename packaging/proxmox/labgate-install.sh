@@ -85,7 +85,7 @@ Device (the first one; add more later in labgate.yaml):
 
   --non-interactive          ask nothing: every answer from the flags (or its default)
   --dry-run                  show what would be done; change nothing (with --tarball, it also checks the
-                             keys file and shows create-lxc.sh's commands)
+                             keys file and the release, and shows create-lxc.sh's commands)
   -h, --help                 this help
 EOF
 }
@@ -326,6 +326,9 @@ fi
 if [[ -n $TARBALL ]]; then
   [[ -z $VERSION ]] || die "--tarball or --version, not both"
   [[ -r $TARBALL ]] || die "can't read --tarball $TARBALL"
+  # Too old for this installer (no keys.store, below)? Said now, before any question
+  grep -q '^def store(' <(tar -xzOf "$TARBALL" --wildcards '*/lib/labgate/keys.py' 2>/dev/null) ||
+    die "$TARBALL is a release from before this installer (it can't store the device's key), or not a labgate release: use a newer release"
   if [[ -z $SHA256 && -n $PINNED_SHA256 ]]; then
     SHA256=$PINNED_SHA256   # a release's copy checks a tarball it's given against its own release's sha256 too
     say "checking --tarball against this installer's own release, $PINNED_VERSION (--sha256 for another)"
@@ -638,11 +641,11 @@ if [[ -f $TARBALL ]]; then
   SRC=$work/src
   mkdir "$SRC"
   tar -xzf "$TARBALL" -C "$SRC" --strip-components=1 || die "$TARBALL isn't a labgate release tarball"
-  for f in install.sh packaging/proxmox/create-lxc.sh; do
+  for f in install.sh packaging/proxmox/create-lxc.sh lib/labgate/keys.py; do
     [[ -f $SRC/$f ]] || die "$TARBALL has no $f: not a labgate release"
   done
   # A release before the installer's has no keys.store (nor init's cert_sha256): refuse it before anything is made
-  grep -q '^def store(' "$SRC/lib/labgate/keys.py" 2>/dev/null ||
+  grep -q '^def store(' "$SRC/lib/labgate/keys.py" ||
     die "$TARBALL is a release from before this installer (it can't store the device's key): use a newer release"
   say "release checked: sha256 $SHA256"
   # The keys file, checked by the release's own install.sh (the rules the gateway itself keeps)
@@ -660,7 +663,7 @@ if (( DRY_RUN )); then
     bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" --dry-run
   else
     run "<the release's packaging/proxmox/create-lxc.sh>" "${lxc[@]}"
-    say "a dry run without --tarball downloads nothing, so the keys file isn't checked by install.sh and create-lxc.sh's own commands aren't shown: give --tarball FILE (the release's tarball) to see both"
+    say "a dry run without --tarball downloads nothing, so the keys file isn't checked by install.sh, the release isn't checked to be new enough for this installer, and create-lxc.sh's own commands aren't shown: give --tarball FILE (the release's tarball) for those"
   fi
   say "would then, in container $VMID: write labgate.yaml (gateway $GATEWAY_NAME; $DEVICE_NAME, $DEVICE_TYPE, $DEVICE_URL, read-only) through init's checks and install it with install.sh --config$([[ $WEBHOOK == none ]] || echo " --slack-webhook")"
   say "would store $SECRET_NAME${DEVICE_TOKEN_ID:+ and ${PREFIX}_TOKEN_ID}$( (( ! DEVICE_TLS_INSECURE )) || echo " and ${PREFIX}_TLS_INSECURE") as setkey does, then run labgate-api check"

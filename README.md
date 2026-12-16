@@ -49,60 +49,62 @@ can't make calls outside its role, and can't write without you seeing it. The de
 
 ## Install
 
-All paths run the same [`install.sh`](install.sh) on a dedicated Debian 12 or 13 machine, from a **pinned
-release**: a version tag and the tarball's sha256 from the [releases page](https://github.com/sethkor/labgate/releases)
-(each release's notes and its `SHA256SUMS`).
+On Proxmox VE, the guided installer does it all. As root on a node:
+
+```sh
+v=X.Y.Z   # the latest release, from the releases page
+curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/labgate-install.sh
+curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS && bash labgate-install.sh
+```
+
+The check must say `labgate-install.sh: OK`; if it doesn't, the script doesn't run. Then answer its questions. It asks
+for the computer your AI agent runs on (its DNS name, like `agent.example.com`; an IP address works too: a name is
+looked up once, now, so if that machine's address changes, update the key) and that machine's SSH public key, or makes
+the key pair for you and shows the private key once. It offers to add an admin key for changing device keys later, and
+asks your computer's address for it: make that key on your own computer, never on the agent's
+([docs/admin-keys.md](docs/admin-keys.md)). It shows the container's settings so you can change them, asks for your
+first device's type, address and API key (typed hidden), and offers Slack alerts.
+
+Nothing changes until you say yes. At the end it checks the device answers, then prints a `Host gw` block for the
+agent machine's `~/.ssh/config` and a first call to try, so `ssh gw …` works as this README shows it. To script it,
+`bash labgate-install.sh --help` lists a flag for every answer.
+
+### Install by hand
+
+Every path runs the same [`install.sh`](install.sh) on a dedicated Debian 12 or 13 machine, from a pinned release (a
+version tag and the tarball's sha256, from the [releases page](https://github.com/sethkor/labgate/releases)):
 
 | Path | For | How |
 |---|---|---|
-| **Proxmox LXC** (recommended) | Proxmox VE users | On a node, as root: `packaging/proxmox/create-lxc.sh --keys ./authorized_keys --version vX.Y.Z --sha256 <sha256>`: an unprivileged Debian container, 1 core, 256 MB, then `install.sh` inside it |
+| **Proxmox LXC** | Proxmox VE users who'd rather do each step themselves | On a node, as root: `packaging/proxmox/create-lxc.sh --keys ./authorized_keys --version vX.Y.Z --sha256 <sha256>`: an unprivileged Debian container, 1 core, 256 MB, then `install.sh` inside it |
 | **Proxmox LXC image built by pvebakery** | Proxmox VE users who rebuild guests rather than patch them | pvebakery's [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate): a container image built from a pinned release with `install.sh`, your keys supplied at launch, the device keys kept on a data volume across refreshes. An example to adapt; it hasn't been run on a real node yet |
 | **VM through cloud-init** | Any hypervisor or cloud with Debian cloud images | [`packaging/cloud-init/user-data.yaml`](packaging/cloud-init/user-data.yaml): fill in the version, sha256 and keys |
 | **install.sh** | A Debian 12/13 machine you've set aside for it | `sudo ./install.sh --keys ./authorized_keys` from the unpacked release (`--dry-run` first shows what it changes; it needs python3-yaml to read `labgate.yaml`, so `apt-get install python3-yaml` first on a fresh machine) |
 | Docker | Trying it only | [Below](#try-it-in-10-minutes-docker-try-only) |
 
-**Guided, on Proxmox VE:** [`packaging/proxmox/labgate-install.sh`](packaging/proxmox/labgate-install.sh) does the
-Proxmox LXC path from plain questions (keys, container, first device, Slack) and ends with a check and the agent's
-first command; each release from the next one attaches it, pinned to that release, and it refuses an older release
-(`--help` lists its flags for a scripted run).
+Then, whichever path you took (pvebakery's example says where its keys and secrets go):
 
-**On Proxmox VE**, `create-lxc.sh` makes the container once, and you upgrade it in place with each release's
-`install.sh`. To rebuild it from a recipe instead, tested before it ships and refreshed on the same identity, use
-[pvebakery](https://github.com/sethkor/pvebakery), an image pipeline for Proxmox VE, starting from its
-[labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate) (an example to adapt, not yet run
-on a real node).
+- **Keys:** one per caller, each with a role and `from=` its address
+  ([example](packaging/config/authorized_keys.example)); keep your admin key off the agent machine
+  ([docs/admin-keys.md](docs/admin-keys.md): what `from=` accepts, and why).
+- **Config:** `/etc/labgate/labgate.yaml` ([example](packaging/config/labgate.yaml.example)), or run `labgate-api
+  init` on the gateway to write one from questions.
+- **Device keys:** `ssh -t labgate@<gateway> setkey UNIFI_NETWORK_API_KEY` from your admin key, or from a secrets
+  manager ([docs/design.md](docs/design.md#plug-in-any-secret-manager)).
+- **Slack** (optional): [docs/slack.md](docs/slack.md).
 
-Then, whichever path you took (with pvebakery, its example's README says where the keys and secrets go):
+What's installed where: [docs/design.md](docs/design.md#whats-installed-where). Where to run it and why:
+[docs/placement.md](docs/placement.md).
 
-1. **Keys:** one per caller, each with a role and `from=` the caller's own address. `install.sh` accepts
-   addresses and networks only, no host names or patterns (`*`, `?`), and refuses a key with no `from=` or a very
-   wide one (`0.0.0.0/0`, anything wider than a /8 or /16); that catches mistakes, but keeping it narrow is up to
-   you. Format: [packaging/config/authorized_keys.example](packaging/config/authorized_keys.example). Keep your
-   admin key off the agent machine: [docs/admin-keys.md](docs/admin-keys.md).
-2. **Config:** `/etc/labgate/labgate.yaml` (root-owned 0644; every setting with its default:
-   [packaging/config/labgate.yaml.example](packaging/config/labgate.yaml.example), or `labgate-api init` on the
-   gateway writes one from questions). Each target under `targets:` is on when it has a `url:`, read-only unless
-   its `writes:` says otherwise. An unknown key or a bad value makes every call fail closed, naming the file and
-   line.
-3. **Slack (optional):** the alerts webhook, and optionally a routine one for writes and admin calls,
-   `install.sh --slack-webhook FILE [--slack-routine-webhook FILE]` (they land in `/etc/labgate/`), then
-   `notify: slack:` in `labgate.yaml`: [docs/slack.md](docs/slack.md). Without it, `notify: none` posts nothing.
-4. **Device keys:** `ssh -t labgate@<gateway> setkey UNIFI_NETWORK_API_KEY` from your admin key (a target's key
-   names start with its name), or fetched at boot from your secrets manager: any one with a command-line tool plugs
-   in as a secret source, listed in a `secret-refs` file ([docs/design.md](docs/design.md#plug-in-any-secret-manager);
-   1Password is the one we test and run). They're kept in the gateway user's `~/.config/labgate/secrets.env` (mode 0600,
-   `gateway.secrets_file`) and never leave the gateway.
+### Upgrading and checking a release
 
-What's installed where, who owns it, and the roles: [docs/design.md](docs/design.md#whats-installed-where).
-
-Where to run it (its own guest, not the agent's machine, not the hypervisor) and why:
-[docs/placement.md](docs/placement.md). How it works inside: [docs/design.md](docs/design.md).
-
-**Upgrading:** run the new release's `install.sh` the same way; it's idempotent and keeps your config, keys and
-secrets.
+**Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
+you made it). It keeps your config, keys and secrets.
 
 **Checking a release** (optional): its tarball's provenance attestation, pinned to the release workflow on `main`
-(why the pins matter, and checking the signed tag: [docs/verify-release.md](docs/verify-release.md)):
+(why the pins matter, and checking the signed tag: [docs/verify-release.md](docs/verify-release.md)). For the guided
+installer, put `labgate-install.sh` in place of the tarball's name as the file to check; the bundle is the same.
 
 ```sh
 v=X.Y.Z

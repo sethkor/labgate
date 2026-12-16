@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 SERVER_NAME = "labgate-mcp"
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.2.1"
 
 MODERN_VERSIONS = ["2026-07-28"]
 LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"]

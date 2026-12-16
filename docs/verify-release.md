@@ -6,9 +6,10 @@ tag is the maintainer's.
 ## The tarball's provenance
 
 Each release has a build provenance attestation of its tarball, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json`.
-Check it anywhere with the [GitHub CLI](https://cli.github.com/), using the command in the
-[README's Install section](../README.md#install). It pins the release workflow on `main`: without `--signer-workflow`
-and `--source-ref`, `gh` accepts provenance made by any workflow in the repository, a branch's too.
+Check it anywhere with the [GitHub CLI](https://cli.github.com/), using the command in the [README's "Upgrading and
+checking a release"](../README.md#upgrading-and-checking-a-release). It pins the release workflow on `main`: without
+`--signer-workflow` and `--source-ref`, `gh` accepts provenance made by any workflow in the repository, a branch's
+too.
 
 ## The signed tag
 

@@ -63,6 +63,15 @@ def have_openssl3():
     return out.startswith("OpenSSL 3")
 
 
+def have_not_before():
+    """openssl x509 -not_before (OpenSSL 3.4 or later), wherever the build prints its help."""
+    try:
+        p = subprocess.run(["openssl", "x509", "-help"], capture_output=True, text=True, check=False)
+    except OSError:
+        return False
+    return "-not_before" in p.stdout + p.stderr
+
+
 class AwsPlugin(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -425,9 +434,7 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(got["posted"], "unnotified")   # notify: none: it went to the journal
         self.assertEqual(self.runs(), [])
 
-    @unittest.skipUnless(have_openssl3() and "-not_before" in subprocess.run(
-        ["openssl", "x509", "-help"], capture_output=True, text=True, check=False).stderr,
-        "needs openssl x509 -not_before (OpenSSL 3.4 or later)")
+    @unittest.skipUnless(have_not_before(), "needs openssl x509 -not_before (OpenSSL 3.4 or later)")
     def test_install_refuses_a_certificate_not_valid_yet(self):
         gw = self.gateway()
         ca = os.path.join(self.tmp, "ca")

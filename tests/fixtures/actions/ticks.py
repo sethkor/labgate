@@ -5,12 +5,12 @@ Two targets: tick, enabled by the tests' HL_TARGETS, and off, opt-in, so disable
 order: tick one, tick two (every 60 s), tick hourly (3600 s), tick daily (a callable every: one row per box, a and b,
 once a day from a set hour), tick broken (a callable every that returns no rows, or fails), off ping, tick three.
 
-Each command appends "start <key>" and "end <key>" to the file ACT_LOG names, and answers 200, unless
-ACT_<WORD> (ACT_ONE, ACT_TWO, ...) says otherwise: fail (404), refuse (labgate's refusal), raise (an exception),
-exit (the process ends at once, as a run its timeout kills) or write (a write, announced first as a device write is:
-policy.announce_call, tick POST /run; tick isn't a reads-only target, so it counts as one). ACT_DAY_START: how many seconds ago today's set hour
-was (negative: not yet), the tests' clock for the daily rows; unset, no daily rows. ACT_BROKEN: raise or exit makes
-tick broken's every() fail."""
+Each command appends "start <key>" and "end <key>" to the file ACT_LOG names, and answers 200, unless ACT_<WORD>
+(ACT_ONE, ACT_TWO, ...) says otherwise: fail (404), refuse (labgate's refusal), raise (an exception), exit (the
+process ends at once, as a run its timeout kills) or write (a write, announced first as a device write is:
+policy.announce_call, tick POST /run; tick isn't a reads-only target, so it counts as one). ACT_DAY_START: how many
+seconds ago today's set hour was (negative: not yet), the tests' clock for the daily rows; unset, no daily rows.
+ACT_BROKEN: raise or exit makes tick broken's every() fail."""
 import os
 import sys
 import time
@@ -80,7 +80,8 @@ def _target(name, words, opt_in=False, reads=True):
 
 
 def register(api):
-    api.target("tick", _target("tick", ("one", "two", "hourly", "daily", "broken", "three"), reads=False))
+    api.target("tick", _target("tick", ("one", "two", "hourly", "daily", "broken", "three"),
+                               reads=False))
     api.target("off", _target("off", ("ping",), opt_in=True))
     api.action("tick", "one", 60)
     api.action("tick", "two", 60)

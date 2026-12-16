@@ -63,7 +63,8 @@ release**: a version tag and the tarball's sha256 from the [releases page](https
 
 **Guided, on Proxmox VE:** [`packaging/proxmox/labgate-install.sh`](packaging/proxmox/labgate-install.sh) does the
 Proxmox LXC path from plain questions (keys, container, first device, Slack) and ends with a first call; each
-release from the next one attaches it, pinned to that release (`--help` lists its flags for a scripted run).
+release from the next one attaches it, pinned to that release, and it refuses an older release (`--help` lists its
+flags for a scripted run).
 
 **On Proxmox VE**, `create-lxc.sh` makes the container once, and you upgrade it in place with each release's
 `install.sh`. To rebuild it from a recipe instead, tested before it ships and refreshed on the same identity, use

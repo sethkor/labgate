@@ -12,7 +12,8 @@
 #
 # A release's copy (the labgate-install.sh asset) has its version and the tarball's sha256 built in
 # (tools/pin-installer.sh), so check this file's own sha256 against the release's SHA256SUMS before you run it.
-# Run from a checkout instead, it needs --version and --sha256 (or --tarball). It never pipes a download into a
+# Run from a checkout instead, it needs --version and --sha256 (or --tarball) of a release that has the installer
+# (it refuses an older one: their gateway can't store a key for it). It never pipes a download into a
 # shell, and never keeps a private key: if it makes the agent's key pair, it shows the private key once and deletes it.
 set -euo pipefail
 
@@ -512,7 +513,7 @@ if [[ $DEVICE_TYPE == unifi-access ]]; then
   sni=(); h=${hp%:*}; [[ $h == \[* || $h =~ ^[0-9.]+$ ]] || sni=(-servername "$h")
   [[ -n $DEVICE_CERT ]] || note "UniFi Access is checked by its certificate's fingerprint (its SHA-256), not by a name."
   if [[ -z $DEVICE_CERT ]] && (( INTERACTIVE && ! DRY_RUN )) && command -v openssl >/dev/null && yes_no "Read it from the device now?" y; then
-    fp=$(openssl s_client -connect "$hp" "${sni[@]}" </dev/null 2>/dev/null |
+    fp=$(timeout 10 openssl s_client -connect "$hp" "${sni[@]}" </dev/null 2>/dev/null |
          openssl x509 -noout -fingerprint -sha256 2>/dev/null) || fp=""
     if [[ -n $fp ]]; then
       echo "  The device at $hp shows: ${fp#*=}"
@@ -640,6 +641,9 @@ if [[ -f $TARBALL ]]; then
   for f in install.sh packaging/proxmox/create-lxc.sh; do
     [[ -f $SRC/$f ]] || die "$TARBALL has no $f: not a labgate release"
   done
+  # A release before the installer's has no keys.store (nor init's cert_sha256): refuse it before anything is made
+  grep -q '^def store(' "$SRC/lib/labgate/keys.py" 2>/dev/null ||
+    die "$TARBALL is a release from before this installer (it can't store the device's key): use a newer release"
   say "release checked: sha256 $SHA256"
   # The keys file, checked by the release's own install.sh (the rules the gateway itself keeps)
   bash "$SRC/install.sh" --check-keys --keys "$KEYS" || die "the keys file above was refused: nothing was changed"

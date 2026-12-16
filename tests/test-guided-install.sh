@@ -29,6 +29,10 @@ mkdir -p "$T/pkg/labgate-$ver"
 (cd "$repo" && tar --exclude=.git --exclude=./tests -cf - .) | tar -xf - -C "$T/pkg/labgate-$ver"
 tar -czf "$T/labgate-$ver.tar.gz" -C "$T/pkg" "labgate-$ver"
 sha=$(sha256sum "$T/labgate-$ver.tar.gz" | cut -d' ' -f1)
+# And one like a release from before the installer: no keys.store
+mkdir -p "$T/old/labgate-v0.1.0"; cp -a "$T/pkg/labgate-$ver/." "$T/old/labgate-v0.1.0"
+sed -i 's/^def store(/def _not_store(/' "$T/old/labgate-v0.1.0/lib/labgate/keys.py"
+tar -czf "$T/labgate-v0.1.0.tar.gz" -C "$T/old" labgate-v0.1.0
 
 ssh-keygen -q -t ed25519 -N "" -C agent -f "$T/agent" </dev/null
 ssh-keygen -q -t ed25519 -N "" -C admin -f "$T/admin" </dev/null
@@ -237,6 +241,8 @@ refused "isn't an IP address, a network or a DNS name" "a pattern as the agent's
 refused "can't find agent.invalid's address" "a name that doesn't resolve" "${base[@]}" "${good[@]}" --agent-address agent.invalid
 refused "wider than a /8" "a too-wide network (install.sh's own check)" "${base[@]}" "${good[@]}" --agent-address 198.51.100.0/7
 refused "isn't an IP address" "an address out of range" "${base[@]}" "${good[@]}" --agent-address 192.0.2.300
+refused "a release from before this installer" "a release too old for it" --non-interactive \
+  --tarball "$T/labgate-v0.1.0.tar.gz" --agent-address 192.0.2.10 "${good[@]}"
 refused "its sha256 is [0-9a-f]{64}, not 0{64}" "a wrong sha256" --non-interactive --tarball "$T/labgate-$ver.tar.gz" \
   --sha256 "$(printf '0%.0s' {1..64})" --agent-address 192.0.2.10 "${good[@]}"
 refused "must be 64 lower-case hex" "a malformed sha256" --non-interactive --version "$ver" --sha256 xyz \

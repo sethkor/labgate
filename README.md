@@ -99,6 +99,7 @@ release**: a version tag and the tarball's sha256 from the [releases page](https
 | Path | For | How |
 |---|---|---|
 | **Proxmox LXC** (recommended) | Proxmox VE users | On a node, as root: `packaging/proxmox/create-lxc.sh --keys ./authorized_keys --version vX.Y.Z --sha256 <sha256>`: an unprivileged Debian container, 1 core, 256 MB, then `install.sh` inside it |
+| **Image built by pvebakery** | Proxmox VE users who rebuild guests rather than patch them | pvebakery's [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate): a container image built from a pinned release with `install.sh`, your keys supplied at launch, the device keys kept on a data volume across refreshes. An example to adapt; it hasn't been run on a real node yet |
 | **VM through cloud-init** | Any hypervisor or cloud with Debian cloud images | [`packaging/cloud-init/user-data.yaml`](packaging/cloud-init/user-data.yaml): fill in the version, sha256 and keys |
 | **install.sh** | A Debian 12/13 machine you've set aside for it | `sudo ./install.sh --keys ./authorized_keys` from the unpacked release (`--dry-run` first shows what it changes; it needs python3-yaml to read `labgate.yaml`, so `apt-get install python3-yaml` first on a fresh machine) |
 | Docker | Trying it only | [Above](#try-it-in-10-minutes-docker-try-only) |
@@ -149,7 +150,8 @@ gh attestation verify labgate-v$v.tar.gz --bundle labgate-v$v.tar.gz.sigstore.js
   code gets a root SSH certificate that works for one hour, from one address, and every use is announced. It is the
   short-lived root part of labgate's planned ops gateway, published on its own.
 - [pvebakery](https://github.com/sethkor/pvebakery): an image pipeline for Proxmox VE, to build and refresh the
-  gateway's guest from a recipe instead of patching it in place.
+  gateway's guest from a recipe instead of patching it in place. Its
+  [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate) is a starting point.
 
 ## Docs
 

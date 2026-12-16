@@ -54,7 +54,7 @@ def _pattern(v, what):
         raise RuleError(f"{what}: a pattern of 1 to {PATTERN_MAX} characters")
     try:
         return re.compile(v)
-    except re.error as e:
+    except (re.error, OverflowError) as e:   # OverflowError: a repeat count past re's limit (a{4294967296})
         raise RuleError(f"{what}: not a pattern Python reads ({e})") from None
 
 

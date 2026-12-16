@@ -174,7 +174,8 @@ Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Tested with
 
 Debian 12 and 13 as the gateway (CI installs it on both, as root, twice), with Debian's own python3 and
-python3-yaml. The test suite runs the device modules against local HTTPS stubs, never a real device. If you run it
+python3-yaml. The test suite runs the device modules against local HTTPS stubs, never a real device, and fuzzes the
+`labgate.yaml` loader and the `writes:` rule matching with generated input (Debian's python3-hypothesis). If you run it
 against a device or setup the docs don't name yet, an issue or a discussion saying whether it worked helps others.
 
 ## AI assistance

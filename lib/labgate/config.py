@@ -7,7 +7,8 @@ secrets.env or a secret source (secret_sources: how to run a secrets manager's c
 Loading is strict, because a wrong setting must stop every call rather than be guessed at:
 - PyYAML's BaseLoader (Debian's python3-yaml, from apt): every scalar is a string, so `on` never becomes
   true and `0101` never becomes 65; this module checks each value's type itself.
-- Anchors, aliases and tags are refused, as are a duplicate key, more than one document and a file over 64 KiB.
+- Anchors, aliases and tags are refused, as are a duplicate key, more than one document, a file over 64 KiB and
+  nesting deeper than MAX_DEPTH (PyYAML's composer recurses: a deeper file would raise RecursionError, not refuse).
 - The file must be a regular file owned by root or by the entry's own owner (root on a gateway), and not writable by
   group or other: nothing less trusted than the code that reads it can change it.
 - An unknown key or a bad value raises ConfigError, whose text names the file and line.
@@ -27,6 +28,7 @@ import yaml
 from labgate import writes
 
 MAX_BYTES = 64 * 1024
+MAX_DEPTH = 32   # nested mappings and lists; a real labgate.yaml needs fewer than 10
 
 # The core's device types: a target's type picks its module, and defaults
 # to the target's name. Per type: whether url may be a list (tried in order), the extra keys it takes, and its key
@@ -394,7 +396,15 @@ def parse(text, path, plugin_keys=None, later=False):
     for name, keys in plugin_keys.items():
         cfg.plugins[name] = {k: default for k, (_, default) in keys.items()}
     try:
+        depth = 0
         for tok in yaml.scan(text, Loader=yaml.BaseLoader):
+            if isinstance(tok, (yaml.BlockMappingStartToken, yaml.BlockSequenceStartToken, yaml.FlowMappingStartToken,
+                                yaml.FlowSequenceStartToken)):
+                depth += 1
+                if depth > MAX_DEPTH:
+                    raise ConfigError(f"{path}:{tok.start_mark.line + 1}: nested more than {MAX_DEPTH} deep")
+            elif isinstance(tok, (yaml.BlockEndToken, yaml.FlowMappingEndToken, yaml.FlowSequenceEndToken)):
+                depth -= 1
             if isinstance(tok, (yaml.AnchorToken, yaml.AliasToken, yaml.TagToken)):
                 kind = {yaml.AnchorToken: "an anchor (&)", yaml.AliasToken: "an alias (*)",
                         yaml.TagToken: "a tag (!)"}[type(tok)]
@@ -602,7 +612,7 @@ def _secret_sources(cfg, path, node):
             v = _text(200)(path, e["ref_pattern"][1], f"{where}.ref_pattern")
             try:
                 s.ref_pattern = re.compile(v)
-            except re.error as x:
+            except (re.error, OverflowError) as x:   # OverflowError: a repeat count past re's limit (a{4294967296})
                 raise _err(path, e["ref_pattern"][1], f"{where}.ref_pattern: not a regular expression ({x})") from None
         cfg.secret_sources[name] = s
 

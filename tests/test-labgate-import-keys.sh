@@ -115,11 +115,11 @@ NEW = "n3w-pve-s3cret"
 write_secrets(DEVICE); before = body()
 rc, out, _ = imp()
 check("no directory: nothing delivered, exit 0, unchanged", rc == 0 and "nothing delivered" in out and body() == before
-      and not posts and not os.path.exists(secrets.SOURCE_KEYS_FILE), (rc, out))
+      and not posts and not notices() and not os.path.exists(secrets.SOURCE_KEYS_FILE), (rc, out, notices()))
 deliver({})
 rc, out, _ = imp()
 check("an empty directory: nothing delivered, exit 0, unchanged", rc == 0 and "nothing delivered" in out
-      and body() == before and not posts, (rc, out))
+      and body() == before and not posts and not notices(), (rc, out, notices()))
 
 # --- a delivery: the changed key probed and set, the rest kept ----------------------------------------------------------
 deliver({"PVE_TOKEN_SECRET": NEW + "\n", "HASS_TOKEN": "h"})

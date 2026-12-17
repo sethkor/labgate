@@ -93,29 +93,35 @@ the import refuses files or a directory anyone else could have written), then ru
 # on the gateway, as root (a launch hook, say); the keys came from your source
 install -d -m 700 /run/labgate-keys
 trap 'rm -rf /run/labgate-keys' EXIT   # the import removes the files only when it succeeds
-(umask 077; printf '%s' "$ha_token" > /run/labgate-keys/HOME_ASSISTANT_TOKEN)   # mode 600
+# HASS_TOKEN: the token of the labgate.yaml target named hass (a target named home-assistant would be
+# HOME_ASSISTANT_TOKEN: <NAME>_TOKEN, unless the target's keys: names another)
+(umask 077; printf '%s' "$ha_token" > /run/labgate-keys/HASS_TOKEN)   # mode 600
 # HOME is the gateway user's (install.sh's is labgate), so labgate.yaml's ~/ paths are its own
 HOME=~labgate labgate-api --import-keys /run/labgate-keys
 ```
 
 What `--import-keys` does:
 
-- **All or nothing.** Every file must be a key `setkey` would take on this gateway (the same name rules, and the
-  `setkey-keys` file where there is one) and not one the `secret-refs` file reads; its value one line of text, not
-  starting or ending with a quote (the secrets file's reader would strip it).
+- **All or nothing.** Every file must be a key `setkey` would take on this gateway (the same name rules, at most 64
+  characters, and the `setkey-keys` file where there is one) and not one the `secret-refs` file reads; its value one
+  line of text, not starting or ending with a quote (the secrets file's reader would strip it).
   Anything else refuses the whole import, and nothing changes.
 - **Only what changed.** A key whose value is already the same is left alone. A key that wasn't delivered stays as it
   is: a missing file never removes a key.
 - **Checked before it counts.** The new values go into a copy of the secrets file first, and each device whose key
   changed is tested with the copy, as `check` tests it (every enabled device when `HL_TARGETS` changed). Only if
   every one of them answers is the copy moved into place (under `setkey`'s lock, in one step, so a call never sees
-  half of it). If one fails, the secrets file is left as it was and the import exits 1; a key no device of
-  `labgate.yaml`'s uses (a plugin's) is set without a test, and the import says so.
+  half of it). If one fails, the secrets file is left as it was and the import exits 1; a key no enabled device of
+  `labgate.yaml`'s uses (a plugin's, or a device `HL_TARGETS` leaves out) is set without a test, and the import says
+  so.
 - **Posted, names only.** One 🔑 post naming the keys that changed (nothing when none did), or a ⛔ post when it was
   refused or a test failed. A delivered TLS override (`<NAME>_TLS_INSECURE`) or `HL_TARGETS` posts ⛔ too, as
-  `setkey` of an override does. Never a value.
+  `setkey` of an override does. Each of those, and an import where nothing changed, is also one `notice:` line in
+  the journal, whether or not Slack took the post (nothing delivered writes none). Never a value.
 - **Then tidied up.** On success the delivered files are removed, and their names are written to the `source-keys`
-  file beside `labgate.yaml` (root's), replacing the last import's list. An empty or missing directory changes
+  file beside `labgate.yaml` (root's), replacing the last import's list. The list is at most 4096 characters (about
+  60 keys at the longest names): a delivery over that is refused, and a longer file, written some other way, makes
+  `setkey` and `delkey` refuse every key until root fixes it. An empty or missing directory changes
   nothing, that list included: to stop delivering every key, remove the `source-keys` file as root.
 
 Exit codes: 0 imported (or nothing changed, or nothing delivered), 1 a device test failed, 2 usage, 3 refused; on 1,

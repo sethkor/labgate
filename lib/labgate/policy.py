@@ -165,7 +165,8 @@ NOTICE_MAX = 2000    # characters of one notice
 
 
 def journal_notice(text):
-    """With notify: none, a post's text into the journal instead: one line, at NOTICE, under the
+    """With notify: none, a post's text into the journal instead (and every --import-keys outcome, which runs
+    unrestricted, so no audit line: labgate.keys._post): one line, at NOTICE, under the
     instance's identifier (gateway.GW) and facility user, so it's outside the LOG_AUTH audit lines and their format.
     The text is already Slack-escaped by its caller; newlines become " | ", and it's cut at NOTICE_MAX. Never
     raises."""

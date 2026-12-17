@@ -38,6 +38,16 @@ secrets.LEGACY_KEYS_FILE = os.path.join(T, "hl-keys")
 secrets.SETKEY_KEYS_FILE = os.path.join(T, "setkey-keys")
 secrets.SOURCE_KEYS_FILE = os.path.join(T, "source-keys")
 gateway.NOTIFIER = "slack"   # the tests' labgate.yaml has notify: none; the import's posts are checked here
+policy.NOTICE_SINK = os.path.join(T, "notices")   # the import's journal lines, never the host's journal
+def write_sink():   # emptied before each run, and the gateway user's: the import journals as it too
+    open(policy.NOTICE_SINK, "w").close(); own(policy.NOTICE_SINK)
+def notices():
+    with contextlib.suppress(FileNotFoundError):
+        return open(policy.NOTICE_SINK).read().splitlines()
+    return []
+if ROOT:   # supplementary groups nobody hasn't, to see the import put them back
+    os.setgroups([0, 4242])
+GROUPS = sorted(os.getgroups())
 posts = []
 policy.post = lambda text, webhook=None: posts.append(text) or True
 policy.post_or_spool = lambda text: posts.append(text) or "posted"
@@ -78,7 +88,7 @@ def left():
 def strays():   # a staged copy left behind
     return [n for n in os.listdir(os.path.dirname(gateway.SECRETS)) if n.startswith(".secrets.env.")]
 def run(*args, restricted=False, role="admin"):
-    calls.clear(); posts.clear()
+    calls.clear(); posts.clear(); write_sink()
     with contextlib.suppress(FileNotFoundError):
         os.unlink(AUDIT)
     for k in ("HL_RESTRICTED", "HL_ROLE"):
@@ -123,6 +133,9 @@ check("import: only the changed key's device probed, with the new value",
 check("import: one 🔑 post naming the changed key only, never a value",
       len(posts) == 1 and ":key:" in posts[0] and "PVE_TOKEN_SECRET" in posts[0] and "HASS_TOKEN" not in posts[0]
       and NEW not in posts[0] + out, (posts, out))
+check("import: one journal line naming the changed key, never a value",
+      len(notices()) == 1 and ":key:" in notices()[0] and "PVE_TOKEN_SECRET" in notices()[0]
+      and NEW not in notices()[0], notices())
 check("import: secrets.env 600, no staged copy left, the delivered files removed",
       stat.S_IMODE(os.stat(gateway.SECRETS).st_mode) == 0o600 and not strays() and left() == [], (strays(), left()))
 check("import: secrets.env stays the gateway user's (run as root: the directory's owner)",
@@ -144,12 +157,20 @@ rc, out, log = run("setkey", "PBS_TOKEN_SECRET", restricted=True)
 check("a source-keys file that can't be read: setkey refuses every name (fail closed)",
       rc == 3 and "reason=setkey-from-source" in log and "can't be read" in out, (rc, out, log))
 os.rmdir(secrets.SOURCE_KEYS_FILE)
+write(secrets.SOURCE_KEYS_FILE, "PVE_TOKEN_SECRET\n" + "X\n" * (secrets.SOURCE_KEYS_MAX // 2), 0o644)
+rc, out, log = run("setkey", "PBS_TOKEN_SECRET", restricted=True)
+check("a source-keys file over its limit: setkey refuses every name (fail closed), not a list cut short",
+      secrets.source_keys() is None and rc == 3 and "reason=setkey-from-source" in log
+      and str(secrets.SOURCE_KEYS_MAX) in out, (rc, out, log))
+os.unlink(secrets.SOURCE_KEYS_FILE)
 
 # --- the same values again: nothing changed, nothing posted -------------------------------------------------------------
 deliver({"PVE_TOKEN_SECRET": NEW, "HASS_TOKEN": "h"}); before = body()
 rc, out, _ = imp()
 check("the same values again: exit 0, nothing probed or posted, files removed", rc == 0 and "none changed" in out
       and body() == before and not calls and not posts and left() == [], (rc, out, posts))
+check("the same values again: one journal line saying none changed", len(notices()) == 1
+      and "none changed" in notices()[0], notices())
 
 # --- a probe that fails: secrets.env unchanged, exit 1, ⛔ ---------------------------------------------------------------
 for why, a in (("HTTP 401", 401), ("unreachable", OSError("no route"))):
@@ -161,6 +182,8 @@ for why, a in (("HTTP 401", 401), ("unreachable", OSError("no route"))):
     check(f"a probe that fails ({why}): one ⛔ naming the keys and the device, no value",
           len(posts) == 1 and ":no_entry:" in posts[0] and "PVE_TOKEN_SECRET" in posts[0] and "pve" in posts[0]
           and "bad-" + NEW not in posts[0] + out and "b2" not in posts[0], posts)
+    check(f"a probe that fails ({why}): the same line in the journal, no value", len(notices()) == 1
+          and posts[0] in notices()[0] and "bad-" + NEW not in notices()[0], notices())
 answer[0] = 200
 deliver({"PVE_TOKEN_SECRET": "op://Vault/item/field"}); before = body()
 rc, out, _ = imp()
@@ -172,10 +195,14 @@ def refused(name, files, reason):
     deliver(files); b = body(); k = secrets.source_keys()
     rc, out, _ = imp()
     check(f"refused: {name}", rc == 3 and body() == b and secrets.source_keys() == k and left() == sorted(files)
-          and not calls and posts and ":no_entry:" in posts[0] and f"({reason}" in posts[0], (rc, out, posts))
+          and not calls and posts and ":no_entry:" in posts[0] and f"({reason}" in posts[0]
+          and len(notices()) == 1 and f"({reason}" in notices()[0], (rc, out, posts, notices()))
 refused("a *_URL name", {"PVE_TOKEN_SECRET": "x1", "PVE_URL": "https://192.0.2.9"}, "bad-name")
 refused("a Slack name", {"SLACK_WEBHOOK": "x"}, "bad-name")
 refused("a lower-case name", {"pve_token": "x"}, "bad-name")
+refused("a name over 64 characters", {"K" * 65: "x"}, "bad-name")
+refused("names over the source-keys file's limit", {f"K{i:063d}": "x" for i in range(secrets.SOURCE_KEYS_MAX // 65 + 1)},
+        "too-many")
 refused("an empty value", {"PVE_TOKEN_SECRET": "\n"}, "bad-value")
 refused("two lines", {"PVE_TOKEN_SECRET": "a\nb"}, "bad-value")
 refused("not UTF-8", {"PVE_TOKEN_SECRET": b"\xff\xfe"}, "bad-value")
@@ -217,8 +244,8 @@ deliver({"HASS_TOKEN": "h"})
 rc, out, _ = imp()
 check("a key twice: compared with the last line, as load_env, then set once", rc == 0
       and secrets.load_env()["HASS_TOKEN"] == "h" and body().count("HASS_TOKEN=") == 1, (rc, out, body()))
-check("run as root: euid, egid and groups put back", not ROOT or (os.geteuid(), os.getegid()) == (0, 0),
-      (os.geteuid(), os.getegid()))
+check("run as root: euid, egid and groups put back", not ROOT or ((os.geteuid(), os.getegid()) == (0, 0)
+      and sorted(os.getgroups()) == GROUPS and 4242 in GROUPS), (os.geteuid(), os.getegid(), os.getgroups()))
 
 # --- a key no labgate.yaml target uses: set, said not probed ------------------------------------------------------------
 deliver({"GITHUB_TOKEN": "gh-value"})
@@ -227,6 +254,15 @@ check("a key no target uses: set, not probed, said so", rc == 0 and secrets.load
       and not calls and "not probed" in out and "GITHUB_TOKEN" in out, (rc, out))
 check("each import replaces the source-keys file with what it delivered", secrets.source_keys() == {"GITHUB_TOKEN"},
       secrets.source_keys())
+
+# --- a changed key whose target HL_TARGETS leaves out: set, said not probed --------------------------------------------
+write_secrets({**DEVICE, "HL_TARGETS": "pve hass"})
+deliver({"PBS_TOKEN_SECRET": "b-disabled"})
+rc, out, _ = imp()
+check("a key of a disabled target: set, not probed, said so", rc == 0
+      and secrets.load_env()["PBS_TOKEN_SECRET"] == "b-disabled" and not calls
+      and "not probed, no enabled labgate.yaml target uses them: PBS_TOKEN_SECRET" in out, (rc, out, calls))
+write_secrets(DEVICE)
 
 # --- run as root with root's secrets directory (root's HOME, say): refused -------------------------------------------
 if ROOT:

@@ -18,9 +18,10 @@ def _admin_key_name(cmd, name):
                name if re.fullmatch(r"[A-Z][A-Z0-9_]*", name) else "")
     _name_rules(cmd, name)
     delivered = secrets.source_keys()
-    if delivered is None or name in delivered:   # a file that can't be read: every name (fail closed)
+    if delivered is None or name in delivered:   # a file that can't be read, or too long: every name (fail closed)
         policy.refuse(f"{cmd}-from-source", f"{gateway.PROG}: {cmd} {name}: "
-                      + (f"{secrets.SOURCE_KEYS_FILE} can't be read, so no key can be changed here until root fixes it"
+                      + (f"{secrets.SOURCE_KEYS_FILE} can't be read (or is over {secrets.SOURCE_KEYS_MAX} "
+                         "characters), so no key can be changed here until root fixes it"
                          if delivered is None else
                          f"{name} comes from a secret source ({secrets.SOURCE_KEYS_FILE}): change it there, then "
                          f"have the source deliver it again (refresh the gateway), which imports it"), name)
@@ -271,11 +272,12 @@ class _as_owner:
 
 
 def _post(text):
-    """One post for --import-keys, sent now. Not spooled: run as root, the spool's files would be root's and the
-    gateway user's flush couldn't send them; a post Slack didn't take is said on stderr, for the deploy's log."""
-    if not policy.notifying():
-        policy.journal_notice(text)
-    elif not policy.post(text):
+    """One post for --import-keys, sent now, and always a journal line too (key names only, as the post): the import
+    runs unrestricted, so policy.audit writes nothing, and with Slack down the journal is its only lasting trace. Not
+    spooled: run as root, the spool's files would be root's and the gateway user's flush couldn't send them; a post
+    Slack didn't take is said on stderr, for the deploy's log."""
+    policy.journal_notice(text)
+    if policy.notifying() and not policy.post(text):
         print(f"{gateway.PROG}: couldn't post to Slack {gateway.ALERTS_LABEL}: {text}", file=sys.stderr)
 
 
@@ -320,6 +322,9 @@ def _delivered(src):
                 _name_rules("import-keys", name)
             except policy.Refused as e:
                 _import_refuse("bad-name", str(e), name)
+            if not secrets.KEY_NAME.fullmatch(name):   # over 64 characters: source_keys() would drop it on read
+                _import_refuse("bad-name", f"{gateway.PROG}: --import-keys: a key name is at most 64 characters",
+                               name)
             if allowed is not None and name not in allowed:
                 _import_refuse("not-allowed", f"{gateway.PROG}: --import-keys {name}: setkey doesn't take it here (the "
                                               "setkey-keys file), so neither does the import", name)
@@ -347,6 +352,9 @@ def _delivered(src):
                                             f"printable UTF-8 text, at most {secrets.MAX_VALUE} bytes, not starting "
                                             "or ending with a quote", name)
             got[name] = value
+        if len("".join(f"{n}\n" for n in got)) > secrets.SOURCE_KEYS_MAX:   # the source-keys file's whole list
+            _import_refuse("too-many", f"{gateway.PROG}: --import-keys: the delivered names come to over "
+                                       f"{secrets.SOURCE_KEYS_MAX} characters, the source-keys file's limit")
         return (got or None), dfd
     except BaseException:
         os.close(dfd)
@@ -464,6 +472,7 @@ def import_keys(src):
         if record:
             _unlink(record)
     if not changed:
+        policy.journal_notice(f"{gateway.GW}: `--import-keys`: {len(got)} key(s) delivered, none changed")
         print(f"{gateway.PROG}: --import-keys: {len(got)} key(s) delivered, none changed")
         return 0
     names = ", ".join(sorted(changed))

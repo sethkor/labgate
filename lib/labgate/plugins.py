@@ -25,7 +25,8 @@ from labgate.targets import Target
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")   # lib/plugins/<name>.py; install.sh pushes only a-z, 0-9 and _ names
 OPTION = re.compile(r"--[a-z][a-z-]{0,30}")   # a target's own option (--box, say)
-CORE_OPTIONS = {"--jq", "--max", "--raw", "--help", "--slack-flush", "--fetch-secrets", "--actions"}
+CORE_OPTIONS = {"--jq", "--max", "--raw", "--help", "--slack-flush", "--fetch-secrets", "--actions",
+                "--import-keys"}
 SOURCE_MAX = 1024 * 1024                    # bytes: a plugin is a few hundred lines
 WHY_MAX = 200                               # characters of a left-out plugin's reason
 ONLY_MAX = 300                              # characters of a role's refusal message

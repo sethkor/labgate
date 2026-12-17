@@ -1,8 +1,8 @@
 # labgate: the plugins' fixed actions (labgate-api --actions); on an AWS gateway, the certificate check that posts a
 # warning while the certificate is close to expiring. Installed by packaging/aws/install-aws.sh. Runs as the service
-# user, as labgate-slack.service does. labgate-api --actions always runs restricted, as the caller role, whatever
-# this unit sets (actions_role in lib/labgate/cli.py), so an action's writes are counted, logged and posted like a
-# client's: no Environment= line is needed here.
+# user, as labgate-slack.service does. labgate-api --actions always runs restricted, as the caller role, and refuses
+# to run when this unit names any other role (actions_role in lib/labgate/cli.py), so an action's writes are counted,
+# logged and posted like a client's: no Environment= line is needed here.
 [Unit]
 Description=labgate: the plugins' fixed actions
 

@@ -78,30 +78,32 @@ sha256sum -c --ignore-missing SHA256SUMS && bash labgate-install.sh
 
 (The check again, so a copy-paste of both steps never runs a file that failed it.)
 
-Nothing changes until you say yes at the end, and Ctrl-C stops it at any time. It asks, in order:
+Nothing changes until you say yes at the end, and Ctrl-C stops it at any time. It asks, in order, numbered as the
+installer numbers them:
 
-1. **The agent machine's address.** The gateway lets the agent's key in only from this address, so give the address
-   the gateway *sees the agent connect from*. Usually that's the agent machine's own address, but anything in between
-   changes it:
-   - the agent at `192.0.2.10` connects straight to the gateway: give `192.0.2.10`;
-   - the agent sits behind a router doing NAT, and its connections come out as `198.51.100.7`: give `198.51.100.7`;
-   - the agent connects through a jump host at `203.0.113.5`: give `203.0.113.5`.
+1. **The agent machine**, the computer your AI agent runs on:
+   - **its address.** The gateway lets the agent's key in only from this address, so give the address the gateway
+     *sees the agent connect from*. Usually that's the agent machine's own address, but anything in between changes
+     it:
+     - the agent at `192.0.2.10` connects straight to the gateway: give `192.0.2.10`;
+     - the agent sits behind a router doing NAT, and its connections come out as `198.51.100.7`: give `198.51.100.7`;
+     - the agent connects through a jump host at `203.0.113.5`: give `203.0.113.5`.
 
-   An IP address or a DNS name (like `agent.example.com`) both work. A name is looked up once, now, so if that
-   machine's address changes later, update the key.
-2. **The agent's SSH public key**: make it on the agent machine (`ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw`) and
-   paste the `.pub` line, or type `make` to have one made for you: its private key is shown once, for you to copy,
-   and never kept.
-3. **An admin key** (optional, recommended): lets you change device keys later. Make it on the computer you work
+     An IP address or a DNS name (like `agent.example.com`) both work. A name is looked up once, now, so if that
+     machine's address changes later, update the key.
+   - **its SSH public key**: make it on the agent machine (`ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw`) and paste
+     the `.pub` line, or type `make` to have one made for you: its private key is shown once, for you to copy, and
+     never kept.
+2. **An admin key** (optional, recommended): lets you change device keys later. Make it on the computer you work
    from, never on the agent machine, and give the address the gateway sees that computer connect from, as above
    ([docs/admin-keys.md](docs/admin-keys.md)).
-4. **The container's settings**: it suggests an ID, the host name `labgate`, a disk, the bridge `vmbr0` and an
+3. **The container's settings**: it suggests an ID, the host name `labgate`, a disk, the bridge `vmbr0` and an
    address from DHCP; change any you like. A fixed address (or one reserved in your router) is best, since the agent
    connects to it.
-5. **Your first device**: its type, a short name, its address (what you type in a browser to reach it) and its API
+4. **Your first device**: its type, a short name, its address (what you type in a browser to reach it) and its API
    key, which is typed hidden and goes straight into the container. Add more devices later in
    `/etc/labgate/labgate.yaml`.
-6. **Slack alerts** (optional): a webhook URL ([docs/slack.md](docs/slack.md)); press Enter to skip.
+5. **Slack alerts** (optional): a webhook URL ([docs/slack.md](docs/slack.md)); press Enter to skip.
 
 At the end it checks that the device answers, then prints a `Host gw` block to add to the agent machine's
 `~/.ssh/config` (and a `Host gw-admin` block for your own computer, if you added an admin key) and a first call to
@@ -124,13 +126,23 @@ bash labgate-install.sh --non-interactive \
 ```
 
 Use `--no-admin-key` instead of the two admin flags to skip it. Add `--dry-run` first to see what it would do
-without changing anything. It exits 0 when the device answered the check, and 3 when labgate is installed but the
-device didn't answer yet. Most home devices come with a certificate nothing can check, which fails that check: the
-right fix is in [docs/names-and-certificates.md](docs/names-and-certificates.md), and `--device-tls-insecure` turns
+without changing anything. Its exit code says how it went:
+
+- **0**: done, and the device answered the check (or a `--dry-run` or `--help` finished).
+- **3**: labgate is installed, but the device didn't answer the check yet; the installer says how to check again once
+  it's fixed.
+- **anything else** (usually 1; 130 after Ctrl-C): it refused or failed, and in most cases says why. If that
+  happened after it started making the container, the container may be left part-made. The installer's own refusals
+  say so and how to remove it; if it stopped any other way, look for the container in Proxmox VE (the ID it
+  suggested or you gave) and remove it (`pct stop <ID>; pct destroy <ID>`) before you run the installer again.
+
+Most home devices come with a certificate nothing can check, which fails the device check (exit 3): the right fix is
+in [docs/names-and-certificates.md](docs/names-and-certificates.md), and `--device-tls-insecure` turns
 the check off for that device (still encrypted, but not verified). It's refused for `home-assistant` and
 `unifi-access`, whose certificates labgate always checks.
 
-**Every release is tested this way, once it's published:** outside this repository's CI (which can only stand in for
+**Every release is tested this way, once it's published** (a step of [the release
+procedure](CONTRIBUTING.md#releasing-maintainers)): outside this repository's CI (which can only stand in for
 Proxmox VE), the release's own `labgate-install.sh`, in non-interactive mode, installs it on a freshly built Proxmox VE
 node, then calls the gateway as an agent would: a read must answer, and a write, a key change from the agent's key,
 an unknown key and the agent's key from another address must all be refused.

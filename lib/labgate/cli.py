@@ -13,6 +13,7 @@ Usage:
   labgate-api aws accounts | whoami [<account>]      # an AWS gateway: its accounts and regions; whose session this is
   labgate-api --actions                              # the actions timer only: the plugins' fixed actions
   labgate-api --fetch-secrets                        # the boot fetch only: the secret-refs file's references into /run/labgate
+  labgate-api --import-keys <dir>                    # as root on the gateway: a secret source's <dir>/<KEY> files
   labgate-api setkey <NAME>                          # prompt (hidden; needs a terminal: ssh -t) and save a key to secrets.env
   labgate-api delkey <NAME>                          # remove a key from secrets.env (asks to confirm)
   labgate-api init [--out <path>]                    # on the gateway only: write a new labgate.yaml from questions
@@ -368,6 +369,14 @@ def _main(argv):
             policy.refuse("setup-not-local", f"{gateway.PROG}: {argv[0]} is for an admin on the gateway itself, "
                                              "not over ssh")
         return setup.allow(argv[1:])
+    # --import-keys is whatever deploys the gateway's, run as root on it (labgate.keys.import_keys): never through
+    # labgate-ssh, as any word (as setkey there), before the option loop
+    if "--import-keys" in argv and gateway.restricted():
+        policy.refuse("import-keys-restricted", f"{gateway.PROG}: --import-keys is for the gateway's own host only")
+    if argv[:1] == ["--import-keys"]:
+        if len(argv) != 2:
+            policy.refuse("usage", f"{gateway.PROG}: --import-keys takes one directory")
+        return keys.import_keys(argv[1])
     # --fetch-secrets is the boot fetch's: through labgate-ssh, as the first word, refused before the option loop and
     # whatever comes after it (an option without a value, --help, --box, --slack-flush), after only the role checks
     # above (refusals too). A later first word (`--raw --fetch-secrets`) is refused

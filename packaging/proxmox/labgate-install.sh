@@ -56,8 +56,10 @@ The release (a release's own copy of this file has both built in${PINNED_VERSION
   --tarball FILE             a release tarball you already have (with --sha256 to check it)
 
 Keys (who may call the gateway):
-  --agent-address ADDR       the agent machine's IP address or DNS name (a name is looked up here, and the
-                             address it has now is what's used), or a network like 192.0.2.0/24; comma-separated
+  --agent-address ADDR       the address the gateway sees the agent machine connect from (a jump host's, or
+                             the NAT router's, if one is in between): an IP address or DNS name (a name is looked
+                             up here, and the address it has now is what's used), or a network like 192.0.2.0/24;
+                             comma-separated
   --agent-key FILE           the agent's public key (a .pub file, or the key line itself)
   --generate-agent-key       make the agent's key pair here instead: the private key is shown once, never kept; on a
                              terminal it then waits for Enter before making the container, even with --non-interactive
@@ -351,8 +353,11 @@ if (( INTERACTIVE )); then echo "Nothing changes until you say yes at the end. C
 
 # --- 1. Keys ---------------------------------------------------------------------------------------------------------
 
-note "1. The agent machine: the computer your AI agent runs on. The gateway lets its SSH key in only from its address."
-ask AGENT_ADDRESS --agent-address "Its IP address or DNS name (like 192.0.2.10 or agent.example.com)" "" check_from
+note "1. The agent machine: the computer your AI agent runs on. The gateway lets its SSH key in only from the address
+it sees that machine connect from. Usually that's the machine's own address, but anything in between changes it:
+through a jump host, give the jump host's address; from behind NAT (or a VPN that hides its address), the address
+it comes out on, such as the NAT router's (agent 192.0.2.10 behind a router at 198.51.100.7: give 198.51.100.7)."
+ask AGENT_ADDRESS --agent-address "The address the gateway sees it connect from: an IP address or DNS name (like 192.0.2.10 or agent.example.com)" "" check_from
 [[ -z $RESOLVED_NOTE ]] || say "${RESOLVED_NOTE%; }. The key will work only from $AGENT_ADDRESS: SSH's from= takes addresses, not names, so if the machine's address changes, update the key"
 
 AGENT_PRIV=""
@@ -406,7 +411,7 @@ fi
 if (( ! NO_ADMIN )); then
   ask ADMIN_KEY --admin-key "Your admin public key (the .pub line or file)" "" check_pubkey
   [[ ${ADMIN_KEY#* } != "${AGENT_KEY#* }" ]] || die "the admin key is the agent's key: the admin key must be a different one, kept off the agent machine"
-  ask ADMIN_ADDRESS --admin-address "The IP address or DNS name of the computer you work from" "" check_from
+  ask ADMIN_ADDRESS --admin-address "The address the gateway sees the computer you work from connect from (IP address or DNS name; see step 1)" "" check_from
   [[ -z $RESOLVED_NOTE ]] || say "${RESOLVED_NOTE%; }"
 else
   say "no admin key: you can still change keys from this node (pct enter), or add one later"

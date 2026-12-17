@@ -51,26 +51,89 @@ can't make calls outside its role, and can't write without you seeing it. The de
 
 ## Install
 
-On Proxmox VE, the guided installer does it all. As root on a node:
+On Proxmox VE, the guided installer, `labgate-install.sh`, does it all: it makes a small Debian container on a node,
+installs labgate in it, sets up your first device and checks that it answers. You need a Proxmox VE node you can be
+root on, the computer your AI agent runs on, and an API key for one device.
+
+**1. Download it and check it.** On a Proxmox VE node, as root (put the [latest
+release](https://github.com/sethkor/labgate/releases/latest)'s number in `v`):
 
 ```sh
-v=X.Y.Z   # the latest release, from the releases page
+v=X.Y.Z
 curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/labgate-install.sh
 curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+The check must say `labgate-install.sh: OK`. If it says anything else, the file isn't the release's: delete it and
+don't run it. (To check where the release itself came from too, see [Upgrading and checking a
+release](#upgrading-and-checking-a-release).) The installer has its release's version and checksum built in, so it
+installs exactly that release.
+
+**2. Run it and answer its questions:**
+
+```sh
 sha256sum -c --ignore-missing SHA256SUMS && bash labgate-install.sh
 ```
 
-The check must say `labgate-install.sh: OK`; if it doesn't, the script doesn't run. Then answer its questions. It asks
-for the computer your AI agent runs on (its DNS name, like `agent.example.com`; an IP address works too: a name is
-looked up once, now, so if that machine's address changes, update the key) and that machine's SSH public key, or makes
-the key pair for you and shows the private key once. It offers to add an admin key for changing device keys later, and
-asks your computer's address for it: make that key on your own computer, never on the agent's
-([docs/admin-keys.md](docs/admin-keys.md)). It shows the container's settings so you can change them, asks for your
-first device's type, address and API key (typed hidden), and offers Slack alerts.
+(The check again, so a copy-paste of both steps never runs a file that failed it.)
 
-Nothing changes until you say yes. At the end it checks the device answers, then prints a `Host gw` block for the
-agent machine's `~/.ssh/config` and a first call to try, so `ssh gw …` works as this README shows it. To script it,
-`bash labgate-install.sh --help` lists a flag for every answer.
+Nothing changes until you say yes at the end, and Ctrl-C stops it at any time. It asks, in order:
+
+1. **The agent machine's address.** The gateway lets the agent's key in only from this address, so give the address
+   the gateway *sees the agent connect from*. Usually that's the agent machine's own address, but anything in between
+   changes it:
+   - the agent at `192.0.2.10` connects straight to the gateway: give `192.0.2.10`;
+   - the agent sits behind a router doing NAT, and its connections come out as `198.51.100.7`: give `198.51.100.7`;
+   - the agent connects through a jump host at `203.0.113.5`: give `203.0.113.5`.
+
+   An IP address or a DNS name (like `agent.example.com`) both work. A name is looked up once, now, so if that
+   machine's address changes later, update the key.
+2. **The agent's SSH public key**: make it on the agent machine (`ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw`) and
+   paste the `.pub` line, or type `make` to have one made for you: its private key is shown once, for you to copy,
+   and never kept.
+3. **An admin key** (optional, recommended): lets you change device keys later. Make it on the computer you work
+   from, never on the agent machine, and give the address the gateway sees that computer connect from, as above
+   ([docs/admin-keys.md](docs/admin-keys.md)).
+4. **The container's settings**: it suggests an ID, the host name `labgate`, a disk, the bridge `vmbr0` and an
+   address from DHCP; change any you like. A fixed address (or one reserved in your router) is best, since the agent
+   connects to it.
+5. **Your first device**: its type, a short name, its address (what you type in a browser to reach it) and its API
+   key, which is typed hidden and goes straight into the container. Add more devices later in
+   `/etc/labgate/labgate.yaml`.
+6. **Slack alerts** (optional): a webhook URL ([docs/slack.md](docs/slack.md)); press Enter to skip.
+
+At the end it checks that the device answers, then prints a `Host gw` block to add to the agent machine's
+`~/.ssh/config` (and a `Host gw-admin` block for your own computer, if you added an admin key) and a first call to
+try, so `ssh gw …` works as this README shows it. If the device didn't answer, it says the common causes and how to
+check again.
+
+**Scripted installs.** `--non-interactive` asks nothing and takes every answer from a flag
+(`bash labgate-install.sh --help` lists them all); the container settings keep their suggested values unless you
+give `--vmid`, `--hostname`, `--storage`, `--bridge`, `--vlan`, `--ip` (`dhcp`, or an address like
+`192.0.2.50/24` with `--gw`). Keys and secrets come from files, never the command line. For example, a UniFi console
+at `192.0.2.1`, an agent connecting from `192.0.2.10` and an admin computer at `192.0.2.20`:
+
+```sh
+bash labgate-install.sh --non-interactive \
+  --agent-address 192.0.2.10 --agent-key ./labgate_gw.pub \
+  --admin-key ./labgate_gw_admin.pub --admin-address 192.0.2.20 \
+  --ip 192.0.2.50/24 --gw 192.0.2.1 \
+  --device-type unifi-network --device-address 192.0.2.1 \
+  --device-key-file ./unifi-api-key
+```
+
+Use `--no-admin-key` instead of the two admin flags to skip it. Add `--dry-run` first to see what it would do
+without changing anything. It exits 0 when the device answered the check, and 3 when labgate is installed but the
+device didn't answer yet. Most home devices come with a certificate nothing can check, which fails that check: the
+right fix is in [docs/names-and-certificates.md](docs/names-and-certificates.md), and `--device-tls-insecure` turns
+the check off for that device (still encrypted, but not verified). It's refused for `home-assistant` and
+`unifi-access`, whose certificates labgate always checks.
+
+**Every release is tested this way, once it's published:** outside this repository's CI (which can only stand in for
+Proxmox VE), the release's own `labgate-install.sh`, in non-interactive mode, installs it on a freshly built Proxmox VE
+node, then calls the gateway as an agent would: a read must answer, and a write, a key change from the agent's key,
+an unknown key and the agent's key from another address must all be refused.
 
 ### Install by hand
 

@@ -5,6 +5,7 @@ openssl, as the other suites."""
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -258,6 +259,15 @@ class GhPlugin(unittest.TestCase):
         self.stub.answer("POST", f"{R}/issues/1/comments", 201, {})
         self.goes(gw, "POST", f"{R}/issues/1/comments", body={"body": "private repo: secret-host"})   # not scanned
 
+    def test_public_text_is_scanned_as_rendered(self):
+        gw = self.gateway()
+        self.stub.answer("POST", f"{P}/issues/1/comments", 201, {"id": 1})
+        for text in ("secret\u200b-host", "secret&#45;host", "\uff53ecret-host",
+                     "wiki.example\\.net", "wiki.example&period;net", "10&#46;1.2.3", "secret\u2060-host"):
+            self.refused(gw, "POST", f"{P}/issues/1/comments", body={"body": f"ok\n{text}"}, why="public repository")
+        self.refused(gw, "POST", f"{P}/issues", body={"title": "secret&#x2d;host down"}, why="public repository")
+        self.goes(gw, "POST", f"{P}/issues/1/comments", body={"body": "fine &amp; \\*plain\\*: example.com"})
+
     def test_unmarked_repository_must_be_private_on_github(self):
         gw = self.gateway()
         self.stub.answer("GET", R, body={"private": False})
@@ -352,6 +362,15 @@ class GhPlugin(unittest.TestCase):
         self.assertTrue(any(a["methods"] == ["POST"] and a["path"].endswith("/pulls") for a in allow))
         self.assertFalse(any("actions" in a["path"] for a in allow))   # rerun and dispatch aren't on
         self.assertEqual([v["name"] for v in t["verbs"] if v["name"] == "invitations"], ["invitations"])
+        self.assertFalse(any("repository_invitations" in a["path"] for a in allow))   # accept_invitations isn't on
+        gw = self.gateway(extra="    accept_invitations: true\n")
+        rc, out, err, _ = gw.run("help", "--json")
+        self.assertEqual(rc, 0, err)
+        (t,) = [t for t in json.loads(out)["targets"] if t["name"] == "gh"]
+        (rule,) = [a for a in t["access"]["writes"]["allow"] if "repository_invitations" in a["path"]]
+        self.assertEqual(rule["methods"], ["PATCH"])
+        self.assertTrue(re.fullmatch(rule["path"], "/user/repository_invitations/3"))
+        self.assertFalse(re.fullmatch(rule["path"], "/user/repository_invitations/0"))
 
 
 class Installer(unittest.TestCase):

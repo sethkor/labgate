@@ -191,6 +191,35 @@ secrets.read_refs_file = lambda: {"PBS_TOKEN_SECRET": "creds:/etc/labgate/creds/
 refused("a key the secret-refs file has", {"PBS_TOKEN_SECRET": "x1"}, "in-refs")
 secrets.read_refs_file = read_refs
 
+refused("a value in quotes", {"PVE_TOKEN_SECRET": "'x1'"}, "bad-value")
+deliver({"PVE_TOKEN_SECRET": "x1"}); os.chmod(os.path.join(SRC, "PVE_TOKEN_SECRET"), 0o620); b = body()
+rc, out, _ = imp()
+check("refused: a file others could write", rc == 3 and body() == b and "bad-file" in posts[0], (rc, out, posts))
+deliver({"PVE_TOKEN_SECRET": "x1"}); os.chmod(SRC, 0o770); b = body()
+rc, out, _ = imp()
+check("refused: a directory others could write", rc == 3 and body() == b and "bad-dir" in posts[0], (rc, out, posts))
+os.chmod(SRC, 0o700)
+
+# --- the override and HL_TARGETS: ⛔ as setkey's override; HL_TARGETS probes every enabled target -----------------------
+deliver({"PVE_TLS_INSECURE": "1"})
+rc, out, _ = imp()
+check("a TLS override: its device probed, posted ⛔", rc == 0 and len(calls) == 1 and len(posts) == 1
+      and posts[0].startswith(":no_entry:") and "PVE_TLS_INSECURE" in posts[0], (rc, out, calls, posts))
+deliver({"HL_TARGETS": "pve pbs"})
+rc, out, _ = imp()
+check("HL_TARGETS: every target it enables probed, posted ⛔", rc == 0 and len(calls) == 2 and len(posts) == 1
+      and posts[0].startswith(":no_entry:"), (rc, out, calls, posts))
+deliver({"HL_TARGETS": "pve pbs hass"}); imp()
+
+# --- secrets.env with a key twice: the last one counts, as load_env reads it ------------------------------------------
+write(gateway.SECRETS, body() + "HASS_TOKEN=older\n"); own(gateway.SECRETS)
+deliver({"HASS_TOKEN": "h"})
+rc, out, _ = imp()
+check("a key twice: compared with the last line, as load_env, then set once", rc == 0
+      and secrets.load_env()["HASS_TOKEN"] == "h" and body().count("HASS_TOKEN=") == 1, (rc, out, body()))
+check("run as root: euid, egid and groups put back", not ROOT or (os.geteuid(), os.getegid()) == (0, 0),
+      (os.geteuid(), os.getegid()))
+
 # --- a key no labgate.yaml target uses: set, said not probed ------------------------------------------------------------
 deliver({"GITHUB_TOKEN": "gh-value"})
 rc, out, _ = imp()

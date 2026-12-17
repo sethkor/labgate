@@ -232,14 +232,15 @@ def delkey(name):
 # it, and the devices those keys belong to are probed with the copy (check's probe) before it replaces secrets.env,
 # under setkey's lock and by its atomic rename (as the gateway user: _as_owner), so calls never see an unchecked key.
 # Keys it wasn't given stay. Then the delivered names go in the source-keys file (root's, 0644), which setkey and
-# delkey refuse, and the files are removed. Posts name keys and devices, never values. Exit 0 imported or unchanged, 1 a probe failed (secrets.env
-# unchanged), 3 refused (unchanged).
+# delkey refuse, and the files are removed. Posts name keys and devices, never values. Exit 0 imported or unchanged,
+# 1 a probe failed (secrets.env unchanged), 3 refused (unchanged).
 
 class _as_owner:
     """Run as root, the secrets.env part of --import-keys runs as the gateway user (the owner of secrets.env's
     directory: its effective uid, gid and groups, put back after), so its lock, the new file and every path it opens
     are that user's, and a link that user planted leads nowhere root could reach. Not root: nothing to do. The
-    directory must be there, not a link, and (run as root) not root's."""
+    directory must be there, not a link, and (run as root) not root's, and its real path under HOME's (labgate.yaml
+    keeps it under the gateway user's home: a linked parent leading elsewhere, another user's, is refused)."""
     def __enter__(self):
         d = os.path.dirname(gateway.SECRETS)
         try:
@@ -254,16 +255,19 @@ class _as_owner:
             if st.st_uid == 0:   # root's HOME, say, so labgate.yaml's ~/ paths are root's: never written as root
                 _import_refuse("no-secrets-dir", f"{gateway.PROG}: --import-keys: {d} is root's, not the gateway "
                                                  "user's: run it with that user's HOME (HOME=~<user>)")
+            home = os.path.realpath(os.path.expanduser("~"))
+            if not os.path.realpath(d).startswith(home.rstrip("/") + "/"):
+                _import_refuse("no-secrets-dir", f"{gateway.PROG}: --import-keys: {d} leads outside {home}")
             pw = pwd.getpwuid(st.st_uid)
-            self.saved = os.getgroups()
+            self.saved = os.getegid(), os.getgroups()
             os.setgroups(os.getgrouplist(pw.pw_name, pw.pw_gid))
             os.setegid(pw.pw_gid)
             os.seteuid(pw.pw_uid)
     def __exit__(self, *exc):
         if self.saved is not None:
             os.seteuid(0)
-            os.setegid(0)
-            os.setgroups(self.saved)
+            os.setegid(self.saved[0])
+            os.setgroups(self.saved[1])
 
 
 def _post(text):
@@ -283,6 +287,12 @@ def _import_refuse(reason, message, name=""):
     policy.refuse(f"import-keys-{reason}", message, name)
 
 
+def _loose(st):
+    """True for a delivered file or directory someone else could have written: not this user's (root's, as the
+    import runs), or writable by group or other."""
+    return st.st_uid != os.geteuid() or bool(st.st_mode & 0o022)
+
+
 def _delivered(src):
     """{name: value} for every file in src, read through the directory's descriptor (no link followed); None when
     src doesn't exist or is empty (nothing delivered). Any file that isn't a key setkey takes here, or whose value
@@ -295,8 +305,15 @@ def _delivered(src):
         _import_refuse("bad-dir", f"{gateway.PROG}: --import-keys: {src} isn't a directory that can be read "
                                   f"({type(e).__name__})")
     try:
+        if _loose(os.fstat(dfd)):
+            _import_refuse("bad-dir", f"{gateway.PROG}: --import-keys: {src} must be this user's, writable by it "
+                                      "alone (mode 700)")
         names = sorted(os.listdir(dfd))
-        allowed, refs = secrets.setkey_names(), secrets.read_refs_file() or {}
+        allowed = secrets.setkey_names()
+        try:
+            refs = secrets.read_refs_file() or {}
+        except SystemExit as e:   # a secret-refs file labgate-api can't use: refused, not exit 1
+            _import_refuse("bad-refs", str(e.code))
         got = {}
         for name in names:
             try:
@@ -315,16 +332,20 @@ def _delivered(src):
                 _import_refuse("bad-file", f"{gateway.PROG}: --import-keys {name}: can't be read "
                                            f"({type(e).__name__})", name)
             with os.fdopen(fd, "rb") as f:
-                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                    _import_refuse("bad-file", f"{gateway.PROG}: --import-keys {name}: not a regular file", name)
+                st = os.fstat(f.fileno())
+                if not stat.S_ISREG(st.st_mode) or _loose(st):
+                    _import_refuse("bad-file", f"{gateway.PROG}: --import-keys {name}: not a regular file of this "
+                                               "user's that only it can write (mode 600)", name)
                 data = f.read(secrets.MAX_VALUE + 1)
             try:
                 value = data.decode("utf-8").strip()
             except UnicodeDecodeError:
                 value = None
-            if len(data) > secrets.MAX_VALUE or not value or not value.isprintable():
+            if (len(data) > secrets.MAX_VALUE or not value or not value.isprintable()
+                    or value[0] in "\"'" or value[-1] in "\"'"):   # secrets.env's reader strips quotes
                 _import_refuse("bad-value", f"{gateway.PROG}: --import-keys {name}: the value must be one line of "
-                                            f"printable UTF-8 text, at most {secrets.MAX_VALUE} bytes", name)
+                                            f"printable UTF-8 text, at most {secrets.MAX_VALUE} bytes, not starting "
+                                            "or ending with a quote", name)
             got[name] = value
         return (got or None), dfd
     except BaseException:
@@ -358,20 +379,24 @@ def _probe(path, changed):
     return failed, sorted(changed - used - {gateway.TARGETS_KEY})
 
 
-def _record(names):
-    """The delivered names into the source-keys file, replaced whole (root's, 0644, one name a line)."""
-    d = os.path.dirname(secrets.SOURCE_KEYS_FILE)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".source-keys.")
+def _stage_record(names):
+    """The delivered names for the source-keys file (root's, 0644, one name a line), written beside it before
+    secrets.env changes, so a directory that can't be written refuses the import with nothing changed: its path."""
+    try:
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(secrets.SOURCE_KEYS_FILE), prefix=".source-keys.")
+    except OSError as e:
+        _import_refuse("no-record", f"{gateway.PROG}: --import-keys: {secrets.SOURCE_KEYS_FILE} can't be written "
+                                    f"({type(e).__name__})")
     try:
         with os.fdopen(fd, "w") as f:
             os.fchmod(f.fileno(), 0o644)
             f.write("".join(f"{n}\n" for n in names))
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, secrets.SOURCE_KEYS_FILE)
     except BaseException:
         _unlink(tmp)
         raise
+    return tmp
 
 
 def import_keys(src):
@@ -383,14 +408,16 @@ def import_keys(src):
         print(f"{gateway.PROG}: --import-keys: nothing delivered in {src}, unchanged")
         return 0
     got, dfd = found
+    record = None
     try:
+        record = _stage_record(sorted(got))
         with _as_owner(), secrets_lock("import-keys", ""), policy.no_hangup():
             lines = _read_secrets()
             have = {}
             for line in lines:   # as load_env reads them
                 k, sep, v = line.strip().partition("=")
                 if sep and not k.startswith("#"):
-                    have.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+                    have[k.strip()] = v.strip().strip('"').strip("'")   # the last one, as load_env
             changed = {k for k, v in got.items() if have.get(k) != v}
             if changed:
                 new, done = [], set()
@@ -418,19 +445,32 @@ def import_keys(src):
                           + "; ".join(failed), file=sys.stderr)
                     return 1
                 _commit(tmp)
-        _record(sorted(got))
+        # secrets.env is changed now: what's left can't undo that, so a failure here is said, never raised
+        try:
+            os.replace(record, secrets.SOURCE_KEYS_FILE)
+            record = None
+        except OSError as e:
+            print(f"{gateway.PROG}: --import-keys: secrets.env set, but {secrets.SOURCE_KEYS_FILE} couldn't be "
+                  f"replaced ({type(e).__name__}): setkey and delkey go by the last list", file=sys.stderr)
         for name in got:
             try:
                 os.unlink(name, dir_fd=dfd)
-            except FileNotFoundError:
-                pass
+            except OSError as e:
+                if not isinstance(e, FileNotFoundError):
+                    print(f"{gateway.PROG}: --import-keys: {name} couldn't be removed ({type(e).__name__})",
+                          file=sys.stderr)
     finally:
         os.close(dfd)
+        if record:
+            _unlink(record)
     if not changed:
         print(f"{gateway.PROG}: --import-keys: {len(got)} key(s) delivered, none changed")
         return 0
     names = ", ".join(sorted(changed))
-    _post(f":key: {gateway.GW}: `--import-keys` set {names} from the secret source")
+    # :no_entry: as setkey's for a key that stops verifying a device, or one that changes which targets are enabled
+    icon = (":no_entry:" if any(k.endswith("_TLS_INSECURE") or k == gateway.TARGETS_KEY for k in changed)
+            else ":key:")
+    _post(f"{icon} {gateway.GW}: `--import-keys` set {names} from the secret source")
     print(f"{gateway.PROG}: --import-keys: set {names}"
-          + (f" (not probed, no labgate.yaml target uses them: {', '.join(unprobed)})" if unprobed else ""))
+          + (f" (not probed, no enabled labgate.yaml target uses them: {', '.join(unprobed)})" if unprobed else ""))
     return 0

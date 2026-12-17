@@ -142,6 +142,7 @@ later.
 | Event | Slack unreachable |
 |---|---|
 | `setkey` / `delkey` | **Refused** before it prompts: a key change nobody hears about is exactly what this prevents. Try again once Slack is back |
+| `--import-keys` | Goes ahead. Its post isn't spooled: it's said on stderr, and the outcome is a `notice: …` line in the journal anyway ([admin-keys](admin-keys.md#keys-from-a-secret-source)) |
 | Writes, admin calls | Go ahead. The post is spooled and sent later, marked ":hourglass: (late)" |
 | Security refusals, certificate warnings | Spooled the same way |
 | Reads | Unaffected (they never post) |
@@ -177,7 +178,7 @@ where you read the journal some other way:
   same way.
 - Security refusals are in the journal only. The write budget still applies.
 - What would have been posted on its own (the certificate, secret-source and plugin warnings, and the end of a
-  `setkey` or `delkey`) goes to the journal instead: one `notice: …` line at NOTICE, facility
+  `setkey` or `delkey`, and `--import-keys`'s outcome) goes to the journal instead: one `notice: …` line at NOTICE, facility
   `user`, under the gateway's identifier. Nobody is told; read the journal or run `check`.
 - Nothing is spooled, so switching Slack on later sends nothing from before.
 - `check` says first that nobody is alerted, and warns for any target with `writes: open`.

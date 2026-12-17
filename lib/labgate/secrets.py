@@ -356,6 +356,7 @@ REFS_FILE = os.path.join(gateway.INSTALL, "secret-refs")
 LEGACY_KEYS_FILE = os.path.join(gateway.INSTALL, "hl-keys")   # the refs file's old name (op:// lines): refused
 SETKEY_KEYS_FILE = os.path.join(gateway.INSTALL, "setkey-keys")   # the only names setkey takes, where it exists
 SOURCE_KEYS_FILE = os.path.join(gateway.INSTALL, "source-keys")   # --import-keys' names: setkey and delkey refuse them
+SOURCE_KEYS_MAX = 4096   # characters of that file: --import-keys refuses a longer list, source_keys() fails closed
 CACHE_FILE = "/run/labgate/secrets"   # the boot fetch unit's RuntimeDirectory (the gateway user's 0700)
 CACHE_VERSION = 2
 CACHE_MAX = 8 * 1024 * 1024   # bytes: MAX_REFS values of MAX_VALUE, JSON-escaped (at most twice), fit in it
@@ -782,11 +783,15 @@ def setkey_names():
 
 def source_keys():
     """SOURCE_KEYS_FILE's names (the source-keys file, which --import-keys writes): the keys a secret source delivers,
-    which setkey and delkey refuse. No file: none. A file that can't be read gives None, and setkey and delkey refuse
-    every name (fail closed)."""
+    which setkey and delkey refuse. No file: none. A file that can't be read, or is over SOURCE_KEYS_MAX (a list cut
+    short would let setkey take a delivered key), gives None, and setkey and delkey refuse every name (fail
+    closed)."""
     try:
         with open(SOURCE_KEYS_FILE) as f:
-            return {n for n in f.read(4096).split() if KEY_NAME.fullmatch(n)}
+            text = f.read(SOURCE_KEYS_MAX + 1)
+        if len(text) > SOURCE_KEYS_MAX:
+            return None
+        return {n for n in text.split() if KEY_NAME.fullmatch(n)}
     except FileNotFoundError:
         return set()
     except (OSError, UnicodeDecodeError):

@@ -283,6 +283,109 @@ ssh labgate@<gateway> "truenas GET /system/info --jq '{version, hostname}'"
 `--jq` narrows the answer on the gateway, so the agent only sees what it asked for. The repository's
 `tests/test_extending.py` runs this same file against a stand-in HTTPS server on every change.
 
+### Timed actions: jobs the gateway runs by itself
+
+A plugin can also give the gateway a job to run on a schedule, such as a nightly replication or a daily check.
+This is for one kind of job only: **fixed code that needs the keys the gateway holds**. Running it on the gateway
+means the key never has to leave it. Any other scheduled job belongs on an ordinary machine with cron, not here.
+
+An action is fixed code: no model, nothing a client sends, no free-form arguments. It is one of your target's own
+commands (`truenas nightly` below). The gateway always runs it as the caller role, never as admin, so its writes
+must pass `writes:`, and they're counted in the write budget, logged and posted to Slack, like a client's.
+
+If an action is refused or fails, only that action stops; the others still run. It isn't retried at the next
+tick: it waits its full interval, so a failed nightly job next runs tomorrow.
+
+**1. Add the action in your plugin.** `api.action(target, word, every)` names one of your target's commands and how
+often it may run, in seconds:
+
+```python
+def nightly(word, ts):
+    """truenas nightly: start replication task 1. Timer only: no arguments, nothing from a client."""
+    if os.environ.get("SSH_CONNECTION"):   # a client could call the command too: refuse it
+        policy.refuse("actions-timer", f"{gateway.PROG}: truenas nightly is for the actions timer only", NAME)
+    path = "/replication/id/1/run"
+    policy.check_write(NAME, "POST", path)     # refused unless plugins.truenas.writes allows it
+    base, headers, unwrap, ctx = targets.connect(ts, NAME)
+    policy.announce_call(NAME, "POST", path)   # counted and posted, like a client's write
+    return http.rest(base, headers, unwrap, ctx, "POST", path, None)
+
+TARGET.commands["nightly"] = nightly          # or commands={"nightly": nightly} in Target(...)
+TARGET.help["hidden"] = {"nightly": "the actions timer's"}   # why help doesn't list it (no verbs entry)
+
+def register(api):
+    ...
+    api.action(NAME, "nightly", 24 * 3600)    # at most once a day
+```
+
+Add `import os` and `from labgate import targets` to the imports, and allow the write in `labgate.yaml`:
+
+```yaml
+plugins:
+  truenas:
+    url: https://truenas.example.com    # an IP address works too
+    writes:
+      - POST /replication/id/1/run
+```
+
+This rule lets the agent make the same write too (`truenas POST /replication/id/1/run`), since actions
+run as the caller role: refusing a client in `nightly` hides only the command, not the write. Add only writes
+you'd let the agent make.
+
+**2. Add the timer.** labgate's core ships no actions and installs no timer: a gateway runs actions only once
+it has one. It's two small systemd files, and the AWS add-on installs a pair you can copy:
+[`labgate-actions.service`](../packaging/aws/labgate-actions.service) runs `labgate-api --actions` as the gateway
+user, and [`labgate-actions.timer`](../packaging/aws/labgate-actions.timer) starts it every 15 minutes. Without
+the AWS add-on, copy both from `packaging/aws/` in the release into `/etc/systemd/system/`. Then, as root, turn
+the timer on:
+
+```sh
+systemctl enable --now labgate-actions.timer
+```
+
+Each run's results go to the journal: `journalctl -u labgate-actions`. The Docker try container
+([README](../README.md#try-it-in-10-minutes-docker-try-only)) runs no timers, so actions don't run there.
+
+**How often an action runs.** The timer is only a tick. At each tick the gateway runs every action whose target is
+enabled and whose `every` has passed since it last ran (up to 30 seconds early, so the timer's own small delays
+don't skip a run). An action can't run more often than the tick, so make the tick at least as frequent as your
+shortest `every`. A run started while another is still going (say, one by hand during the timer's) runs nothing.
+The last run of each action is kept in `actions-last.json` in the state directory (`gateway.state_dir`). If that
+file is lost or can't be read, every action is due: you get one extra run, never a missed one.
+
+**Sizing.** Actions run one at a time, so adding more doesn't need more memory. The usual container size is
+enough unless one action is unusually heavy (the AWS gateway's 512 MB is for two AWS CLI calls from clients at
+once, not for its action). What grows is how long a run takes. A run is stopped after 5 minutes
+(`TimeoutStartSec=300` in the example unit). Any action it didn't reach runs next time; the one it stopped waits
+its full interval. If your actions together take longer than that, give them a longer interval, or move some to a
+gateway of their own.
+
+**Once a day from a set hour.** Instead of a number, `every` can be a function the gateway calls at each tick. It
+returns a list of rows, each `(name, seconds, prepare)`: a name for the last-run record, the interval, and a
+function to run first (or `None`). For "once a day, from 7 in the morning", return no row before 07:00, and after
+it an interval that makes the row due only if it last ran before today's 07:00:
+
+```python
+DAILY_HOUR = 7
+
+def nightly_rows():
+    now = time.time()
+    today = datetime.fromtimestamp(now, gateway.LOCAL_TZ)   # the hour in labgate.yaml's gateway.timezone
+    start = today.replace(hour=DAILY_HOUR, minute=0, second=0, microsecond=0).timestamp()
+    if now < start:
+        return []                                         # not yet today
+    return [("truenas nightly", now - start + 60, None)]  # due unless it already ran since today's start
+
+def register(api):
+    ...
+    api.action(NAME, "nightly", nightly_rows)            # in place of the 24 * 3600 line
+```
+
+Add `import time` and `from datetime import datetime` too. The `+ 60` covers the up to 30 seconds early a row may run;
+keep it over 30, or the job can run twice. The hour is in `gateway.timezone` (UTC unless you set it). A gateway
+that's down at 07:00 runs the job at its first tick after, the same day; if it's down until after midnight, that
+day's run is skipped.
+
 ## Rules for plugins
 
 - **A plugin runs with the gateway's own trust.** It runs inside labgate, as the gateway user, and could read every

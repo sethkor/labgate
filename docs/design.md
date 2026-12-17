@@ -332,6 +332,7 @@ budget over the file's value (a bad file is ignored).
 |---|---|---|
 | **Secrets file** (default) | `KEY=value` lines in the gateway user's config directory, mode 600 (the CLI refuses any group or other bit). Set with `ssh -t <gw> setkey NAME` (a hidden prompt that needs a terminal, so a script can't feed it). Removed with `delkey NAME`, which asks for the name again. Written atomically under a lock. Put it on its own data volume so a rebuilt gateway keeps it. Every value is the key itself, never a reference | Simple setups |
 | **Secret sources** | Any secrets manager with a command-line tool. `labgate.yaml`'s `secret_sources:` says how to run it, and the root-owned `secret-refs` file lists `NAME=<source>:<ref>`. The boot fetch reads each one into a tmpfs copy, and calls read that copy | You already keep credentials in a manager, or want one place to rotate them |
+| **Keys from a secret source** | Whatever deploys the gateway (an image pipeline, a configuration tool) reads the keys from any source and leaves one file per key; `labgate-api --import-keys <dir>`, run as root, checks them against the devices and puts them in the secrets file, and `setkey`/`delkey` then refuse those names ([admin-keys.md](admin-keys.md#keys-from-a-secret-source)) | The gateway shouldn't hold a token for your secrets manager, or your deploy already reads it |
 
 ### Secret sources
 

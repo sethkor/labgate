@@ -26,6 +26,7 @@ A GitHub gateway is its own trust domain: gh calls are refused on a gateway that
 plugin's target or another plugin's role (policy.other_targets), so the bot's token and device keys never share a guest.
 Standard library and labgate's own modules only.
 """
+import html
 import re
 import unicodedata
 import urllib.parse
@@ -288,10 +289,23 @@ def new_pr_refusal(body, base):
     return None
 
 
+MD_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")   # Markdown's backslash escape of ASCII punctuation
+
+
+def rendered(text):
+    """text as GitHub shows it, near enough for the scan: HTML entities decoded, Markdown's backslash escapes of
+    punctuation dropped, NFKC (fullwidth and other compatibility forms to plain ones) and format characters
+    (zero-width, bidi) dropped, so `secret&#45;host`, `secret\\-host` or a zero-width space inside a name is still
+    the name."""
+    t = unicodedata.normalize("NFKC", MD_ESCAPE.sub(r"\1", html.unescape(text)))
+    return "".join(c for c in t if unicodedata.category(c) != "Cf")
+
+
 def scan_refusal(texts, s):
     """None when no text has site data, else why not: labgate's site-data scanner (its built-in patterns: private
-    addresses, MACs, keys, tokens) and the denylist's regexes, line by line. Fails closed: no denylist set, the file
-    unreadable or a bad regex in it, or no scanner installed, refuses."""
+    addresses, MACs, keys, tokens) and the denylist's regexes, line by line, over each text as sent and as rendered
+    (rendered). Fails closed: no denylist set, the file unreadable or a bad regex in it, or no scanner installed,
+    refuses."""
     if not s["denylist"]:
         return "the repository is public and plugins.gh.denylist isn't set (refused: nothing is published unscanned)"
     try:
@@ -308,7 +322,9 @@ def scan_refusal(texts, s):
     except (OSError, UnicodeDecodeError, re.error) as e:
         return f"the denylist can't be used ({type(e).__name__}), so nothing goes to a public repository"
     for t in texts:
-        for line in str(t).splitlines():
+        t = str(t)
+        r = rendered(t)
+        for line in t.splitlines() + (r.splitlines() if r != t else []):
             for cat, text, redact in scanner.scan_line(line, site, ()):
                 return (f"{cat} {policy._clean(scanner.show(text, redact))[:60]!r} in text for a public repository "
                         "(site data never goes there: reword it)")
@@ -600,8 +616,9 @@ def gh_check(env):
 def help_access(role):
     """help --json's access entry: reads of /user and the listed repositories, and each write of WRITES there as an
     allow rule (method, path, body fields). The checks made when a call is sent (whose text, protected labels, the
-    public scan, rerun and dispatch's lists) aren't in these rules: a client may think a call allowed that the
-    gateway refuses, never the other way."""
+    public scan, rerun and dispatch's lists, which invitation is accepted) aren't in these rules: a client may think
+    a call allowed that the gateway refuses, never the other way. With accept_invitations on, the invitation PATCH is
+    one too, as the invitations verb sends it."""
     s = settings()
     repos = "(?:" + "|".join(re.escape(r) for r in sorted(s["repos"])) + ")" if s["repos"] else "(?!)"
     base = f"(?i:/repos/{repos})"
@@ -616,6 +633,9 @@ def help_access(role):
             guards = ["no-webhook-segment"] if name == "unlabel" else ["no-percent", "no-webhook-segment"]
             allow.append({"methods": [m], "path": base + p, "guards": guards,
                           "body_keys": sorted(keys)})
+        if s["accept_invitations"]:
+            allow.append({"methods": [INVITATION[1]], "path": INVITATION[2], "guards": ["no-percent"],
+                          "body_keys": []})
     return {"methods": ["GET", "HEAD", "POST", "PATCH", "DELETE"], "path_guards": ["no-dotdot-or-double-slash"],
             "reads": [reads] if ours else [], "writes": {"mode": "allowlist", "allow": allow}}
 

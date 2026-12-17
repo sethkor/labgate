@@ -562,7 +562,7 @@ def call(verb, logged, profile, argv, text=False, retry_items=False, detail=""):
     the operation takes none) and answer (status, out) for the core's emit: 200 and its JSON (or text), else 502 and
     {"error": its stderr, "exit": its code}. One journal line (event=call target=aws method=<verb> path=<what and
     detail> status=<exit>:<bytes>), never the output; detail is the call's checked options (logged_options). Past a
-    limit: refused aws-limit, exit 3."""
+    limit: that line with status=cut:<output|time>, then refused aws-limit, exit 3."""
     timeout, out_max = TIMEOUT, OUT_MAX   # read at the call: the tests set them
     s = settings()
     missing = [k for k in ("trust_anchor_arn", "profile_arn", "role_arn") if not s[k]]
@@ -587,7 +587,8 @@ def call(verb, logged, profile, argv, text=False, retry_items=False, detail=""):
         return 502, {"error": f"the AWS CLI couldn't run ({type(e).__name__})"}
     finally:
         os.close(lock)
-    if over:
+    if over:   # it reached AWS: its call line first, with its options, then the refusal
+        policy.audit("call", target=NAME, method=verb, path=logged + detail, status=f"cut:{over}")
         limit = (f"its output passed {out_max // (1024 * 1024)} MiB" if over == "output" else
                  f"it ran past {timeout} s")
         policy.refuse("aws-limit", f"{gateway.PROG}: aws: {logged}: {limit}, so it was cut (killed; the call went "

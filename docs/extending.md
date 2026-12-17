@@ -290,8 +290,11 @@ This is for one kind of job only: **fixed code that needs the keys the gateway h
 means the key never has to leave it. Any other scheduled job belongs on an ordinary machine with cron, not here.
 
 An action is fixed code: no model, nothing a client sends, no free-form arguments. It is one of your target's own
-commands (`truenas nightly` below). The gateway always runs it as the caller role, never as admin, so its writes
-must pass `writes:`, and they're counted in the write budget, logged and posted to Slack, like a client's.
+commands (`truenas nightly` below). The gateway always runs it as the caller role, never as admin. The gateway
+calls your command directly, though, so the command itself must make two calls for each write, as the example
+does: `policy.check_write` before it (refused unless `writes:` allows it) and `policy.announce_call` just before
+sending it (counted in the write budget, logged and posted to Slack, like a client's). A write without them is
+neither checked nor recorded.
 
 If an action is refused or fails, only that action stops; the others still run. It isn't retried at the next
 tick: it waits its full interval, so a failed nightly job next runs tomorrow.
@@ -353,12 +356,13 @@ shortest `every`. A run started while another is still going (say, one by hand d
 The last run of each action is kept in `actions-last.json` in the state directory (`gateway.state_dir`). If that
 file is lost or can't be read, every action is due: you get one extra run, never a missed one.
 
-**Sizing.** Actions run one at a time, so adding more doesn't need more memory. The usual container size is
-enough unless one action is unusually heavy (the AWS gateway's 512 MB is for two AWS CLI calls from clients at
-once, not for its action). What grows is how long a run takes. A run is stopped after 5 minutes
-(`TimeoutStartSec=300` in the example unit). Any action it didn't reach runs next time; the one it stopped waits
-its full interval. If your actions together take longer than that, give them a longer interval, or move some to a
-gateway of their own.
+**Sizing.** Actions run one at a time, so adding more doesn't need more memory. A gateway's memory is set by
+its client calls or its heaviest action, whichever needs more: the AWS gateway's 512 MB is for two AWS CLI calls
+from clients at once, not for its action, which only reads a certificate. What grows is how long a run takes. A
+run is stopped after 5 minutes (`TimeoutStartSec=300` in the example unit). Any action it didn't reach runs next
+time. The one it stopped already has its start recorded, so it waits its full interval, as a failed one does: an
+interrupted nightly job runs tomorrow. If your actions together take longer than that, give them a longer
+interval, or move some to a gateway of their own.
 
 **Once a day from a set hour.** Instead of a number, `every` can be a function the gateway calls at each tick. It
 returns a list of rows, each `(name, seconds, prepare)`: a name for the last-run record, the interval, and a

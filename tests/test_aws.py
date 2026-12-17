@@ -226,9 +226,16 @@ class AwsPlugin(unittest.TestCase):
     def test_output_past_the_limit_is_cut(self):
         gw = self.gateway()
         self.pair(gw)
-        rc, _, err, _ = gw.run("aws", "prod", "s3api", "list-buckets", "--query", "BIG")
+        rc, _, err, audit = gw.run("aws", "prod", "s3api", "list-buckets", "--query", "BIG")
         self.assertEqual(rc, 3, err)
         self.assertIn("1 MiB", err)
+        # it reached AWS: its call line, with its options, before the refusal
+        calls = audit.splitlines()
+        cut = [i for i, x in enumerate(calls) if "status=cut:output" in x]
+        refused = [i for i, x in enumerate(calls) if "reason=aws-limit" in x]
+        self.assertEqual(len(cut), 1, audit)
+        self.assertIn("path=prod/s3api/list-buckets_--query_BIG", calls[cut[0]])
+        self.assertTrue(refused and cut[0] < refused[0], audit)
 
     # --- calls that are refused, nothing run ---------------------------------------------------------------------
 
@@ -503,6 +510,31 @@ class Installer(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(lg, "lib", "plugins")), [])
         self.assertFalse(os.path.exists(os.path.join(lg, "targets")))
         self.assertFalse(os.path.exists(os.path.join(tmp, "out")))
+
+    @unittest.skipUnless(os.geteuid() == 0 and os.uname().machine in ("x86_64", "aarch64"), "as root (CI)")
+    def test_a_bad_labgate_yaml_is_one_line_not_a_traceback(self):
+        for name, content, want in (("not yaml", b"targets: [\n", "install-aws.sh: "),
+                                    ("not utf-8", b"notify: none\n# \xff\n", "can't be read (UnicodeDecodeError)")):
+            with self.subTest(name=name):
+                tmp = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, tmp, True)
+                lg = os.path.join(tmp, "labgate")
+                os.makedirs(os.path.join(lg, "lib", "plugins"))
+                os.symlink(os.path.join(ROOT, "lib", "labgate"), os.path.join(lg, "lib", "labgate"))
+                open(os.path.join(lg, "labgate-api"), "w").close()
+                os.chmod(os.path.join(lg, "labgate-api"), 0o755)
+                with open(os.path.join(lg, "labgate.yaml"), "wb") as f:
+                    f.write(content)
+                env = dict(os.environ, LABGATE_DIR=lg, BIN_DIR=os.path.join(tmp, "out"),
+                           CLI_DIR=os.path.join(tmp, "cli"))
+                p = subprocess.run(["bash", os.path.join(ROOT, "packaging", "aws", "install-aws.sh")], env=env,
+                                   capture_output=True, text=True, timeout=60, check=False)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(want, p.stderr)
+                self.assertIn("can't be read (above): nothing installed", p.stderr)
+                self.assertNotIn("Traceback", p.stderr)
+                self.assertEqual(os.listdir(os.path.join(lg, "lib", "plugins")), [])
+                self.assertFalse(os.path.exists(os.path.join(tmp, "out")))
 
 
 class Pins(unittest.TestCase):

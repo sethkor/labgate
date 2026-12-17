@@ -73,8 +73,10 @@ installs exactly that release.
 **2. Run it and answer its questions:**
 
 ```sh
-bash labgate-install.sh
+sha256sum -c --ignore-missing SHA256SUMS && bash labgate-install.sh
 ```
+
+(The check again, so a copy-paste of both steps never runs a file that failed it.)
 
 Nothing changes until you say yes at the end, and Ctrl-C stops it at any time. It asks, in order:
 
@@ -125,11 +127,13 @@ Use `--no-admin-key` instead of the two admin flags to skip it. Add `--dry-run` 
 without changing anything. It exits 0 when the device answered the check, and 3 when labgate is installed but the
 device didn't answer yet. Most home devices come with a certificate nothing can check, which fails that check: the
 right fix is in [docs/names-and-certificates.md](docs/names-and-certificates.md), and `--device-tls-insecure` turns
-the check off for that device (still encrypted, but not verified).
+the check off for that device (still encrypted, but not verified). It's refused for `home-assistant` and
+`unifi-access`, whose certificates labgate always checks.
 
-**Every release is tested this way:** the release's own `labgate-install.sh`, in non-interactive mode, installs it on
-a freshly built Proxmox VE node, then calls the gateway as an agent would: a read must answer, and a write, a key
-change from the agent's key, an unknown key and the agent's key from another address must all be refused.
+**Every release is tested this way, once it's published:** outside this repository's CI (which can only stand in for
+Proxmox VE), the release's own `labgate-install.sh`, in non-interactive mode, installs it on a freshly built Proxmox VE
+node, then calls the gateway as an agent would: a read must answer, and a write, a key change from the agent's key,
+an unknown key and the agent's key from another address must all be refused.
 
 ### Install by hand
 

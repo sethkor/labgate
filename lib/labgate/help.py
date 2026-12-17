@@ -11,7 +11,8 @@ nothing. Both are reads: one journal line, no post (admin's post first, as every
 
 Not described (v1 has no shape for them): --actions, --fetch-secrets and --slack-flush (the timers'), init,
 allow and --import-keys (the gateway's own admin), a writes: rule's roles, note and values (a rule is listed only
-to the roles it allows; its values are checked when sent) and hass ws rules (classify takes REST words). Every import at the top (install.sh swaps lib/ under running calls).
+to the roles it allows; its values are checked when sent) and hass ws rules (classify takes REST words). Every
+import at the top (install.sh swaps lib/ under running calls).
 """
 import json, re
 

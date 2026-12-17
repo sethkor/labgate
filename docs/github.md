@@ -30,10 +30,12 @@ close an issue that has one. Every write is logged on the gateway and, with Slac
 
 **Public repositories:** anything the bot writes there is published at once. Mark a repository `public: true` and the
 gateway scans each title, body and label first, with labgate's site-data scanner and your own denylist (your domain,
-host and people names), and refuses the call on a match. The scanner also refuses private and public IP addresses, MAC
-addresses and tokens, so write a four-part version number another way (v2.1.0 build 5). A repository you don't mark
-public must be private on GitHub: the gateway checks before each write, so one made public later isn't written to
-unscanned.
+host and people names), and refuses the call on a match. It scans each text as sent and as GitHub shows it: HTML
+entities decoded, Markdown backslash escapes, fullwidth forms and zero-width characters undone, so `example&#46;net`
+is `example.net`. Other Markdown (emphasis or a link splitting a name) isn't undone: keep names out. The scanner
+also refuses private and public IP addresses, MAC addresses and tokens, so write a four-part version number another
+way (v2.1.0 build 5). A repository you don't mark public must be private on GitHub: the gateway checks before each
+write, so one made public later isn't written to unscanned.
 
 ## 1. Make the bot account and its token
 

@@ -55,8 +55,17 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 from labgate import config
-with open(sys.argv[2], encoding="utf-8") as f:
-    cfg = config.parse(f.read(config.MAX_BYTES + 1), sys.argv[2], later=True)
+path = sys.argv[2]
+try:   # a bad file says why in one line, as install.sh's conf_paths does, not with a traceback
+    with open(path, encoding="utf-8") as f:
+        text = f.read(config.MAX_BYTES + 1)
+    if len(text.encode()) > config.MAX_BYTES:
+        raise config.ConfigError(f"{path}: over {config.MAX_BYTES // 1024} KiB")
+    cfg = config.parse(text, path, later=True)
+except (OSError, UnicodeDecodeError) as e:
+    sys.exit(f"install-aws.sh: {path}: can't be read ({type(e).__name__})")
+except config.ConfigError as e:
+    sys.exit(f"install-aws.sh: {e}")
 print(" ".join(n for n, t in cfg.targets.items() if t.urls))
 PY
 ) || die "$LABGATE_DIR/labgate.yaml can't be read (above): nothing installed"

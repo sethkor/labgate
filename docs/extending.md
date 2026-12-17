@@ -328,6 +328,10 @@ plugins:
       - POST /replication/id/1/run
 ```
 
+This rule lets the agent make the same write too (`truenas POST /replication/id/1/run`), since actions
+run as the caller role: refusing a client in `nightly` hides only the command, not the write. Add only writes
+you'd let the agent make.
+
 **2. Add the timer.** labgate's core ships no actions and installs no timer: a gateway runs actions only once
 it has one. It's two small systemd files, and the AWS add-on installs a pair you can copy:
 [`labgate-actions.service`](../packaging/aws/labgate-actions.service) runs `labgate-api --actions` as the gateway

@@ -786,8 +786,9 @@ def cert_problem(left):
 def cert_check(word, ts):
     """aws cert-check, the actions timer's (labgate-api --actions, every CERT_CHECK_EVERY): while the certificate has
     less than WARN_HOURS left, or can't be read, post a warning to the alerts channel (the journal with notify:
-    none), which is its record: the timer runs outside labgate-ssh, so no audit line. No certificate yet is check's
-    to say, not a post. For the timer only: a client is refused.
+    none), which is its record; the run's own audit line (--actions runs restricted, as the caller role) says only
+    that the actions ran. No certificate yet is check's to say, not a post. For the timer only: a client is
+    refused.
     HL_TEST_NOW (epoch seconds) stands in for the clock in tests, as for the core's certificate check; clients
     can't set it (sshd passes no environment, and this refuses them)."""
     if os.environ.get("SSH_CONNECTION"):

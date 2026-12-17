@@ -276,6 +276,7 @@ class Gateway:
         if stub is not None:
             e["SSL_CERT_FILE"] = stub.ca_file
         e.update(env or {})
+        e = {k: v for k, v in e.items() if v is not None}   # env's None: left out (HL_ROLE=None, no role at all)
         p = subprocess.run([sys.executable, "-I", os.path.join(self.dir, "labgate-api"), *args], env=e,
                            capture_output=True, text=True, timeout=60)
         audit = open(self.audit_file).read() if os.path.exists(self.audit_file) else ""

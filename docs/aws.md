@@ -197,4 +197,5 @@ ssh labgate@aws-gw.example.com "aws prod iam list-roles --query 'Roles[].RoleNam
 `--query` (the CLI's JMESPath filter) and `--jq` (labgate's) narrow the answer on the gateway, so the agent only sees
 what it asked for; an answer longer than 20,000 characters is cut unless you add `--max 0`. A refused call says why
 and exits 3 (2 for a mistake in the words). Nothing is sent to AWS for a refused call, except one that ran past the
-output or time limit: that call did reach AWS, and was cut.
+output or time limit: that call did reach AWS, and was cut (its journal line, with its options, says
+`status=cut:output` or `status=cut:time`).

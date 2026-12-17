@@ -513,7 +513,7 @@ class Installer(unittest.TestCase):
 
     @unittest.skipUnless(os.geteuid() == 0 and os.uname().machine in ("x86_64", "aarch64"), "as root (CI)")
     def test_a_bad_labgate_yaml_is_one_line_not_a_traceback(self):
-        for name, content, want in (("not yaml", b"targets: [\n", "install-aws.sh: "),
+        for name, content, want in (("not yaml", b"targets: [\n", "not valid YAML ("),
                                     ("not utf-8", b"notify: none\n# \xff\n", "can't be read (UnicodeDecodeError)")):
             with self.subTest(name=name):
                 tmp = tempfile.mkdtemp()

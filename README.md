@@ -131,9 +131,10 @@ without changing anything. Its exit code says how it went:
 - **0**: done, and the device answered the check (or a `--dry-run` or `--help` finished).
 - **3**: labgate is installed, but the device didn't answer the check yet; the installer says how to check again once
   it's fixed.
-- **anything else** (usually 1): it refused or failed, and says why. If that happened after it started making the
-  container, the container may be left part-made: the message says so, and how to remove it before you run the
-  installer again.
+- **anything else** (usually 1; 130 after Ctrl-C): it refused or failed, and in most cases says why. If that
+  happened after it started making the container, the container may be left part-made. The installer's own refusals
+  say so and how to remove it; if it stopped any other way, look for the container in Proxmox VE (the ID it
+  suggested or you gave) and remove it (`pct stop <ID>; pct destroy <ID>`) before you run the installer again.
 
 Most home devices come with a certificate nothing can check, which fails the device check (exit 3): the right fix is
 in [docs/names-and-certificates.md](docs/names-and-certificates.md), and `--device-tls-insecure` turns

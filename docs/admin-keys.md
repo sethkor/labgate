@@ -77,6 +77,64 @@ Rotate on a schedule you'll keep (for example yearly), and at once if the key or
 If the key was stolen, don't wait to test: remove its line first, then rotate the device credentials it could have
 set or read about. Look for 🔑 and 👤 posts you didn't make, and check the journal for `role=admin` lines.
 
+## Keys from a secret source
+
+You can keep some or all of the gateway's keys somewhere else, such as a password manager (1Password, Bitwarden), a
+secrets service (HashiCorp Vault, AWS Secrets Manager) or plain files on the machine that builds or deploys the
+gateway, rather than typing each one with `setkey`. Whatever deploys the gateway (an image pipeline's launch hook, a
+configuration tool, your own script) reads the keys from there and hands them over; the gateway itself never needs
+access to the password manager.
+
+The hand-over is a directory of files, one file per key, named after the key, the whole file being the value (a
+newline at the end is fine). The deploy writes it on the gateway, owned by root with mode 600 (the directory 700),
+then runs the import as root:
+
+```sh
+# on the gateway, as root (a launch hook, say); the keys came from your source
+install -d -m 700 /run/labgate-keys
+(umask 077; printf '%s' "$ha_token" > /run/labgate-keys/HOME_ASSISTANT_TOKEN)   # mode 600
+# HOME is the gateway user's (install.sh's is labgate), so labgate.yaml's ~/ paths are its own
+HOME=~labgate labgate-api --import-keys /run/labgate-keys
+```
+
+What `--import-keys` does:
+
+- **All or nothing.** Every file must be a key `setkey` would take on this gateway (the same name rules, and the
+  `setkey-keys` file where there is one) and not one the `secret-refs` file reads; its value one line of text.
+  Anything else refuses the whole import, and nothing changes.
+- **Only what changed.** A key whose value is already the same is left alone. A key that wasn't delivered stays as it
+  is: a missing file never removes a key.
+- **Checked before it counts.** The new values go into a copy of the secrets file first, and each device whose key
+  changed is tested with the copy, as `check` tests it (every enabled device when `HL_TARGETS` changed). Only if every one of them answers is the copy moved into place
+  (under `setkey`'s lock, in one step, so a call never sees half of it). If one fails, the secrets file is left as it
+  was and the import exits 1; a key no device of `labgate.yaml`'s uses (a plugin's) is set without a test, and the
+  import says so.
+- **Posted, names only.** One 🔑 post naming the keys that changed (nothing when none did), or a ⛔ post when it was
+  refused or a test failed. Never a value.
+- **Then tidied up.** The delivered files are removed, and their names are written to the `source-keys` file beside
+  `labgate.yaml` (root's), replacing the last import's list.
+
+Exit codes: 0 imported (or nothing changed, or nothing delivered), 1 a device test failed, 3 refused; on 1 and 3 the
+secrets file is unchanged. A deploy should treat anything but 0 as a failed deploy.
+
+**`setkey` and `delkey` refuse a delivered key.** For a name in the `source-keys` file they say the key comes from a
+secret source: change it there, then have the deploy deliver it again. Keys the source doesn't deliver work with
+`setkey` as before, so you can move keys over one at a time, or keep some (a device's `<NAME>_TLS_INSECURE`
+override, say) as admin-key settings.
+
+**Rotating a key** is a change in the source followed by a new delivery: redeploy or refresh the gateway, or rerun
+the step that runs the import. Do it the safe way round: make the new key on the device, put it in the source,
+deliver it, check the gateway (`ssh -t gw-admin check`; `gw-admin` is the alias above, and its `HostName` can be the
+gateway's DNS name or its IP address), and only then revoke the old key.
+
+**When the source is down,** the deploy can't read the keys, so it should stop before it changes anything: the
+running gateway keeps the keys it has, with no expiry, until a delivery succeeds. A device that can't be reached at
+import time stops the import the same way (exit 1, old keys kept); try again once it's back.
+
+This differs from `labgate.yaml`'s `secret_sources` ([design.md](design.md#secret-sources)), where the gateway reads
+the manager itself at boot with a token it holds. Here the deploy holds the access and the gateway holds only the
+keys. A key comes from one place: the import refuses a name the `secret-refs` file has.
+
 ## Agent keys
 
 The same rules, with less at stake: one key per agent host, `from=` that host's address, no `pty`. Rotate the same

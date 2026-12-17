@@ -42,6 +42,8 @@ SECURITY_REFUSALS = {"setkey-not-admin", "delkey-not-admin", "setkey-reserved", 
                      "slack-flush-restricted",   # posted; a plugin's role adds its own
                      "secret-unavailable",   # a credential its secret source didn't give
                      "fetch-secrets-restricted",   # labgate-api --fetch-secrets from a client: the boot fetch's
+                     "import-keys-restricted",   # labgate-api --import-keys from a client: the deploy's, as root
+                     "setkey-from-source", "delkey-from-source",   # a key the source-keys file names
                      "setkey-not-allowed",   # a name the setkey-keys file doesn't list
                      "not-allowed",   # a call outside a target's own allowlist
                      "unknown-role",   # a role labgate-api doesn't know

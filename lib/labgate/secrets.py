@@ -10,15 +10,16 @@ from datetime import datetime
 
 from labgate import common, config, gateway, policy
 
-def load_env():
-    """secrets.env's keys, every value literal, with the secret-refs file's keys over them (Env). Refuses every call
+def load_env(path=None):
+    """secrets.env's keys (path: another file in its place, --import-keys' copy), every value literal, with the
+    secret-refs file's keys over them (Env). Refuses every call
     (secret-unavailable, posted through labgate-ssh) while the old hl-keys file exists, or while a secrets.env value
     is a reference: one starting op:// (an older labgate read those from 1Password) or <source>: for a source
     labgate.yaml defines. References go only in the secret-refs file, so neither is ever sent as a key."""
     _refuse_legacy()
     env = {}
     try:   # the mode is checked on the file that was opened (fstat), not on the path before it's opened
-        f = open(gateway.SECRETS)
+        f = open(path or gateway.SECRETS)
     except FileNotFoundError:
         f = None
     if f is not None:
@@ -354,6 +355,7 @@ def _audit(src, key, status):
 REFS_FILE = os.path.join(gateway.INSTALL, "secret-refs")
 LEGACY_KEYS_FILE = os.path.join(gateway.INSTALL, "hl-keys")   # the refs file's old name (op:// lines): refused
 SETKEY_KEYS_FILE = os.path.join(gateway.INSTALL, "setkey-keys")   # the only names setkey takes, where it exists
+SOURCE_KEYS_FILE = os.path.join(gateway.INSTALL, "source-keys")   # --import-keys' names: setkey and delkey refuse them
 CACHE_FILE = "/run/labgate/secrets"   # the boot fetch unit's RuntimeDirectory (the gateway user's 0700)
 CACHE_VERSION = 2
 CACHE_MAX = 8 * 1024 * 1024   # bytes: MAX_REFS values of MAX_VALUE, JSON-escaped (at most twice), fit in it
@@ -776,6 +778,19 @@ def setkey_names():
         return None
     except (OSError, UnicodeDecodeError):
         return set()
+
+
+def source_keys():
+    """SOURCE_KEYS_FILE's names (the source-keys file, which --import-keys writes): the keys a secret source delivers,
+    which setkey and delkey refuse. No file: none. A file that can't be read gives None, and setkey and delkey refuse
+    every name (fail closed)."""
+    try:
+        with open(SOURCE_KEYS_FILE) as f:
+            return {n for n in f.read(4096).split() if KEY_NAME.fullmatch(n)}
+    except FileNotFoundError:
+        return set()
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def source_check(env):

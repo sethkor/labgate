@@ -70,6 +70,11 @@ rest. A tag push on its own releases nothing.
    "Install", says how to check the tarball, and the release notes how to fetch and check the installer), with release
    notes that start with the tag's summary. If `main` moved between the tag and the run, it refuses: tag the new head
    with a new version.
+4. Run the end-to-end install test on the published release. It runs outside this repository (CI can only stand in
+   for Proxmox VE): the release's own `labgate-install.sh`, with `--non-interactive`, installs it on a freshly built
+   Proxmox VE node, then the test calls the gateway as an agent would. A read must answer; a write, a key change
+   (`setkey`) from the agent's key, an unknown key and the agent's key from another address must all be refused. The
+   release is good, and can be announced, only once that test passes; if it fails, fix it with a new version.
 
 Fix a mistake with a new version, not by editing the release: with the repository's immutable releases setting on
 (it should be), a published release can't be changed at all. Because a release is a Run workflow on `main`, its

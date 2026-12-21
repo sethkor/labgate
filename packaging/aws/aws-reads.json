@@ -1,0 +1,71 @@
+{
+  "Statement": [
+    {
+      "Sid": "Identity",
+      "Why": "Who the gateway is signed in as (aws whoami)",
+      "Action": ["sts:GetCallerIdentity"]
+    },
+    {
+      "Sid": "IamConfig",
+      "Why": "Users, roles, groups and their policies: configuration, no secret (IAM never returns a password or secret key)",
+      "Action": ["iam:Get*", "iam:List*"]
+    },
+    {
+      "Sid": "Organization",
+      "Why": "The organization's accounts, units and policies",
+      "Action": ["organizations:Describe*", "organizations:List*", "account:GetAccountInformation",
+                 "account:ListRegions"]
+    },
+    {
+      "Sid": "SingleSignOn",
+      "Why": "IAM Identity Center's permission sets, assignments, users and groups",
+      "Action": ["sso:Describe*", "sso:List*", "sso:GetInlinePolicyForPermissionSet",
+                 "identitystore:Describe*", "identitystore:List*"]
+    },
+    {
+      "Sid": "Network",
+      "Why": "Instances, networks and security groups, by name: not ec2:Describe*, which takes in user data reads",
+      "Action": ["ec2:DescribeInstances", "ec2:DescribeImages", "ec2:DescribeVolumes", "ec2:DescribeSnapshots",
+                 "ec2:DescribeVpcs", "ec2:DescribeSubnets", "ec2:DescribeRouteTables",
+                 "ec2:DescribeSecurityGroups", "ec2:DescribeSecurityGroupRules", "ec2:DescribeNetworkInterfaces",
+                 "ec2:DescribeInternetGateways", "ec2:DescribeNatGateways", "ec2:DescribeVpcEndpoints",
+                 "ec2:DescribeAddresses", "ec2:DescribeKeyPairs", "ec2:DescribeTags", "ec2:DescribeFlowLogs",
+                 "ec2:DescribeRegions", "ec2:DescribeAvailabilityZones",
+                 "elasticloadbalancing:DescribeLoadBalancers", "elasticloadbalancing:DescribeTargetGroups",
+                 "elasticloadbalancing:DescribeListeners"]
+    },
+    {
+      "Sid": "BucketSettings",
+      "Why": "Buckets, their settings and their object names: never an object's contents",
+      "Action": ["s3:ListAllMyBuckets", "s3:ListBucket", "s3:GetBucketLocation", "s3:GetBucketPolicy",
+                 "s3:GetBucketPolicyStatus", "s3:GetBucketVersioning", "s3:GetBucketPublicAccessBlock",
+                 "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration",
+                 "s3:GetBucketOwnershipControls", "s3:GetBucketTagging", "s3:GetBucketLogging",
+                 "s3:GetAccountPublicAccessBlock"]
+    },
+    {
+      "Sid": "Keys",
+      "Why": "Which encryption keys exist and who may use them: never a key's material",
+      "Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListKeys",
+                 "kms:ListAliases", "kms:ListResourceTags"]
+    },
+    {
+      "Sid": "AuditTrail",
+      "Why": "Who changed what, from CloudTrail's event history, and the trails' settings",
+      "Action": ["cloudtrail:LookupEvents", "cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus",
+                 "cloudtrail:GetEventSelectors"]
+    },
+    {
+      "Sid": "Alarms",
+      "Why": "CloudWatch alarms and metrics: numbers, never log lines",
+      "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:DescribeAlarmHistory", "cloudwatch:ListMetrics",
+                 "cloudwatch:GetMetricStatistics"]
+    },
+    {
+      "Sid": "Stacks",
+      "Why": "CloudFormation stacks and their resources: not their templates, which can hold secrets",
+      "Action": ["cloudformation:DescribeStacks", "cloudformation:DescribeStackResources",
+                 "cloudformation:ListStacks", "cloudformation:ListStackResources"]
+    }
+  ]
+}

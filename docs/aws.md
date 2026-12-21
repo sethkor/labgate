@@ -28,7 +28,8 @@ labgate enforces it: `install-aws.sh` refuses a `labgate.yaml` with device targe
 `lookup-events`, `s3 ls`), never a secret or your data. The plugin refuses everything else before AWS is called: other
 services, other operations, a deny list of secret and data reads, and CLI options that would change the profile,
 endpoint, TLS checks or read a local file. Your read-only role's policy (step 3) is the real limit; the plugin's
-list is the second layer. Every call is logged on the gateway, with its options, and a refused call that could be an attack (a
+list is the second layer. For a tighter fit, the [hardened option](#hardened-option-one-allowlist-file) gives both
+the role and the plugin one list of reads, written by you. Every call is logged on the gateway, with its options, and a refused call that could be an attack (a
 refused service, option or role) is announced (with Slack set up).
 
 ## 1. Make the gateway
@@ -160,6 +161,116 @@ resource "aws_iam_role_policy" "deny" {
 
 Put the trust anchor's, profile's and both roles' ARNs into `plugins.aws` (step 1).
 
+### Hardened option: one allowlist file
+
+The policies above are the easy start. This option is tighter, for when you'd rather list every read yourself.
+
+**Why.** "Read-only" in AWS means "changes nothing", not "reveals nothing". AWS's ready-made read-only policies
+(ViewOnlyAccess, SecurityAudit, ReadOnlyAccess) are written by AWS and change without notice, and some of the reads
+they allow hand back what's *inside* a resource: a Lambda function's settings include its environment variables,
+which often hold passwords and API keys; a server's start-up script (EC2 user data) can hold keys; a CloudFormation
+template can hold secrets. The deny list above catches the ones known today, one at a time, so a new read AWS adds
+is allowed until someone notices. The hardened option turns that round: the role may do only what your file lists,
+and everything else is denied, including anything AWS adds later.
+
+**The file.** One JSON file, `aws-reads.json`, a list of statements: a name (`Sid`, letters and digits), a one-line
+reason (`Why`, for whoever reads it next) and the reads it allows (`Action`, IAM's names). Start from the one in the
+release, [`packaging/aws/aws-reads.json`](../packaging/aws/aws-reads.json):
+
+```json
+{
+  "Statement": [
+    {
+      "Sid": "IamConfig",
+      "Why": "Users, roles, groups and their policies: configuration, no secret",
+      "Action": ["iam:Get*", "iam:List*"]
+    },
+    {
+      "Sid": "BucketSettings",
+      "Why": "Buckets, their settings and their object names: never an object's contents",
+      "Action": ["s3:ListAllMyBuckets", "s3:ListBucket", "s3:GetBucketPolicy"]
+    }
+  ]
+}
+```
+
+Each action must be a read (a name starting `Describe`, `Get` or `List`, or `cloudtrail:LookupEvents`), may end in
+one `*` (`iam:Get*`) but never be a whole service (`s3:*`), and may not match anything on the deny list, wildcards
+included: `ec2:Describe*` takes in `ec2:DescribeInstanceAttribute` (a server's start-up script), so list the
+describes you want by name instead. Write names as AWS's documentation does (`iam:GetRole`, not `iam:getrole`), and
+don't use the Sid `DenyEverythingNotListed`, which the Terraform below adds. The gateway checks all of this when it
+loads the file.
+
+**The role.** In each account, give the read-only role this inline policy *instead of* the two AWS policies (drop
+the `aws_iam_role_policy_attachment "read"` above; keep the deny list). It allows what the file lists and denies
+everything else, so nothing attached to the role later can widen it:
+
+```hcl
+locals {
+  reads  = jsondecode(file("${path.module}/aws-reads.json")).Statement
+  listed = flatten([for s in local.reads : s.Action])
+}
+
+data "aws_iam_policy_document" "reads" {
+  dynamic "statement" {                 # one Allow per statement in the file (Why is for people, not IAM)
+    for_each = local.reads
+    content {
+      sid       = statement.value.Sid
+      actions   = statement.value.Action
+      resources = ["*"]
+    }
+  }
+  statement {                           # everything the file doesn't list, whatever else the role is given
+    sid         = "DenyEverythingNotListed"
+    effect      = "Deny"
+    not_actions = local.listed
+    resources   = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "reads" {
+  name   = "labgate-reads"
+  role   = aws_iam_role.read.id
+  policy = data.aws_iam_policy_document.reads.json
+}
+```
+
+A role's inline policies share a limit of 10,240 characters (spaces not counted); each action is written twice here
+(once in its Allow, again in the Deny's `not_actions`), so the starter file and the deny list together use about half of it.
+
+**The gateway.** Copy the same file to the gateway and name it in `labgate.yaml`:
+
+```sh
+sudo install -m 0644 -o root -g root aws-reads.json /etc/labgate/aws-reads.json
+```
+
+```yaml
+plugins:
+  aws:
+    reads_file: /etc/labgate/aws-reads.json
+    # … the rest as in step 1
+```
+
+From then on the plugin refuses, before AWS is called, any call whose IAM action the file doesn't list, on top of
+everything it already refuses (the file can only narrow it: a service or operation the plugin doesn't allow stays
+refused whatever the file says). `aws accounts` lists the reads, and `check` says how many there are. A file the
+gateway can't use (bad JSON, a write, a wildcard over the deny list, writable by group or other) is a mistake in
+`labgate.yaml`: every call is refused, naming the file and what's wrong, until it's fixed.
+
+**Adding a read.** Add the action to a statement (or a new statement with its `Why`), `terraform apply` in each
+account, and copy the file to the gateway. Until both have it, the call is refused by whichever doesn't.
+
+**How the plugin matches a call to an action.** It takes the CLI's operation without its dashes (`iam list-roles`
+needs `iam:ListRoles`; IAM ignores case, so `rds describe-db-instances` matches `rds:DescribeDBInstances`), under
+IAM's name for the service where it differs from the CLI's (`s3api` and `s3control` are `s3`, `elbv2` is
+`elasticloadbalancing`, `sso-admin` is `sso`, `resourcegroupstaggingapi` is `tag`, `accessanalyzer` is
+`access-analyzer`). A few S3 calls are named differently in IAM, and the plugin knows them: `s3 ls` needs both
+`s3:ListAllMyBuckets` and `s3:ListBucket`, `s3api list-objects-v2` needs `s3:ListBucket`, `s3api get-bucket-encryption`
+needs `s3:GetEncryptionConfiguration`, and so on. Its limits: a CLI operation whose IAM action has another name that
+the plugin doesn't know is refused even when the file lists the right action (it fails closed: open an issue,
+or call another operation); and the plugin checks only the action, not which resource, so AWS still has the last word on
+both. `aws whoami` is always allowed: `sts:GetCallerIdentity` needs no permission.
+
 ## 4. Renew the certificate
 
 On the CA's machine, give the `aws-renew` key a name in root's `~/.ssh/config` (cron runs as root):
@@ -189,7 +300,7 @@ journal with `notify: none`), and `check` says so too.
 
 ```sh
 ssh labgate@aws-gw.example.com check                  # "aws ok, arn:aws:sts::…:assumed-role/labgate-entry/…"
-ssh labgate@aws-gw.example.com aws accounts           # the accounts, regions and services here
+ssh labgate@aws-gw.example.com aws accounts           # the accounts, regions and services here (and reads, if listed)
 ssh labgate@aws-gw.example.com aws whoami prod
 ssh labgate@aws-gw.example.com "aws prod iam list-roles --query 'Roles[].RoleName'"
 ```

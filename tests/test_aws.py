@@ -4,6 +4,7 @@ lib/plugins/. Every refused call must leave the stand-in unrun. The renewal runs
 from the gateway through role aws-renew, the certificate signed and installed, and the CLI's config naming the new
 pair. Needs python3-yaml and openssl (OpenSSL 3), as the other suites."""
 
+import fnmatch
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import stubhttp
 
 PLUGIN = os.path.join(ROOT, "packaging", "aws", "aws.py")
 CA_SCRIPT = os.path.join(ROOT, "packaging", "aws", "labgate-aws-ca.sh")
+STARTER = os.path.join(ROOT, "packaging", "aws", "aws-reads.json")
 ID = "111111111111"
 UUID = "0f0e0d0c-0b0a-4909-8807-060504030201"
 ANCHOR = f"arn:aws:rolesanywhere:us-east-1:{ID}:trust-anchor/{UUID}"
@@ -331,6 +333,129 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(sorted(v["name"] for v in t["verbs"]), ["accounts", "read", "whoami"])
         self.assertTrue(all(v["effect"] == "read" for v in t["verbs"]))
 
+    # --- the hardened option: plugins.aws.reads_file -----------------------------------------------------------
+
+    def reads_file(self, doc, name="aws-reads.json"):
+        """doc (a dict, or text as it is) written where a reads_file may name it, root's or ours, mode 644."""
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(doc if isinstance(doc, str) else json.dumps(doc))
+        os.chmod(path, 0o644)
+        return path
+
+    def test_reads_file_narrows_calls(self):
+        path = self.reads_file({"Statement": [
+            {"Sid": "Iam", "Why": "roles and users", "Action": ["iam:List*", "iam:GetRole"]},
+            # IAM's names ignore case: rds describe-db-instances is rds:DescribeDBInstances
+            {"Sid": "Databases", "Why": "databases", "Action": ["rds:DescribeDBInstances"]},
+            {"Sid": "Buckets", "Why": "bucket names", "Action": ["s3:ListAllMyBuckets"]},
+            {"Sid": "Params", "Why": "a service the plugin doesn't call", "Action": ["ssm:DescribeParameters"]}]})
+        gw = self.gateway(extra=f"    reads_file: {path}\n")
+        self.pair(gw)
+        cases = [
+            (("prod", "iam", "get-user"), "needs iam:GetUser, which " + path + " doesn't list"),
+            (("prod", "ec2", "describe-instances"), "needs ec2:DescribeInstances"),
+            (("prod", "rds", "describe-db-clusters"), "needs rds:DescribeDbClusters"),
+            # s3 ls needs both s3:ListAllMyBuckets and s3:ListBucket: the file lists only the first
+            (("prod", "s3", "ls"), "needs s3:ListBucket"),
+            # every check the plugin had still applies: the services, the operation rule, the deny list
+            (("prod", "ssm", "describe-parameters"), "isn't one of"),
+            (("prod", "iam", "create-role"), "only describe-*"),
+            (("prod", "ecs", "describe-task-definition"), "deny list"),
+        ]
+        for words, why in cases:
+            _, audit = self.refused(gw, *words, why=why)
+            self.assertIn("aws-not-allowed", audit)
+        rc, out, err, _ = gw.run("aws", "accounts")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["reads"],
+                         ["iam:List*", "iam:GetRole", "rds:DescribeDBInstances", "s3:ListAllMyBuckets",
+                          "ssm:DescribeParameters"])
+        for words in (("prod", "iam", "list-roles"), ("prod", "iam", "get-role", "--role-name", "x"),
+                      ("prod", "rds", "describe-db-instances"), ("prod", "s3api", "list-buckets")):
+            rc, out, err, _ = gw.run("aws", *words)
+            self.assertEqual(rc, 0, (words, err))
+        self.assertEqual([r["argv"][:2] for r in self.runs()],
+                         [["iam", "list-roles"], ["iam", "get-role"], ["rds", "describe-db-instances"],
+                          ["s3api", "list-buckets"]])
+        rc, out, err, _ = gw.run("check", role="admin")
+        self.assertEqual(rc, 0, err)
+        self.assertIn(f"5 reads listed in {path}", " ".join(out.split()))
+
+    def test_without_reads_file_nothing_changes(self):
+        gw = self.gateway()
+        self.pair(gw)
+        rc, out, err, _ = gw.run("aws", "prod", "ec2", "describe-instances")
+        self.assertEqual(rc, 0, err)
+        rc, out, err, _ = gw.run("aws", "accounts")
+        self.assertNotIn("reads", json.loads(out))
+
+    def test_a_bad_reads_file_stops_every_call(self):
+        def doc(*actions, sid="A", why="a reason", **extra):
+            return {"Statement": [dict({"Sid": sid, "Why": why, "Action": list(actions)}, **extra)]}
+        cases = [
+            ("{not json", "not JSON"),
+            ({"Statements": []}, 'one key, "Statement"'),
+            ({"Statement": [], "Version": "2012-10-17"}, 'one key, "Statement"'),
+            ({"Statement": []}, "1 to 100 statements"),
+            (doc("iam:GetRole", Effect="Allow"), "Sid, Why and Action, and nothing else"),
+            (doc("iam:GetRole", sid="a-b"), "Sid is 1 to 64"),
+            ({"Statement": [doc("iam:GetRole")["Statement"][0]] * 2}, "Sid A given twice"),
+            (doc("iam:GetRole", why=" "), "Why is one line"),
+            (doc("iam:GetRole", why="a\nb"), "Why is one line"),
+            ({"Statement": [{"Sid": "A", "Why": "x", "Action": "iam:GetRole"}]}, "Action is a list"),
+            (doc(), "Action is a list"),
+            ('{"Statement": [{"Sid": "A", "Why": "x", "Action": ["iam:GetRole"], "Action": ["iam:GetUser"]}]}',
+             "Action given twice"),
+            (doc("*"), "isn't a read this file may list"),
+            (doc("s3:*"), "isn't a read this file may list"),
+            (doc("s3:Get**"), "isn't a read this file may list"),
+            (doc("iam:CreateRole"), "isn't a read this file may list"),
+            (doc("iam:G*"), "isn't a read this file may list"),
+            (doc("s3:LookupEvents"), "isn't a read this file may list"),
+            (doc("iam:GetRole", "iam:GetROLE"), "listed twice"),
+            (doc("iam:GetRole", sid="DenyEverythingNotListed"), "the docs' Terraform adds"),
+            # the deny list, globs either way
+            (doc("ssm:GetParameter"), "matches ssm:GetParameter*"),
+            (doc("ssm:GetParametersByPath"), "matches ssm:GetParameter*"),
+            (doc("ssm:Get*"), "matches ssm:GetParameter*"),
+            (doc("ec2:Describe*"), "matches ec2:DescribeInstanceAttribute"),
+            (doc("s3:GetObjectAcl"), "matches s3:GetObject*"),
+            (doc("eks:ListClusters"), "matches eks:*"),
+            (doc("apigateway:GetRestApis"), "matches apigateway:GET"),
+            (doc("lambda:GetFunctionConfiguration"), "matches lambda:GetFunction*"),
+            (doc("IAM:GetRole"), "isn't a read this file may list"),
+        ]
+        for n, (d, why) in enumerate(cases):
+            path = self.reads_file(d, name=f"reads-{n}.json")
+            gw = self.gateway(extra=f"    reads_file: {path}\n")
+            rc, _, err, _ = gw.run("aws", "accounts")
+            self.assertNotEqual(rc, 0, d)
+            self.assertIn("plugins.aws.reads_file", err, d)
+            self.assertIn(why, err, d)
+        path = self.reads_file(doc("iam:GetRole"), name="writable.json")
+        os.chmod(path, 0o664)
+        for p, why in ((path, "writable by group or other"), (os.path.join(self.tmp, "none.json"), "can't be opened")):
+            gw = self.gateway(extra=f"    reads_file: {p}\n")
+            rc, _, err, _ = gw.run("aws", "accounts")
+            self.assertNotEqual(rc, 0)
+            self.assertIn(why, err)
+        self.assertEqual(self.runs(), [])
+
+    def test_the_starter_file_loads(self):
+        path = self.reads_file(read(STARTER))
+        gw = self.gateway(extra=f"    reads_file: {path}\n")
+        self.pair(gw)
+        rc, out, err, _ = gw.run("aws", "accounts")
+        self.assertEqual(rc, 0, err)
+        listed = [a for st in json.loads(read(STARTER))["Statement"] for a in st["Action"]]
+        self.assertEqual(json.loads(out)["reads"], listed)
+        for words in (("prod", "iam", "list-roles"), ("prod", "s3", "ls"), ("prod", "ec2", "describe-vpcs"),
+                      ("prod", "sso-admin", "list-instances"), ("prod", "elbv2", "describe-load-balancers"),
+                      ("prod", "s3control", "get-public-access-block"), ("prod", "cloudtrail", "lookup-events")):
+            rc, out, err, _ = gw.run("aws", *words)
+            self.assertEqual(rc, 0, (words, err))
+
     # --- the key pair: role aws-renew ---------------------------------------------------------------------------
 
     def ssh_stub(self, gw, role="aws-renew"):
@@ -558,6 +683,37 @@ class Pins(unittest.TestCase):
         text = read(doc)
         for a in actions:
             self.assertIn(f'"{a}"', text, a)
+
+    def test_starter_file_misses_the_deny_list(self):
+        """The starter allowlist (packaging/aws/aws-reads.json), checked here on its own, apart from the plugin's
+        check: no service-wide *, a trailing * at most, and no action matching DENY_IAM, globs either way."""
+        deny = re.findall(r'"([a-z0-9-]+:[A-Za-z*]+)"', re.search(r"DENY_IAM = \((.*?)\n\)", read(PLUGIN),
+                                                                 re.DOTALL).group(1))
+        self.assertIn("ssm:GetParameter*", deny)
+        doc = json.loads(read(STARTER))
+        self.assertEqual(set(doc), {"Statement"})
+        for st in doc["Statement"]:
+            self.assertEqual(set(st), {"Sid", "Why", "Action"}, st)
+            for a in st["Action"]:
+                svc, name = a.split(":", 1)
+                self.assertNotIn("*", svc, a)
+                self.assertRegex(name, r"^[A-Za-z][A-Za-z0-9]*\*?$", a)
+                for d in deny:
+                    dsvc, dname = d.lower().split(":", 1)
+                    if dsvc != svc.lower():
+                        continue
+                    dname, low = ("*" if dname == "get" else dname), name.lower()
+                    # two globs ending in * share an action when one's prefix starts the other's
+                    clash = (fnmatch.fnmatchcase(low, dname) or fnmatch.fnmatchcase(dname, low)
+                             or (low.endswith("*") and dname.endswith("*")
+                                 and (low[:-1].startswith(dname[:-1]) or dname[:-1].startswith(low[:-1]))))
+                    self.assertFalse(clash, f"{a} matches {d}")
+
+    def test_docs_render_the_role_policy_from_the_file(self):
+        text = read(os.path.join(ROOT, "docs", "aws.md"))
+        self.assertIn('jsondecode(file("${path.module}/aws-reads.json"))', text)
+        self.assertIn("not_actions", text)
+        self.assertIn("reads_file: /etc/labgate/aws-reads.json", text)
 
 
 if __name__ == "__main__":

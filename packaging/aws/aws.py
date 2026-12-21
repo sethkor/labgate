@@ -15,7 +15,9 @@ A plugin shipped with labgate: packaging/aws/install-aws.sh installs it at /etc/
 Policy in code, identifiers in config. Here, and reviewed with every release: the services and operations a call may
 name, the deny list, the argument rules, the refused flags and the limits. A labgate.yaml edit can't widen any of
 them. In labgate.yaml (plugins.aws): the account map (name -> read-only role ARN), the regions, the three Roles
-Anywhere ARNs, and the CLI's and helper's paths. Every check runs before a credential is touched or anything is sent.
+Anywhere ARNs, the CLI's and helper's paths, and optionally reads_file, an allowlist of IAM actions that narrows
+the calls further (the hardened option, docs/aws.md). Every check runs before a credential is touched or anything is
+sent.
 
 An AWS gateway is its own trust domain: aws calls are refused on a gateway that also has device targets (a
 labgate.yaml target with a url), another plugin's target or another plugin's role, so AWS sessions and device keys
@@ -124,6 +126,38 @@ DENY_OPERATIONS = deny_operations()
 # s3:GetBucketObjectLockConfiguration (a bucket's configuration), not s3:GetObject*.
 DENY_NOT = {("s3api", "get-object-lock-configuration")}
 
+# The hardened option (docs/aws.md, "Hardened option"): plugins.aws.reads_file names one allowlist file, which also
+# renders the read-only role's own policy, so the two can't drift. With it, a call is also refused unless the file
+# lists the IAM action(s) it needs: on top of every check above, never instead of one (it can only narrow them). The
+# file, checked when labgate.yaml loads (a bad one refuses every call): a JSON object {"Statement": [{"Sid": …, "Why":
+# …, "Action": [IAM actions]}, …]}. Each action a read (Describe*, Get*, List*, cloudtrail:LookupEvents), at most one
+# trailing *, never a whole service (s3:*), and none that matches DENY_IAM, globs included (ec2:Describe* matches
+# ec2:DescribeInstanceAttribute, so it's refused: list the describes you want instead).
+READS_ACTION = re.compile(r"([a-z][a-z0-9-]{1,39}):((?:Describe|Get|List)[A-Za-z0-9]{0,120}\*?|LookupEvents)")
+READS_SID = re.compile(r"[A-Za-z0-9]{1,64}")
+READS_STATEMENTS = 100         # statements at most
+READS_ACTIONS = 500            # actions at most, in all
+WHY_MAX = 300                  # characters of a statement's Why
+READS_DENY_SID = "DenyEverythingNotListed"   # the Sid of docs/aws.md's Deny NotAction statement, so not the file's
+# A call's IAM action: the CLI's service under its IAM name (these differ; any other is the same), and its operation
+# without the dashes (list-roles -> ListRoles; IAM's names ignore case, so DescribeDbInstances is DescribeDBInstances).
+# Where the CLI's name isn't the action's, the action(s) it needs, all of which the file must list: CLI_TO_IAM. A CLI
+# operation this misses needs an action the file doesn't list, so it's refused (fail closed), never let through.
+CLI_TO_IAM_SERVICE = {"s3api": "s3", "s3control": "s3", "elbv2": "elasticloadbalancing", "sso-admin": "sso",
+                      "resourcegroupstaggingapi": "tag", "accessanalyzer": "access-analyzer"}
+CLI_TO_IAM = {
+    ("s3", "ls"): ("s3:ListAllMyBuckets", "s3:ListBucket"),   # buckets, or one bucket's keys
+    ("s3api", "list-buckets"): ("s3:ListAllMyBuckets",),
+    ("s3api", "list-objects"): ("s3:ListBucket",),
+    ("s3api", "list-objects-v2"): ("s3:ListBucket",),
+    ("s3api", "list-object-versions"): ("s3:ListBucketVersions",),
+    ("s3api", "get-bucket-encryption"): ("s3:GetEncryptionConfiguration",),
+    ("s3api", "get-bucket-lifecycle-configuration"): ("s3:GetLifecycleConfiguration",),
+    ("s3api", "get-public-access-block"): ("s3:GetBucketPublicAccessBlock",),
+    ("s3api", "get-object-lock-configuration"): ("s3:GetBucketObjectLockConfiguration",),
+    ("s3control", "get-public-access-block"): ("s3:GetAccountPublicAccessBlock",),
+}
+
 # The CLI's own options a caller may never give: another profile, endpoint or CA, no TLS check, debug output (it
 # prints the request's signed headers), input from a file or a skeleton, an output file, colour, the prompt, an
 # unsigned request. Also refused: any abbreviation of one of these or of CONTROLLED (argparse may take one), any word
@@ -211,10 +245,119 @@ def _safe_path(path, node, key):
     return v
 
 
+def _glob_overlap(a, b):
+    """Whether two IAM action names (lower case, each a literal or ending in one *) can match one action."""
+    pa, pb = a.rstrip("*"), b.rstrip("*")
+    if a.endswith("*") and b.endswith("*"):
+        return pa.startswith(pb) or pb.startswith(pa)
+    if a.endswith("*"):
+        return b.startswith(pa)
+    if b.endswith("*"):
+        return a.startswith(pb)
+    return a == b
+
+
+def deny_match(action):
+    """The DENY_IAM entry the file's action (service:Name, a trailing * or not) could match, or None. apigateway:GET
+    is all of API Gateway's reads, as deny_operations reads it."""
+    svc, name = action.lower().split(":", 1)
+    for d in DENY_IAM:
+        dsvc, dname = d.lower().split(":", 1)
+        if dsvc == svc and _glob_overlap(name, "*" if dname == "get" else dname):
+            return d
+    return None
+
+
+def parse_reads(text):
+    """The allowlist file's statements, [(Sid, Why, (action, …))], in file order; ValueError saying why not."""
+    def pairs(items):   # a key given twice could hide one: refused, not the last one kept
+        keys = [k for k, _ in items]
+        dup = next((k for k in keys if keys.count(k) > 1), None)
+        if dup is not None:
+            raise ValueError(f"{policy._clean(dup)[:40]} given twice")
+        return dict(items)
+    try:
+        doc = json.loads(text, object_pairs_hook=pairs)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"not JSON ({policy._clean(str(e))[:80]})") from None
+    if not isinstance(doc, dict) or set(doc) != {"Statement"} or not isinstance(doc["Statement"], list):
+        raise ValueError('a JSON object with one key, "Statement", a list of statements')
+    stmts = doc["Statement"]
+    if not 1 <= len(stmts) <= READS_STATEMENTS:
+        raise ValueError(f"1 to {READS_STATEMENTS} statements")
+    out, sids, seen = [], set(), set()
+    for n, st in enumerate(stmts, 1):
+        where = f"statement {n}"
+        if not isinstance(st, dict) or set(st) != {"Sid", "Why", "Action"}:
+            raise ValueError(f"{where}: an object with Sid, Why and Action, and nothing else")
+        sid, why, actions = st["Sid"], st["Why"], st["Action"]
+        if not isinstance(sid, str) or not READS_SID.fullmatch(sid):
+            raise ValueError(f"{where}: Sid is 1 to 64 of A-Z, a-z and 0-9 (IAM's rule)")
+        if sid in sids:
+            raise ValueError(f"{where}: Sid {sid} given twice")
+        if sid == READS_DENY_SID:
+            raise ValueError(f"{where}: Sid {sid} is the one the docs' Terraform adds for its Deny: pick another")
+        sids.add(sid)
+        where = f"statement {sid}"
+        if not isinstance(why, str) or not why.strip() or len(why) > WHY_MAX or CONTROL.search(why):
+            raise ValueError(f"{where}: Why is one line of 1 to {WHY_MAX} characters")
+        if not isinstance(actions, list) or not actions or not all(isinstance(a, str) for a in actions):
+            raise ValueError(f"{where}: Action is a list of one or more IAM actions")
+        for a in actions:
+            m = READS_ACTION.fullmatch(a)
+            if not m or (m.group(2) == "LookupEvents" and m.group(1) != "cloudtrail"):
+                raise ValueError(f"{where}: {policy._clean(a)[:60]} isn't a read this file may list (service:Name, "
+                                 "Name starting Describe, Get or List, at most one trailing *, never a whole "
+                                 "service; or cloudtrail:LookupEvents)")
+            denied = deny_match(a)
+            if denied:
+                raise ValueError(f"{where}: {a} matches {denied}, on the deny list (a secret or data read): list "
+                                 "the actions you want by name instead")
+            if a.lower() in seen:
+                raise ValueError(f"{where}: {a} is listed twice")
+            seen.add(a.lower())
+        out.append((sid, why, tuple(actions)))
+    if len(seen) > READS_ACTIONS:
+        raise ValueError(f"over {READS_ACTIONS} actions")
+    return out
+
+
+def _reads_file(path, node, key):
+    """plugins.aws.reads_file: the allowlist file's path, read and checked now (as labgate.yaml: root's or the
+    entry owner's, not writable by group or other). {"path", "actions"}."""
+    v = _safe_path(path, node, key)
+    try:
+        stmts = parse_reads(config.read(v, gateway.OWNER))
+    except config.ConfigError as e:
+        raise config._err(path, node, f"{key}: {e}") from None
+    except ValueError as e:
+        raise config._err(path, node, f"{key}: {v}: {e}") from None
+    return {"path": v, "actions": tuple(a for _, _, acts in stmts for a in acts)}
+
+
+def iam_actions(service, op):
+    """The IAM action(s) the CLI's <service> <op> needs, as this plugin reads them (CLI_TO_IAM's comment)."""
+    if (service, op) in CLI_TO_IAM:
+        return CLI_TO_IAM[(service, op)]
+    return (f"{CLI_TO_IAM_SERVICE.get(service, service)}:{''.join(p.capitalize() for p in op.split('-'))}",)
+
+
+def reads_problem(service, op, reads):
+    """Why the allowlist file refuses <service> <op>, or None: each IAM action it needs must match one it lists
+    (IAM's names ignore case; a listed trailing * matches as IAM's does)."""
+    allowed = [a.lower().split(":", 1) for a in reads["actions"]]
+    for action in iam_actions(service, op):
+        svc, name = action.lower().split(":", 1)
+        if not any(s == svc and fnmatch.fnmatchcase(name, p) for s, p in allowed):
+            return f"{service} {op} needs {action}, which {reads['path']} doesn't list"
+    return None
+
+
 def settings():
     """plugins.aws, read at each call (checked once the plugins have loaded, labgate.cli)."""
     s = gateway.CFG.plugins.get(NAME, {})
     return {"accounts": s.get("accounts", {}), "regions": s.get("regions", ("us-east-1",)),
+            "reads_file": s.get("reads_file"),
             "trust_anchor_arn": s.get("trust_anchor_arn"), "profile_arn": s.get("profile_arn"),
             "role_arn": s.get("role_arn"), "cli": s.get("cli", "/usr/local/bin/aws"),
             "signing_helper": s.get("signing_helper", "/usr/local/bin/aws_signing_helper"),
@@ -380,7 +523,7 @@ def parse_call(words, s):
     account, service, op = pos
     if account not in s["accounts"]:
         usage(f"{policy._clean(account)[:40]} isn't an account here")
-    why = operation_problem(service, op)
+    why = operation_problem(service, op) or (s["reads_file"] and reads_problem(service, op, s["reads_file"]))
     if why:
         refused(why)
     if "--region" in ctl and ctl["--region"] not in s["regions"]:
@@ -627,8 +770,11 @@ def aws_words(args, ts):
         if len(words) != 1:
             usage("accounts takes nothing else")
         policy.audit("call", target=NAME, method="ACCOUNTS", status="0:0")   # nothing run, nothing from AWS
-        return 200, {"accounts": sorted(s["accounts"]), "regions": list(s["regions"]),
-                     "services": {k: list(v) for k, v in SERVICES.items()}}
+        out = {"accounts": sorted(s["accounts"]), "regions": list(s["regions"]),
+               "services": {k: list(v) for k, v in SERVICES.items()}}
+        if s["reads_file"]:   # the hardened option: only these IAM actions, within the services above
+            out["reads"] = list(s["reads_file"]["actions"])
+        return 200, out
     if words[0] == "whoami":
         check_text(words)
         if len(words) > 2 or len(words) == 2 and words[1] not in s["accounts"]:
@@ -831,7 +977,9 @@ def aws_check(env):
         why = out.get("error", status) if isinstance(out, dict) else status
         return lines + [f"error: {readable(why)}"]
     hours = f", certificate {int(left // 3600)} h left" if left is not None else ""
-    return lines + [f"ok, {policy._clean(out.get('Arn', '?'))}, {len(settings()['accounts'])} accounts{hours}"]
+    reads = settings()["reads_file"]
+    listed = f", {len(reads['actions'])} reads listed in {reads['path']}" if reads else ""
+    return lines + [f"ok, {policy._clean(out.get('Arn', '?'))}, {len(settings()['accounts'])} accounts{hours}{listed}"]
 
 
 # help --json: no REST call; every verb a read (journal only), so the MCP adapter makes each one a read tool. The
@@ -878,6 +1026,7 @@ def register(api):
     api.config_key("role_arn", config._matching(ROLE_ARN, "the gateway's entry role's ARN"), None)
     api.config_key("cli", _safe_path, "/usr/local/bin/aws")
     api.config_key("signing_helper", _safe_path, "/usr/local/bin/aws_signing_helper")
+    api.config_key("reads_file", _reads_file, None)   # the hardened option; None: the services list alone
     api.config_key("session_name", config._matching(SESSION, "a role session name (2 to 64 of A-Z, a-z, 0-9 and "
                                                              "+=,.@_-)"), "labgate")
     # posted; aws-renew-role is the core's refusal of aws-cert from any other key

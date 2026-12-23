@@ -326,21 +326,29 @@ verdict "reload_services: plain sshd: restarted and enabled, no reload" \
 verdict_not "reload_services: never 'reload ssh'" grep -q "reload ssh" "$t/calls"
 unset -f systemctl
 
-# upgrade_config and save_upgraded: an older version's labgate.yaml prepared for 0.7.0 (what's commented out is
-# test_upgrade_to_0_7.py's), its old one kept; anything else left alone. put is a stand-in: no root here
+# upgrade_config and save_upgraded: an older version's labgate.yaml prepared for the new one (which steps run, and what
+# each does, is test_upgrade_config.py's), its old one kept; anything else left alone. put is a stand-in: no root here.
+# The new release is a copy of this tree that says it's $NEW
+release() {  # release <version>: that copy
+  NEW=$1; rm -rf "$t/src"; mkdir -p "$t/src/tools"
+  cp -R "$here/../lib" "$t/src/lib"; cp "$here/../tools/upgrade-config.py" "$t/src/tools/"
+  sed "s/^__version__ = .*/__version__ = \"$1\"/" "$here/../lib/labgate/__init__.py" > "$t/src/lib/labgate/__init__.py"
+}
 upgrade() {  # upgrade <installed version> <labgate.yaml text> [<--config file>]
-  INSTALL_DIR=$t/inst CONFIG=${3:-} SKIP_CODE=0 DRY_RUN=0
+  SRC=$t/src INSTALL_DIR=$t/inst CONFIG=${3:-} SKIP_CODE=0 DRY_RUN=0
   rm -rf "$INSTALL_DIR"; mkdir -p "$INSTALL_DIR/lib/labgate"
   printf '__version__ = "%s"\n' "$1" > "$INSTALL_DIR/lib/labgate/__init__.py"
   printf '%s\n' "$2" > "$INSTALL_DIR/labgate.yaml"; cp "$INSTALL_DIR/labgate.yaml" "$t/was"
   put() { cat > "$3"; }
+  [[ -z ${EARLIER:-} ]] || echo earlier > "$INSTALL_DIR/labgate.yaml.before-0.7.0"
   upgrade_config
   save_upgraded
 }
-hook=$'targets:\n  home-assistant:\n    url: https://ha.home.arpa\n    writes:\n      rules:\n        - POST /webhook/{id}'
-same() { cmp -s "$t/was" "$t/inst/labgate.yaml" && [[ ! -e $t/inst/labgate.yaml.before-0.7.0 ]]; }
-converted() { cmp -s "$t/was" "$t/inst/labgate.yaml.before-0.7.0" && grep -q '# 0.7.0: ' "$t/inst/labgate.yaml"; }
+hook=$'targets:\n  home-assistant:\n    url: https://ha.home.arpa\n    writes:\n      rules:\n        - POST /webhook/porch'
+same() { cmp -s "$t/was" "$t/inst/labgate.yaml" && ! compgen -G "$t/inst/labgate.yaml.before-*" > "$t/kept"; }
+converted() { cmp -s "$t/was" "$t/inst/labgate.yaml.before-$NEW" && grep -q '# 0.7.0: ' "$t/inst/labgate.yaml"; }
 if python3 -c 'import yaml' 2>/dev/null; then
+  release 0.7.0
   for v in 0.1.0 0.6.0 0.6.3; do
     check ok "upgrade_config: from $v" upgrade "$v" "$hook"
     verdict "upgrade_config: from $v: converted, the old file kept" converted
@@ -353,19 +361,41 @@ if python3 -c 'import yaml' 2>/dev/null; then
   verdict "upgrade_config: nothing to change: left alone" same
   printf 'targets:\n  unifi-access:\n    url: https://a.home.arpa\n    writes: open\n' > "$t/other.yaml"
   check ok "upgrade_config: --config" upgrade 0.6.0 "$hook" "$t/other.yaml"
-  verdict "upgrade_config: --config: warns, naming the line" grep -q '^        writes: open$' "$t/out"
+  verdict "upgrade_config: --config: warns, naming the line" grep -q 'warning: .*line 4: targets.unifi-access.writes' "$t/out"
   verdict "upgrade_config: --config: left alone" same
   printf 'targets:\n  unifi-access: {url: "https://a.home.arpa", writes: open}\n' > "$t/flow.yaml"
   check ok "upgrade_config: --config, on one line" upgrade 0.6.0 "$hook" "$t/flow.yaml"
   verdict "upgrade_config: --config, on one line: warns too" grep -q 'warning: .*could now unlock doors' "$t/out"
   check ok "upgrade_config: --config, nothing in it" upgrade 0.6.0 "$hook" "$here/../packaging/config/labgate.yaml.example"
   verdict_not "upgrade_config: --config, nothing in it: no warning" grep -q warning "$t/out"
-  put_fails() { put() { [[ $3 != *.before-0.7.0 ]] || cat > "$3"; }; save_upgraded; }
-  stuck() { upgrade 0.7.0 "$hook"; UPGRADED=$t/other.yaml; put_fails; }
+  put_fails() { put() { [[ $3 != *.before-* ]] || cat > "$3"; }; save_upgraded; }
+  stuck() { upgrade 0.7.0 "$hook"; UPGRADED=$t/other.yaml OLD_KEPT=$INSTALL_DIR/labgate.yaml.before-0.7.0; put_fails; }
   check "the new version isn't installed" "save_upgraded: labgate.yaml can't be written: stops" stuck
   check "needs a change by hand before this upgrade" "upgrade_config: a line it can't change" upgrade 0.6.0 \
     $'targets:\n  unifi-access: {url: "https://a.home.arpa", writes: open}'
   verdict "upgrade_config: a line it can't change: left alone" same
+  release 0.8.0
+  open=$hook$'\n  proxmox-ve:\n    url: https://pve.home.arpa\n    writes: open'
+  tells() { grep -q 'now also allows sending files: proxmox-ve' "$t/out"; }
+  check ok "upgrade_config: 0.6.0 to 0.8.0" upgrade 0.6.0 "$open"
+  verdict "upgrade_config: 0.6.0 to 0.8.0: 0.8.0's step tells" tells
+  verdict "upgrade_config: 0.6.0 to 0.8.0: 0.7.0's converts, the old file kept as before-0.8.0" converted
+  check ok "upgrade_config: 0.7.0 to 0.8.0" upgrade 0.7.0 "$open"
+  verdict "upgrade_config: 0.7.0 to 0.8.0: tells" tells
+  verdict "upgrade_config: 0.7.0 to 0.8.0: changes nothing" same
+  printf 'targets:\n  proxmox-ve:\n    url: https://pve.home.arpa\n    writes: open\n' > "$t/open.yaml"
+  check ok "upgrade_config: 0.7.0 to 0.8.0, --config" upgrade 0.7.0 "$hook" "$t/open.yaml"
+  verdict "upgrade_config: 0.7.0 to 0.8.0, --config: tells too" tells
+  EARLIER=1
+  check ok "upgrade_config: an earlier upgrade's old file is there" upgrade 0.6.0 "$hook"
+  verdict "upgrade_config: an earlier upgrade's old file is kept" grep -qx earlier "$t/inst/labgate.yaml.before-0.7.0"
+  verdict "upgrade_config: and this one's beside it" converted
+  EARLIER=""
+  check ok "upgrade_config: a version it can't read" upgrade 0.6.0-rc1 "$hook"
+  verdict "upgrade_config: a version it can't read: warns" grep -q "warning: can't tell which version" "$t/out"
+  check ok "upgrade_config: 0.8.0 again" upgrade 0.8.0 "$open"
+  verdict_not "upgrade_config: 0.8.0 again: says nothing" grep -q . "$t/out"
+  verdict "upgrade_config: 0.8.0 again: changes nothing" same
 elif [[ -n ${CI:-} ]]; then echo "FAIL: no python3-yaml under CI"; fails=$((fails + 1)); fi
 
 (( fails == 0 )) || { echo "$fails failure(s)"; exit 1; }

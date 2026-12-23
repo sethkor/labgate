@@ -3,6 +3,16 @@
 How to run an upgrade is in the [README](../README.md#upgrading-and-checking-a-release). This page is about your own
 `labgate.yaml`.
 
+In releases after 0.8.0, each time `install.sh` replaces another version and keeps your `labgate.yaml`, it goes through
+what changed in every version since yours, so you can skip versions. For each one it does one of two things:
+
+- **It comments out** lines that would start to matter, so your agent may do what it could do before, and keeps your old
+  file as `/etc/labgate/labgate.yaml.before-<new version>` (0.7.0 and 0.8.0 call it `labgate.yaml.before-0.7.0`).
+- **It tells you** about a change, and which of your targets it affects. It changes nothing.
+
+It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
+`--config` is never changed: you only get the warnings.
+
 ## From 0.7.0 to 0.8.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
@@ -10,6 +20,8 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
 - **`writes: open` now also allows sending files** to that device, from your agent and from your admin key. Rules allow
   none until you add one with `files:`. If you'd rather your agent didn't send files, replace `open` with rules
   ([uploads](design.md#uploads-sending-a-file)).
+  If you skip 0.8.0 for a later release, `install.sh` names the targets this affects:
+  ``note: `writes: open` now also allows sending files: proxmox-ve``.
 - **If you wrote a plugin:** `--upload`, `--upload-type`, `--form-file` and `--form-field` are labgate's own options now,
   so a plugin that adds one of those names is left out. On a target that takes its own words, such as an AWS gateway's,
   put a word like that after `--`.
@@ -30,7 +42,7 @@ settings stay. You only need the rest of this page if:
 ### What install.sh may comment out
 
 Two kinds of line did nothing in older versions and would start to matter. `install.sh` puts `# 0.7.0:` in front of
-them, and keeps your old file as `/etc/labgate/labgate.yaml.before-0.7.0`. For example, this:
+them, and keeps your old file beside it. For example, this:
 
 ```text
     writes:
@@ -86,11 +98,12 @@ start to work. Prepare the file first, with the script `install.sh` uses. It nee
 on Debian). In the unpacked new release:
 
 ```sh
-HOME=/var/lib/labgate python3 tools/upgrade-to-0.7.py /etc/labgate/labgate.yaml > labgate-new.yaml
+HOME=/var/lib/labgate python3 tools/upgrade-config.py --from 0.6.0 /etc/labgate/labgate.yaml > labgate-new.yaml
 ```
 
-It prints what it commented out and never changes your own file. Use `labgate-new.yaml` in its place. Run it once, before
-the upgrade: later it would also comment out lines you added on purpose.
+`--from` is the version you have now. (In 0.7.0 and 0.8.0 the script is `tools/upgrade-to-0.7.py`, without `--from`.)
+It prints what it commented out and never changes your own file. Use `labgate-new.yaml` in its place. Run it once,
+before the upgrade: later it would also comment out lines you added on purpose.
 
 ### New options, if you want them
 

@@ -401,7 +401,9 @@ What's installed where: [docs/design.md](docs/design.md#whats-installed-where). 
 ### Upgrading and checking a release
 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
-you made it). It keeps your config, keys and secrets.
+you made it). It keeps your config, keys and secrets. If a version since yours changed what a line in your
+`labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
+([details](docs/upgrading.md)).
 
 **From 0.7.0 to 0.8.0:** nothing to change, but `writes: open` now also allows sending files
 ([details](docs/upgrading.md#from-070-to-080)).
@@ -409,9 +411,8 @@ you made it). It keeps your config, keys and secrets.
 **From 0.6.0 or older to 0.7.0 or later:** the same command is all it takes. Two kinds of line in `labgate.yaml` did
 nothing before and would start to matter: a `writes:` rule with a webhook in its path, and a `writes:` line for UniFi
 Access. If you have any, `install.sh` comments them out, so your agent may do what it could do before, tells you which,
-and keeps your old file as `labgate.yaml.before-0.7.0`. (A file you give with `--config` is installed as it is, with a
-warning about such lines.) To turn one on, or if you don't upgrade with `install.sh`, see
-[Upgrading, with examples](docs/upgrading.md).
+and keeps your old file beside it. (A file you give with `--config` is installed as it is, with a warning about such
+lines.) To turn one on, or if you don't upgrade with `install.sh`, see [Upgrading, with examples](docs/upgrading.md).
 
 Two things do change. Your admin key is no longer held to reads on UniFi Access. And a few calls that only look now
 count as reads: Home Assistant's weather forecast, calendar events and to-do lists, four of its WebSocket messages, and

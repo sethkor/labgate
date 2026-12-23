@@ -248,13 +248,13 @@ def text(doc):
                           + (f" (no {'/'.join(r['deny_segments'])} segment)" if r.get("deny_segments") else "")
                           for r in a["reads"])
         lines.append(f"  reads: {reads}")
-        asks = [({k: v for k, v in r.items() if k != "query"}, r["query"]) for r in a["writes"].get("allow_query", ())]
-        for r in a["writes"].get("allow", ()):
-            query = next((q for rule, q in asks if rule == r), None)
+        asks = a["writes"].get("allow_query", [])   # in allow too, without query: listed once, with it
+        plain = [{k: v for k, v in r.items() if k != "query"} for r in asks]
+        for r in [r for r in a["writes"].get("allow", ()) if r not in plain] + asks:
             sent_as = "sent and posted" if set(r["methods"]) <= {"GET", "HEAD"} else "write allowed"
             lines.append(f"  {sent_as}: {' '.join(r['methods'])} {r['path']}"
                          + (f" (body keys: {', '.join(r['body_keys'])})" if r.get("body_keys") else "")
-                         + (f" (query: {', '.join(query)})" if query else ""))
+                         + (f" (query: {', '.join(r['query'])})" if r.get("query") else ""))
         files = a.get("downloads")
         if files and files["mode"] == "open":
             lines.append("  downloads: any call's answer as a file, with --binary")

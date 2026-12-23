@@ -194,10 +194,13 @@ targets:
 - `{name}` is one whole path segment, and `match:` narrows it with a pattern that must match in full.
 - With rules, a path with `..`, `.`, `//`, `%` or `\` is refused before any rule is looked at.
 - No `query:` means the call may have no query string. `query:` lists the parameters it may have, by name. Their values
-  aren't checked, so list only those you'd accept any value for. A name can't be in both `query:` and `body:`: Proxmox
-  VE, for one, takes the query's value over the body's, which would get round `values:`.
+  aren't checked, so list only those you'd accept any value for. A `;` in a query string is refused. A name can't be in
+  both `query:` and `body:`: Proxmox VE, for one, takes the query's value over the body's, which would get round
+  `values:`.
 - A path with a `webhook` segment needs a rule that spells out that segment and everything after it, with no `{name}`:
   the webhook's id decides what the call sets off. The agent can see the id in `help`.
+  A `{name}` there is a bad rule (see below). labgate 0.6.0 and older loaded any webhook rule but never allowed the
+  call, so check yours before you upgrade.
 - No `body:` means the call may have no body. `body:` lists the keys allowed, and `values:` pins a key's value.
 - `roles:` defaults to the caller role. The admin role isn't limited, so naming it in a rule is an error.
 - A bad rule, or a role the gateway doesn't have, refuses every call and names the file and line.

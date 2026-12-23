@@ -931,17 +931,14 @@ def build_call(doc: HelpDoc, t: Tool, args: Any, default_timeout: int) -> Call:
             hint = f" ({doc.gateway}_classify asks the gateway)" if has_classify(doc) else ""
             raise ArgError(f"{method} {path} isn't a read for {t.target.name}; {instead}{hint}")
         if t.variant == "write" and access.write_mode == "allowlist":
-            rule = next((r for r in access.allow if rule_matches(r, access, method, path)), None)
-            if rule is None:
+            rules = [r for r in access.allow if rule_matches(r, access, method, path)]
+            if not rules:
                 raise ArgError(f"{method} {path} isn't on {t.target.name}'s write allowlist")
             check_write_query(t, method, path)
             body = next((values[p.name] for p in t.params if p.encoding == "stdin-json" and p.name in values), None)
-            if rule.body_keys is not None:
-                if not isinstance(body, dict):
-                    raise ArgError("this write needs a body that is a JSON object")
-                extra = sorted(set(body) - set(rule.body_keys))
-                if extra:
-                    raise ArgError(f"body fields not allowed here: {', '.join(extra)}")
+            problems = [_body_problem(r, body) for r in rules]
+            if None not in problems:  # one rule that takes the body is enough, as on the gateway
+                raise ArgError(problems[0])
         if t.download:
             check_download(t, method, path)
     elif t.variant == "read" and isinstance(v.read_when, list):
@@ -991,6 +988,16 @@ def build_call(doc: HelpDoc, t: Tool, args: Any, default_timeout: int) -> Call:
         timeout = max(timeout, v.timeout_s + 30)
     file = re.sub(r"[^A-Za-z0-9._-]", "_", segments(values["path"])[-1])[-60:] if t.download else None
     return Call(words=words, stdin=stdin, timeout=timeout, file=file)
+
+
+def _body_problem(rule: Rule, body: Any) -> str | None:
+    """Why an allow rule doesn't take this body, or None. A rule without body_keys leaves it to the gateway."""
+    if rule.body_keys is None:
+        return None
+    if not isinstance(body, dict):
+        return "this write needs a body that is a JSON object"
+    extra = sorted(set(body) - set(rule.body_keys))
+    return f"body fields not allowed here: {', '.join(extra)}" if extra else None
 
 
 def check_download(t: Tool, method: str, path: str) -> None:

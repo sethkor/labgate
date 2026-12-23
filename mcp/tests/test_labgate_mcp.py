@@ -411,6 +411,17 @@ class Validation(FakeSSH):
                     with self.assertRaisesRegex(m.ArgError, want):
                         m.build_call(parsed, tool, args, 60)
 
+    def test_a_write_needs_one_rule_that_takes_its_body(self):
+        rule = {"methods": ["PUT"], "path": "/x", "guards": []}
+        doc = json.loads(FIXTURE.read_text())
+        next(t for t in doc["targets"] if t["name"] == "pve")["access"]["writes"] = {
+            "mode": "allowlist", "allow": [dict(rule, body_keys=["a"]), dict(rule, body_keys=["b"])]}
+        parsed = m.parse_help(doc)
+        tool = next(t for t in m.build_tools(parsed) if t.name.endswith("pve_call_write"))
+        m.build_call(parsed, tool, {"method": "PUT", "path": "/x", "body": {"b": 1}}, 60)
+        with self.assertRaisesRegex(m.ArgError, "body fields not allowed here: b"):
+            m.build_call(parsed, tool, {"method": "PUT", "path": "/x", "body": {"a": 1, "b": 1}}, 60)
+
     def test_ws_read_rules(self):
         s, out = self.server()
         for msg in ({"type": "get_states"}, {"type": "config/area_registry/list"},

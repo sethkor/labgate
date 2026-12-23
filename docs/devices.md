@@ -171,7 +171,8 @@ To let the agent set off one of Protect's alarm rules, name that rule's webhook 
         - POST /proxy/protect/integration/v1/alarm-manager/webhook/porch-alarm
 ```
 
-A `{name}` never stands in for a webhook's ID, because the ID decides what happens.
+A `{name}` never stands in for a webhook's ID, because the ID decides what happens. Slack and the
+gateway's log leave the ID out, so they say only that a webhook was called, not which one.
 
 Allowed and refused writes are posted to Slack [as above](#before-you-start).
 
@@ -641,7 +642,7 @@ guest). `VM.PowerMgmt` also covers stopping it, but labgate's rule allows only t
 are posted to Slack [as above](#before-you-start).
 
 Proxmox VE takes a delete's options after a `?`, and refuses a delete with a JSON body. List the options a rule may have
-in `query:`. This one lets the agent delete the test guests 900 to 999, with their backup jobs and other settings if it
+in `query:`. This one lets the agent delete the test guests 900 to 999, and take them out of backup jobs and the like if it
 adds `?purge=1` (the role needs `VM.Allocate` on them):
 
 ```yaml

@@ -40,7 +40,11 @@ CORE_KINDS = frozenset({"admin", "refused", "write"})   # the core's own group k
 SECRET_KEY = re.compile(r"[A-Z][A-Z0-9_]{0,63}")        # a secrets.env key, or a prefix of some when it ends in _
 # A plugin's SECRET_KEYS line: any that sets the name, then the one form it may have (a tuple or list, over lines too)
 SECRET_LINE = re.compile(r"^SECRET_KEYS[ \t]*[^\w\s=:]{0,2}[=:](?!=)", re.M)
-SECRET_LIST = re.compile(r"^SECRET_KEYS[ \t]*=[ \t]*(\([^()]*\)|\[[^\[\]]*\])[ \t]*(?:#.*)?\r?$", re.M)
+SECRET_LIST = re.compile(r"^SECRET_KEYS[ \t]*=[ \t]*(\((?:[^()#]|#[^\n]*\n)*\)|\[(?:[^\[\]#]|#[^\n]*\n)*\])[ \t]*(?:#.*)?\r?$",
+                         re.M)
+# What such a line and the lines that go on from it say, and the names in quotes there (declared_secrets)
+SECRET_TEXT = re.compile(r"[^\n]*(?:\n(?:[ \t)\]}#\r][^\n]*)?(?=\n|\Z))*")
+SECRET_QUOTED = re.compile(r"""["']([A-Z][A-Z0-9_]{0,63})["']""")
 USAGE_CALL_MAX, USAGE_NOTE_MAX = 60, 100    # characters of a usage line's call, and of its comment
 USAGE_LINES_MAX = 20                        # usage lines a plugin may add
 SOURCE_MAX = 1024 * 1024                    # bytes: a plugin is a few hundred lines
@@ -208,27 +212,32 @@ def _key_names(names):
 
 
 def declared_secrets(source):
-    """The names a plugin's SECRET_KEYS line gives, from its text alone: nothing of it runs, and the rest needn't even
-    parse. Refused when there's such a line that isn't a plain list of names (one that's computed, say)."""
-    lists = SECRET_LIST.findall(source)
-    if len(lists) != len(SECRET_LINE.findall(source)):
-        raise Refused('its SECRET_KEYS isn\'t a plain list of names on a line of its own: ("NAME", "PREFIX_")')
-    out = set()
-    for text in lists:
-        try:
-            names = ast.literal_eval(text)
-        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
-            names = None
-        if not isinstance(names, (tuple, list)):   # ("NAME") without its comma is a str
-            raise Refused('its SECRET_KEYS isn\'t a list of names: ("NAME",), with the comma')
-        out |= _key_names(names)
-    return out
+    """(names, why): the names a plugin's SECRET_KEYS line gives, from its text alone (nothing of it runs, and the rest
+    needn't even parse), and None. When a line that sets it isn't a plain list of names (one that's computed, say, or
+    has a bad name): why the plugin is left out, with each name in quotes that can still be read there, so a slip in
+    the line doesn't leave those secrets unprotected."""
+    lists, starts = SECRET_LIST.findall(source), list(SECRET_LINE.finditer(source))
+    try:
+        if len(lists) != len(starts):
+            raise Refused('its SECRET_KEYS isn\'t a plain list of names on a line of its own: ("NAME", "PREFIX_")')
+        out = set()
+        for text in lists:
+            try:
+                names = ast.literal_eval(text)
+            except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+                names = None
+            if not isinstance(names, (tuple, list)):   # ("NAME") without its comma is a str
+                raise Refused('its SECRET_KEYS isn\'t a list of names: ("NAME",), with the comma')
+            out |= _key_names(names)
+        return out, None
+    except Refused as e:
+        return {n for m in starts for n in SECRET_QUOTED.findall(SECRET_TEXT.match(source, m.start()).group())}, str(e)
 
 
 class Loaded:
     """The plugins that loaded, and why each other one was left out. modules: {name: module}. left_out: {name: why}.
-    claims: {target or role name: plugin} for what a left-out plugin is known to provide: its own name, and every
-    target and role it added before it failed, so a call to one is refused naming the plugin, never as unknown.
+    claims: {target, command or role name: plugin} for what a left-out plugin is known to provide: its own name, and
+    every target, command and role it added before it failed, so a call to one is refused naming the plugin, never as unknown.
     role_claims: {role: plugin}, the role names among them (each api.role a left-out plugin asked for). blind: the
     left-out plugins whose register never ran (and "*", an unreadable directory), so what they'd have added isn't
     known at all (labgate.cli's role refusal, labgate.targets.writes_for). secret_keys: the plugins' own secrets.env
@@ -334,8 +343,10 @@ def load(directory, owner, core, taken):
         api = None
         try:
             source = _read(os.path.join(directory, entry), owner)
-            declared = declared_secrets(source)
+            declared, why = declared_secrets(source)
             out.secret_keys |= declared   # before it runs: they hold whatever it does next
+            if why:
+                raise Refused(why)
             mod = types.ModuleType(f"labgate_plugin_{name}")
             mod.__file__ = os.path.join(directory, entry)
             if core is not None:
@@ -344,7 +355,9 @@ def load(directory, owner, core, taken):
             if getattr(mod, "PLUGIN_API", None) != PLUGIN_API:
                 raise Refused(f"it's for PLUGIN_API {str(getattr(mod, 'PLUGIN_API', None))[:20]}, "
                               f"this core's is {PLUGIN_API}")
-            if not set(getattr(mod, "SECRET_KEYS", ())) <= declared:   # set where the text above doesn't show it
+            shown = set(getattr(mod, "SECRET_KEYS", ()))
+            if not shown <= declared:   # set where the text above doesn't show it
+                out.secret_keys |= {n for n in shown if isinstance(n, str) and SECRET_KEY.fullmatch(n)}
                 raise Refused("its SECRET_KEYS isn't on a line of its own, at the line's start")
             if not callable(getattr(mod, "register", None)):
                 raise Refused("it has no register(api)")

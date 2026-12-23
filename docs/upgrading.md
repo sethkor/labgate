@@ -18,13 +18,16 @@ It never adds a permission to your file. Installing the same version again chang
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
 
 - **If you wrote a plugin:** it works as it is, and can now add a command, `--help` lines and more
-  ([extending](extending.md#a-command-that-isnt-a-call-to-a-device)). Two names mean something now: a line starting
-  `SECRET_KEYS =` lists the plugin's own secrets ([how](extending.md#keep-the-plugins-secret-its-own)), and a plugin that
-  uses that name for something else is left out until you rename it. A target may be called `git`.
+  ([extending](extending.md#a-command-that-isnt-a-call-to-a-device)).
+- **If your plugin has its own secret** (a copy of the TrueNAS example too), add a `SECRET_KEYS` line to it, so
+  `labgate.yaml` can't give that secret to another device by mistake
+  ([how](extending.md#keep-the-plugins-secret-its-own)). A plugin that already uses that name for something else is left
+  out until you rename it.
+- A target may now be called `git`.
 
 **Going back to 0.10.0:** first take out any plugin that uses the new calls (`api.command`, `api.usage`,
-`api.timer_posts`, `api.secret_key`), and rename a target called `git`. 0.10.0 leaves such a plugin out, and refuses every
-call for that name.
+`api.timer_posts`, `api.secret_key`), which 0.10.0 leaves out, and rename a target called `git`, with which 0.10.0 refuses
+every call. A plugin with only a `SECRET_KEYS` line still loads there, but the line does nothing.
 
 ## From 0.9.0 to 0.10.0
 

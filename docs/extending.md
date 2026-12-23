@@ -406,7 +406,8 @@ day's run is skipped.
 ### A command that isn't a call to a device
 
 Some jobs aren't a method and a path on a device, such as taking a `git push` from the agent with a bundle on stdin.
-For those a plugin can add a command, a first word of its own: `ssh labgate@<gateway> backup-note "before the upgrade"`.
+For those a plugin can add a command, a first word of its own: `ssh labgate@<gateway> 'backup-note "before the upgrade"'`
+(the outer quotes are for your own shell, the inner ones for the gateway).
 This whole plugin, `/etc/labgate/lib/plugins/notes.py`, writes a line to the gateway's log:
 
 ```python
@@ -435,17 +436,18 @@ def register(api):
 - **`api.command(word, fn)`** runs `fn(args, argv, env, ts)` when a call starts with that word, and its return value is
   the call's exit code. `args` are the words left once labgate has taken its own options out, the command first; `argv`
   is everything as it was sent; `env` is secrets.env; `ts` the enabled targets. What came on stdin is `sys.stdin`.
-- **labgate checks the role first.** A role a plugin added can't run another plugin's command. The agent's key and
-  **your admin key both can**, so refuse the one that shouldn't.
-- **Everything else is yours:** refusals (`policy.refuse`), log lines (`policy.audit`), Slack posts, output, and
-  `--jq` and `--max`, which do nothing here. `writes:` rules and the write budget don't cover a command. If it changes
-  something, call `policy.announce_call` just before, as [timed actions](#timed-actions-jobs-the-gateway-runs-by-itself) do.
+- **labgate checks the role first.** A key with a role that a plugin added can't run it: such a role runs only the
+  commands in its own `Role(commands=…)`. The agent's key and **your admin key both can**, so refuse the one that shouldn't.
+- **Everything else is yours:** refusals (`policy.refuse`), log lines (`policy.audit`), Slack posts and output.
+  `--jq`, `--max` and `--raw` are taken out and do nothing. `writes:` rules don't cover a command. If it changes something,
+  call `policy.announce_call` just before, as [timed actions](#timed-actions-jobs-the-gateway-runs-by-itself) do: that logs
+  and posts it, and counts it in the agent's write budget.
 - **The word** can't be one of labgate's own (`check`, `setkey`, …), a target's name, or one another plugin has. The
   later plugin is left out.
 - While the plugin is left out, a call of its command is refused, naming the plugin and why.
 - **`api.usage(call, note)`** adds a line to `labgate-api --help`, after labgate's own: up to 20 lines a plugin, 60
-  characters for the call and 100 for the note, on one line each. `help` and `help --json` list targets only, so a command
-  isn't there.
+  characters for the call and 100 for the note, on one line each. `help` and `help --json` don't list
+  a plugin's commands.
 
 ### Keep the plugin's secret its own
 
@@ -461,6 +463,7 @@ A device target that would use one of them then refuses **every** call, naming t
 - **It has to be a plain list** of names in quotes, starting at the beginning of the line, with a comma after a single
   name. labgate reads the line without running the file. So it holds even when the plugin is left out because it fails
   to load, has a mistake in its code or is for another `PLUGIN_API`. A plugin whose line isn't like that is left out.
+  The names in quotes that labgate can still read there hold; one it can't, such as a name built by code, doesn't.
 - **It doesn't hold** for a file labgate can't read or doesn't trust (not root's, writable by others, a link), or once you
   remove the file. Then take the secret out too: `delkey NOTES_TOKEN`.
 - If the names are only known once the plugin runs, call `api.secret_key("NOTES_TOKEN")` in `register`. Those hold only

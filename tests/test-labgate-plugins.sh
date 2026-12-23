@@ -175,6 +175,7 @@ for what, src, want in (
     check("... its names hold", L.secret_keys == {"BB_", "B2_TOKEN"}, L.secret_keys)
 for what, line, names in (
         ("a list", 'SECRET_KEYS = ["BB_"]', {"BB_"}),
+        ("with brackets in a comment inside it", 'SECRET_KEYS = (\n    "BB_",   # (ours)\n    "B2_",   # [too]\n)', {"BB_", "B2_"}),
         ("over several lines, with a comment", 'SECRET_KEYS = (\n    "BB_",   # ours\n    "B2_",\n)', {"BB_", "B2_"}),
         ("with a comment after it", 'SECRET_KEYS = ("BB_",)   # every key (ours)', {"BB_"}),
         ("no spaces", 'SECRET_KEYS=("BB_",)', {"BB_"}),
@@ -193,7 +194,12 @@ for what, line, want in (
         ("a bad name", 'SECRET_KEYS = ("bb_",)', "isn't a secrets.env key's name"),
         ("a number", "SECRET_KEYS = (5,)", "isn't a secrets.env key's name"),
         ("set where the line isn't seen", 'if True:\n    SECRET_KEYS = ("BB_",)', "isn't on a line of its own")):
-    leftout(f"SECRET_KEYS that's {what}", {"b_bad.py": good("bb", top=line)}, want)
+    L = leftout(f"SECRET_KEYS that's {what}", {"b_bad.py": good("bb", top=line)}, want)
+    names = set(re.findall('"(B[B2]_)"', line)) if "X =" not in line else set()
+    check(f"... the names that can be read there still hold: {sorted(names)}", L.secret_keys == names, L.secret_keys)
+L = leftout("SECRET_KEYS with one bad name, over several lines", {"b_bad.py": good("bb", top='SECRET_KEYS = (\n    "BB_",\n\n    "b2",\n'
+            '    "B3_KEY",\n)\nOTHER = "B4_"')}, "isn't a secrets.env key's name")
+check("... the good ones hold, and nothing after the list is taken for one", L.secret_keys == {"BB_", "B3_KEY"}, L.secret_keys)
 d = plugdir({"b_bad.py": good("bb", top=LINE), "a_ok.py": good("ok")}); os.chmod(os.path.join(d, "b_bad.py"), 0o664)
 L = plugins.load(d, ME, None, TAKEN)
 check("a file that isn't trusted (group-writable) names nothing", list(L.modules) == ["a_ok"]
@@ -241,7 +247,8 @@ check("command, role admin: it reaches the plugin, whose own refusal stands", rc
 rc, out, err, log = gw.run(*PUSH, role="scoped", stdin="")
 check("command, another plugin's role: refused by the core first", rc == 3 and out == "" and "reason=scoped-only" in log, (rc, err, log))
 rc, out, err, log = gw.run(*PUSH, role="vm", stdin="")
-check("command, a role with a prefix: refused by the core first", rc == 3 and out == "" and "reason=vm-only" in log, (rc, err, log))
+check("command, a role with a prefix: its own plugin's command answers (`vm git push`), never the other's", rc == 1
+      and "vm: status|start <id>" in out and "target=git" not in log, (rc, out, err, log))
 rc, out, err, log = gw.run(*PUSH, role="nobody", stdin="")
 check("command, an unknown role: refused by the core first", rc == 3 and out == "" and "reason=unknown-role" in log, (rc, err, log))
 rc, out, err, log = gw.run(*PUSH, "--jq", "env", stdin="")

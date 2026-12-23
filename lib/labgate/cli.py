@@ -336,7 +336,7 @@ def _run_due(ts):
 # The plugins (labgate.plugins): lib/plugins/*.py beside labgate-api, root 0644 in a root 0755
 # directory, loaded at this module's import, once the core's targets are in. A plugin imports the core's
 # modules (never this one). Each adds its targets (after the core's, in plugin
-# name order), refusal reasons, notification kinds, actions, check lines and settings. A plugin that can't be used is
+# name order), refusal reasons, notification kinds, actions, check lines, settings, commands, --help lines and secrets. A plugin that can't be used is
 # left out alone: the core and the other plugins keep working, a call to its
 # target or role is refused naming it (plugin_refused), check lists it and it's posted once (plugins_report).
 # The plugins first, with every name labgate.yaml's targets: and the core take (a writes: rule may name a

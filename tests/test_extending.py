@@ -154,7 +154,7 @@ class CommandPlugin(unittest.TestCase):
             rc, out, err, audit = gw.run("backup-note", "x", role="admin")
             self.assertEqual((rc, out), (3, ""), err)
             self.assertIn("reason=backup-note-role", audit)
-            rc, out, err, _ = gw.run("--help")
+            _, out, _, _ = gw.run("--help")
             self.assertRegex(out, r"(?m)^  labgate-api backup-note <text> +# write a line to the gateway's log$")
 
 

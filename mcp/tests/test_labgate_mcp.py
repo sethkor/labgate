@@ -69,9 +69,9 @@ class FakeSSH(unittest.TestCase):
 
     def server(self, refresh=True, timeout=10):
         out = io.StringIO()
-        s = m.Server(m.Gateway(HOST, "ssh", timeout), out=out)
+        s = m.Server([m.Gateway(HOST, "ssh", timeout)], out=out)
         if refresh:
-            s.refresh()
+            s.refresh(s.gws[0])
         return s, out
 
     def rpc(self, s, out, method, params=None, rid=1, meta=True):
@@ -173,7 +173,7 @@ class ToolGeneration(FakeSSH):
         s, _ = self.server(refresh=False)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            s.refresh()
+            s.refresh(s.gws[0])
         self.assertEqual(err.getvalue(), "")
         doc = json.loads(FIXTURE.read_text())
         name = "proxmox-backup-offsite"
@@ -181,10 +181,10 @@ class ToolGeneration(FakeSSH):
         doc["targets"][4]["verbs"] = [dict(v, argv=[name] + v["argv"][1:]) for v in doc["targets"][4]["verbs"]]
         self.help.write_text(json.dumps(doc))
         with contextlib.redirect_stderr(err):
-            s.refresh()
+            s.refresh(s.gws[0])
         self.assertIn("warning: 1 tool name(s) over 35 characters", err.getvalue())
         self.assertIn(f"gw_{name}_call_write", err.getvalue())
-        self.assertIn(f"gw_{name}_call", s.tools)   # a warning, not a refusal
+        self.assertIn(f"gw_{name}_call", s.gws[0].tools)   # a warning, not a refusal
 
     def test_refuses_colliding_names(self):
         doc = json.loads(FIXTURE.read_text())
@@ -262,11 +262,11 @@ class ToolGeneration(FakeSSH):
 
     def test_read_only_offers_reads_only(self):
         out = io.StringIO()
-        s = m.Server(m.Gateway(HOST, "ssh", 10), out=out, read_only=True)
-        self.assertIn("--read-only: no write tools", s.refresh())
+        s = m.Server([m.Gateway(HOST, "ssh", 10)], out=out, read_only=True)
+        self.assertIn("--read-only: no write tools", s.refresh(s.gws[0]))
         tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
         full, _ = self.server()
-        self.assertEqual(sorted(tools), sorted([n for n, t in full.tools.items() if t.read_only]
+        self.assertEqual(sorted(tools), sorted([n for n, t in full.gws[0].tools.items() if t.read_only]
                                                + ["gw_refresh_tools"]))
         self.assertNotIn("gw_udm_backup", tools)
         self.assertIn("gw_udm_backups", tools)
@@ -500,7 +500,7 @@ class Argv(FakeSSH):
 
     def test_verb_timeout_extends_call_timeout(self):
         s, _ = self.server()
-        call = m.build_call(s.doc, s.tools["gw_udm_backup"], {}, 60)
+        call = m.build_call(s.gws[0].doc, s.gws[0].tools["gw_udm_backup"], {}, 60)
         self.assertEqual(call.timeout, 630)
 
 
@@ -597,7 +597,7 @@ class Errors(FakeSSH):
         self.assertIn("may have been made", self.text(self.call(s, out, "gw_pve_call_write", args)))
         os.environ["FAKE_SSH_SLEEP"] = "3"
         self.assertIn("may have been made", self.text(self.call(s, out, "gw_pve_call_write", args)))
-        s.gw.ssh = "/no/such/ssh"
+        s.gws[0].ssh = "/no/such/ssh"
         self.assertNotIn("may have been made", self.text(self.call(s, out, "gw_pve_call_write", args)))
 
     def test_device_text_is_returned_not_followed(self):
@@ -610,10 +610,11 @@ class Errors(FakeSSH):
 
     def test_output_cap(self):
         out = io.StringIO()
-        s = m.Server(m.Gateway(HOST, "ssh", 10, max_output=10), out=out)
+        s = m.Server([m.Gateway(HOST, "ssh", 10, max_output=10)], out=out)
         # help would be cut too: build the tools from the fixture directly
-        s.doc = m.parse_help(json.loads(FIXTURE.read_text()))
-        s.tools = {t.name: t for t in m.build_tools(s.doc)}
+        gw = s.gws[0]
+        gw.doc = m.parse_help(json.loads(FIXTURE.read_text()))
+        gw.tools = {t.name: t for t in m.build_tools(gw.doc)}
         os.environ["FAKE_SSH_STDOUT"] = "x" * 50
         r = self.call(s, out, "gw_check")
         self.assertTrue(r["content"][0]["text"].startswith("x" * 10 + "\n[labgate-mcp: output cut"))
@@ -622,7 +623,7 @@ class Errors(FakeSSH):
         os.environ["FAKE_SSH_HELP_EXIT"] = "1"
         s, out = self.server(refresh=False)
         with self.assertRaises(m.HelpError):
-            s.refresh()
+            s.refresh(s.gws[0])
         tools = self.rpc(s, out, "tools/list")["result"]["tools"]
         self.assertEqual([t["name"] for t in tools], ["labgate_refresh_tools"])
         self.assertIn("Last fetch failed", tools[0]["description"])
@@ -641,7 +642,7 @@ class Errors(FakeSSH):
         r = self.call(s, out, "gw_refresh_tools")
         self.assertTrue(r["isError"])
         self.assertIn("version 2 is not 1", self.text(r))
-        self.assertIn("gw_check", s.tools)
+        self.assertIn("gw_check", s.gws[0].tools)
 
     def test_bad_host_refused(self):
         for host in ("-oProxyCommand=x", "a b", "", "x;y"):
@@ -782,8 +783,8 @@ class StubCall:
 class StubGateway(m.Gateway):
     """A gateway whose help and calls end when the test says so: no ssh, no sleeps."""
 
-    def __init__(self):
-        super().__init__(HOST)
+    def __init__(self, host=HOST):
+        super().__init__(host)
         self.answers = queue.Queue()   # one Result (or exception) per help fetch
         self.calls = []
         self.changed = threading.Condition()
@@ -841,12 +842,15 @@ HELP_BAD = m.Result(255, "", "ssh: connect to host gw-test port 22: Connection r
 
 
 class Serving(unittest.TestCase):
-    """serve() with its threads, a stub gateway and a stdin the test writes to."""
+    """serve() with its threads, a stub for each gateway and a stdin the test writes to."""
+
+    HOSTS = [HOST]
 
     def setUp(self):
-        self.gw = StubGateway()
+        self.gws = [StubGateway(host) for host in self.HOSTS]
+        self.gw = self.gws[0]
         self.out = Out()
-        self.s = m.Server(self.gw, out=self.out)
+        self.s = m.Server(self.gws, out=self.out)
         self.stdin = queue.Queue()
         self.err = io.StringIO()
         self.enterContext(contextlib.redirect_stderr(self.err))
@@ -857,9 +861,10 @@ class Serving(unittest.TestCase):
         self.addCleanup(self.finish)
 
     def finish(self):
-        self.gw.release_all()
-        if self.thread.is_alive():
-            self.gw.answers.put(HELP_BAD)
+        for gw in self.gws:
+            gw.release_all()
+            if self.thread.is_alive():
+                gw.answers.put(HELP_BAD)
         self.stdin.put(None)
         self.thread.join(20)
         self.assertFalse(self.thread.is_alive(), "the server didn't stop")
@@ -919,7 +924,7 @@ class StartUp(Serving):
         self.send(3, "server/discover", modern=True)
         self.out.answer(2)
         self.assertIn("supportedVersions", self.out.answer(3)["result"])
-        self.assertIsNone(self.s.doc)
+        self.assertIsNone(self.gw.doc)
 
     def test_list_waits_for_the_first_answer(self):
         self.start()
@@ -950,7 +955,7 @@ class StartUp(Serving):
             self.send(2, "tools/list", modern=True)
             self.assertEqual(self.out.answer(2)["result"]["ttlMs"], 5_000)
             self.gw.answers.put(HELP_OK)
-            self.assertTrue(self.s.first_try.wait(20))
+            self.assertTrue(self.gw.first_try.wait(20))
             self.send(3, "tools/list", modern=True)
             r = self.out.answer(3)["result"]
             self.assertEqual((len(r["tools"]), r["ttlMs"]), (18, 60_000))
@@ -978,14 +983,14 @@ class StartUp(Serving):
             def __exit__(self, *_):
                 lock.release()
 
-        self.s.fetch_lock = Watched()
+        self.gw.fetch_lock = Watched()
         got = []
         with lock:   # another fetch is running
-            t = threading.Thread(target=lambda: got.append(self.s.refresh()), daemon=True)
+            t = threading.Thread(target=lambda: got.append(self.s.refresh(self.gw)), daemon=True)
             t.start()
             self.assertTrue(entered.wait(20))
-            self.s.outcome = (True, "the other fetch's")
-            self.s.fetches += 1
+            self.gw.outcome = (True, "the other fetch's")
+            self.gw.fetches += 1
         t.join(20)
         self.assertEqual(got, ["the other fetch's"])
 
@@ -1047,27 +1052,27 @@ class StartUp(Serving):
         for _ in range(3):
             self.gw.answers.put(HELP_BAD)
         self.gw.answers.put(HELP_OK)
-        self.s.load()
+        self.s.load(self.gw)
         self.assertEqual(pauses, [15, 30, 60, 120, 240, 480, 600, 600])
-        self.assertIn("gw_check", self.s.tools)
+        self.assertIn("gw_check", self.gw.tools)
         self.assertIn("next try 15 s from now", self.err.getvalue())
 
     def test_retries_end_when_the_refresh_tool_worked(self):
-        self.s.pause = lambda seconds: self.s.refresh() and False
+        self.s.pause = lambda seconds: self.s.refresh(self.gw) and False
         self.gw.answers.put(HELP_BAD)
         self.gw.answers.put(HELP_OK)
-        self.s.load()
+        self.s.load(self.gw)
         self.assertTrue(self.gw.answers.empty())
-        self.assertIn("gw_check", self.s.tools)
+        self.assertIn("gw_check", self.gw.tools)
 
     def test_stopping_ends_the_retries(self):
         self.gw.answers.put(HELP_BAD)
         self.start()
         self.initialize()
-        self.assertTrue(self.s.first_try.wait(20))
+        self.assertTrue(self.gw.first_try.wait(20))
         self.stdin.put(None)
         self.thread.join(20)
-        self.assertFalse(self.s.loader.is_alive())
+        self.assertFalse(self.gw.loader.is_alive())
 
 
 class Turns(Serving):
@@ -1150,6 +1155,282 @@ class Turns(Serving):
         self.gw.release_all()
         self.thread.join(20)
         self.assertEqual(sorted(self.answers()), [1, *range(10, 17)])
+
+
+def help_from(name, **changes):
+    """A help answer from a gateway with this name: the fixture's, but for the changes."""
+    doc = json.loads(FIXTURE.read_text())
+    doc["gateway"]["name"] = name
+    doc.update(changes)
+    return m.Result(0, json.dumps(doc), "")
+
+
+class Several(Serving):
+    """Two gateways behind one server."""
+
+    HOSTS = ["host-a", "host-b"]
+
+    def setUp(self):
+        super().setUp()
+        self.a, self.b = self.gws
+
+    def load(self, gw, res):
+        """Answer a gateway's first help fetch, and wait until the server has it."""
+        gw.answers.put(res)
+        self.assertTrue(gw.first_try.wait(20))
+
+    def both(self, a="one", b="two"):
+        self.start()
+        self.initialize()
+        self.load(self.a, help_from(a))
+        self.load(self.b, help_from(b))
+
+    def rest(self, rid, gateway, target="pve", write=False):
+        self.call(rid, f"{gateway}_{target}_call" + ("_write" if write else ""),
+                  method="POST" if write else "GET", path=f"/proxy/{rid}")
+
+    def refresh(self, rid, gateway, *answers):
+        """Call a refresh tool; answers: (gateway, its help) pairs."""
+        for gw, res in answers:
+            gw.answers.put(res)
+        self.call(rid, f"{gateway}_refresh_tools")
+        return self.out.answer(rid)["result"]
+
+    def names(self, rid):
+        self.send(rid, "tools/list")
+        return [t["name"] for t in self.out.answer(rid)["result"]["tools"]]
+
+    def text(self, rid):
+        r = self.out.answer(rid)["result"]
+        self.assertTrue(r["isError"], r)
+        return r["content"][0]["text"]
+
+    def got(self, gw):
+        return sorted(int(c.words[-1].rpartition("/")[2]) for c in gw.calls)
+
+    def check_every_tool(self):
+        """Make a read and a write of every target on both gateways: each reaches its own gateway and no other."""
+        targets = [t["name"] for t in json.loads(FIXTURE.read_text())["targets"]]
+        for gw in self.gws:
+            gw.release_all()
+        want = {"one": [], "two": []}
+        rid = 100
+        for target in targets:
+            for write in (False, True):
+                for name, rids in want.items():
+                    rid += 1
+                    if target == "home-assistant":
+                        self.call(rid, f"{name}_{target}_call" + ("_write" if write else ""),
+                                  method="POST" if write else "GET", path=f"/states/{rid}")
+                    else:
+                        self.rest(rid, name, target, write)
+                    rids.append(rid)
+        for n in range(101, rid + 1):
+            self.assertFalse(self.out.answer(n)["result"]["isError"], self.out.answer(n))
+        self.assertEqual(self.got(self.a), want["one"])
+        self.assertEqual(self.got(self.b), want["two"])
+
+    def test_every_call_goes_to_the_gateway_that_defined_its_tool(self):
+        self.both()
+        self.check_every_tool()
+
+    def test_the_order_they_answer_in_changes_nothing(self):
+        self.start()
+        self.initialize()
+        self.load(self.b, help_from("two"))
+        self.load(self.a, help_from("one"))
+        self.check_every_tool()
+
+    def test_a_tool_only_one_gateway_has_is_unknown_on_the_other(self):
+        targets = json.loads(FIXTURE.read_text())["targets"]
+        self.start()
+        self.initialize()
+        self.load(self.a, help_from("one", targets=targets[:1]))
+        self.load(self.b, help_from("two"))
+        self.rest(10, "one", "pve")
+        self.assertEqual(self.out.answer(10)["error"]["code"], -32602)
+        self.assertEqual((self.a.calls, self.b.calls), ([], []))
+
+    def test_a_gateway_name_ends_at_the_first_underscore(self):
+        # So two names can't make one tool name between them: "gw" + "a_call" and "gw_a" + "call"
+        for bad in ("gw_a", "a_b"):
+            self.assertIsNone(m.NAME_RE.fullmatch(bad))
+            self.assertIsNone(m.TARGET_RE.fullmatch(bad))
+            self.assertIsNone(m.VERB_RE.fullmatch(bad))
+
+    def test_the_list_has_both_and_titles_say_which(self):
+        self.both()
+        self.send(10, "tools/list")
+        tools = {t["name"]: t for t in self.out.answer(10)["result"]["tools"]}
+        self.assertEqual(len(tools), 36)
+        self.assertNotIn("labgate_refresh_tools", tools)
+        for name, tool in tools.items():
+            for title in (tool["title"], tool["annotations"]["title"]):
+                self.assertTrue(title.startswith(name.partition("_")[0] + ": "), title)
+
+    # ----- one of them away
+
+    def test_one_away_hides_nothing_of_the_other(self):
+        with unittest.mock.patch.object(m, "LIST_WAIT", 0):
+            self.start()
+            self.initialize()
+            self.load(self.a, help_from("one"))
+            names = self.names(10)
+            self.assertEqual(len(names), 19)
+            self.assertEqual(names[-2:], ["one_refresh_tools", "labgate_refresh_tools"])
+            self.send(11, "tools/list", modern=True)
+            self.assertEqual(self.out.answer(11)["result"]["ttlMs"], 5_000)
+            self.rest(12, "two")                        # not known yet: waits for the first answer
+            self.rest(13, "one")                        # and holds nothing up
+            self.a.wait_call(0).end()
+            self.out.answer(13)
+            self.assertNotIn(12, self.answers())
+            self.load(self.b, help_from("two"))
+            self.out.wait(lambda x: x.get("method") == "notifications/tools/list_changed", "list_changed")
+            self.b.wait_call(0).end("from b")
+            self.assertEqual(self.out.answer(12)["result"]["content"][0]["text"], "from b")
+            self.assertEqual(len(self.names(14)), 36)
+            self.assertEqual(len(self.a.calls), 1)
+            self.send(15, "tools/list", modern=True)
+            self.assertEqual(self.out.answer(15)["result"]["ttlMs"], 60_000)
+
+    def test_a_call_says_which_host_is_away(self):
+        self.start()
+        self.initialize()
+        self.load(self.a, help_from("one"))
+        self.load(self.b, HELP_BAD)
+        self.rest(10, "two")
+        text = self.text(10)
+        self.assertIn("nothing sent", text)
+        self.assertIn("host-b", text)
+        self.assertIn("Connection refused", text)
+        self.assertNotIn("host-a", text)
+        self.rest(11, "one", "nosuch")                  # its gateway is there: just not a tool
+        self.assertEqual(self.out.answer(11)["error"]["code"], -32602)
+        self.assertEqual((self.a.calls, self.b.calls), ([], []))
+
+    # ----- names
+
+    def check_neither(self, rid):
+        self.assertEqual(self.names(rid), ["labgate_refresh_tools"])
+        for n, write in ((rid + 1, False), (rid + 2, True)):
+            self.rest(n, "same", write=write)
+            text = self.text(n)
+            self.assertIn("nothing sent: host-a and host-b each answer as gateway 'same'", text)
+        self.assertEqual((self.a.calls, self.b.calls), ([], []))
+
+    def test_one_name_for_two_is_refused_for_both(self):
+        self.both("same", "same")
+        self.check_neither(10)
+        r = self.refresh(20, "labgate", (self.a, help_from("same")), (self.b, help_from("same")))
+        self.assertTrue(r["isError"])
+        self.assertEqual(r["content"][0]["text"].count("each answer as"), 1)
+
+    def test_one_name_for_two_whichever_answers_first(self):
+        self.start()
+        self.initialize()
+        self.load(self.b, help_from("same"))
+        self.assertIn("same_pve_call", self.gws[1].tools)
+        self.load(self.a, help_from("same"))
+        self.check_neither(10)
+
+    def test_a_clash_ends_when_the_second_gets_its_own_name(self):
+        self.both("same", "same")
+        r = self.refresh(10, "labgate", (self.a, help_from("same")), (self.b, help_from("two")))
+        self.assertFalse(r["isError"], r)
+        self.assertEqual(len(self.names(11)), 36)
+        self.rest(12, "same")
+        self.a.wait_call(0).end()
+        self.out.answer(12)
+        self.assertEqual(self.b.calls, [])
+
+    def test_a_refresh_never_moves_a_name_to_another_gateway(self):
+        self.both()
+        r = self.refresh(10, "two", (self.b, help_from("one")))     # b takes a's name
+        self.assertTrue(r["isError"])
+        self.assertEqual(self.names(11), ["labgate_refresh_tools"])
+        self.rest(12, "one", write=True)
+        self.assertIn("nothing sent", self.text(12))
+        r = self.refresh(13, "labgate", (self.a, help_from("three")), (self.b, help_from("one")))   # a gives it up
+        self.assertTrue(r["isError"])
+        self.assertIn("a name host-a had earlier", r["content"][0]["text"])
+        names = self.names(14)
+        self.assertIn("three_pve_call", names)
+        self.assertNotIn("one_pve_call", names)
+        self.rest(15, "one", write=True)                # a client may still mean a
+        self.assertIn("restart this server", self.text(15))
+        self.assertEqual((self.a.calls, self.b.calls), ([], []))
+
+    # ----- refresh
+
+    def test_a_gateways_refresh_asks_and_holds_only_that_one(self):
+        self.both()
+        self.call(10, "one_refresh_tools")
+        self.rest(11, "one")
+        self.rest(12, "two")
+        self.b.wait_call(0).end()
+        self.out.answer(12)
+        self.assertEqual(self.a.calls, [])              # 11 waits for the refresh
+        self.a.answers.put(help_from("one"))
+        self.assertIn("17 tools from gateway one", self.out.answer(10)["result"]["content"][0]["text"])
+        self.a.wait_call(0).end()
+        self.out.answer(11)
+        self.assertEqual((self.a.fetches, self.b.fetches), (2, 1))
+
+    def test_the_general_refresh_asks_all_and_says_what_failed(self):
+        self.both()
+        r = self.refresh(10, "labgate", (self.a, help_from("one")), (self.b, HELP_BAD))
+        self.assertTrue(r["isError"])
+        self.assertIn("17 tools from gateway one", r["content"][0]["text"])
+        self.assertIn("help --json from host-b failed", r["content"][0]["text"])
+        self.assertEqual(len(self.names(11)), 36)       # b keeps its old tools
+
+    def test_a_kept_refresh_name_asks_the_missing_one(self):
+        self.start()
+        self.initialize()
+        self.load(self.a, help_from("one"))
+        self.load(self.b, HELP_BAD)
+        r = self.refresh(10, "two", (self.b, help_from("two")))
+        self.assertFalse(r["isError"])
+        self.assertEqual((self.a.fetches, self.b.fetches), (1, 2))
+
+    def test_a_gateway_named_labgate(self):
+        self.both("labgate", "two")
+        names = self.names(10)
+        self.assertEqual((len(names), len(set(names))), (36, 36))
+        self.refresh(11, "labgate", (self.a, help_from("labgate")), (self.b, help_from("two")))
+        self.assertEqual((self.a.fetches, self.b.fetches), (2, 2))
+
+    # ----- turns
+
+    def test_each_gateway_has_its_own_limit(self):
+        self.both()
+        for rid in range(10, 15):
+            self.rest(rid, "one")
+        self.rest(20, "two")
+        self.taken(*range(10, 15), 20)
+        self.assertEqual(self.running(), [10, 11, 12, 13, 20])
+
+    def test_order_is_kept_on_each_gateway_only(self):
+        self.both()
+        self.rest(10, "one", write=True)
+        self.rest(11, "two", write=True)
+        self.rest(12, "one")                            # the same target as 10
+        self.rest(13, "two", "udm", write=True)         # one write at a time there
+        self.taken(10, 11, 12, 13)
+        self.assertEqual(self.running(), [10, 11])
+        self.a.wait_call(0).end()
+        self.assertEqual(self.a.wait_call(1).words[-1], "/proxy/12")
+        self.assertEqual(len(self.b.calls), 1)
+
+    def test_a_cancel_stops_the_call_on_its_own_gateway(self):
+        self.both()
+        self.rest(10, "one")
+        self.rest(11, "two")
+        one, two = self.a.wait_call(0), self.b.wait_call(0)
+        self.cancel(11)
+        self.ping()
+        self.assertEqual((one.ctl.cancelled, two.ctl.cancelled), (False, True))
 
 
 class Cancel(Serving):
@@ -1469,6 +1750,48 @@ class StartUpProcess(FakeSSH):
         p = self.run_server('{"jsonrpc":"2.0","id":1,"method":"ping"}\n', "--timeout", "90")
         self.assertEqual(json.loads(p.stdout)["id"], 1)
         self.assertEqual(p.returncode, 0)
+
+
+class SeveralProcess(FakeSSH):
+    """The program with two --host, and the fake ssh."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["FAKE_SSH_HELP"] = str(Path(self.tmp.name) / "{host}.json")
+        self.gateway("host-a", "one")
+
+    def gateway(self, host, name):
+        (Path(self.tmp.name) / f"{host}.json").write_text(help_from(name).stdout)
+
+    def run_server(self, *hosts, requests=()):
+        args = [x for h in hosts for x in ("--host", h)]
+        return subprocess.run([sys.executable, str(MCP_DIR / "labgate_mcp.py"), *args],
+                              input="".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests),
+                              capture_output=True, text=True, timeout=30, check=False, env=os.environ.copy())
+
+    def test_check_with_no_input_reports_each(self):
+        p = self.run_server("host-a", "host-b")
+        self.assertEqual((p.returncode, p.stdout), (0, ""))
+        self.assertIn("17 tools from gateway one", p.stderr)
+        self.assertIn("help --json from host-b failed: ssh: connect to host host-b", p.stderr)
+
+    def test_ssh_goes_to_the_host_that_defined_the_tool(self):
+        self.gateway("host-b", "two")
+        calls = [{"id": n, "method": "tools/call", "params": {"name": f"{gw}_pve_call{kind}", "arguments": {
+            "method": method, "path": f"/{gw}/{n}"}}} for n, (gw, kind, method) in enumerate(
+                [("two", "", "GET"), ("one", "", "GET"), ("two", "_write", "POST"), ("one", "_write", "POST")], 2)]
+        p = self.run_server("host-a", "host-b", requests=[
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}, *calls])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        sent = sorted((c["words"][-1], c["argv"][4]) for c in self.calls() if c["words"] != ["help", "--json"])
+        self.assertEqual(sent, [("/one/3", "host-a"), ("/one/5", "host-a"), ("/two/2", "host-b"),
+                                ("/two/4", "host-b")])
+
+    def test_one_host_twice_is_refused(self):
+        p = self.run_server("host-a", "host-b", "host-a")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("--host given more than once for host-a", p.stderr)
+        self.assertEqual(self.calls(), [])
 
 
 class PluginCopy(unittest.TestCase):

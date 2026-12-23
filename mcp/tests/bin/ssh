@@ -4,7 +4,8 @@
 Expects: ssh -T -o BatchMode=yes -- <host> <remote command>. It splits the remote
 command with shlex, as the gateway's forced command does, and then:
   * `help --json`: prints $FAKE_SSH_HELP (a file) and exits $FAKE_SSH_HELP_EXIT (default 0),
-    with $FAKE_SSH_HELP_STDERR on stderr;
+    with $FAKE_SSH_HELP_STDERR on stderr. A {host} in the file's name is the host it was asked for, and a host
+    with no such file is one that can't be reached;
   * anything else: prints {"argv", "words", "stdin"} as JSON, writes $FAKE_SSH_STDERR to
     stderr and exits $FAKE_SSH_EXIT (default 0); $FAKE_SSH_STDOUT replaces the JSON.
 $FAKE_SSH_STDIN_SLEEP: seconds before it starts reading stdin, like an ssh that is slow to connect.
@@ -39,7 +40,11 @@ if os.environ.get("FAKE_SSH_GATE") and words != ["help", "--json"]:
     with open(log, "a") as f:
         f.write(json.dumps({"done": os.getpid()}) + "\n")
 if words == ["help", "--json"]:
-    with open(os.environ["FAKE_SSH_HELP"]) as f:
+    path = os.environ["FAKE_SSH_HELP"].replace("{host}", argv[4])
+    if not os.path.exists(path):
+        print(f"ssh: connect to host {argv[4]} port 22: Connection refused", file=sys.stderr)
+        sys.exit(255)
+    with open(path) as f:
         sys.stdout.write(f.read())
     sys.stderr.write(os.environ.get("FAKE_SSH_HELP_STDERR", ""))
     sys.exit(int(os.environ.get("FAKE_SSH_HELP_EXIT", "0")))

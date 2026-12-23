@@ -70,7 +70,8 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
    name and your role, then exits. If ssh failed, it says why.
 4. Add it to your client, below.
 
-Options: `--host` (required: the alias or `user@host`), `--ssh` (path to ssh, default `ssh` on `PATH`),
+Options: `--host` (required: the alias or `user@host`; again for each further
+[gateway](#several-gateways)), `--ssh` (path to ssh, default `ssh` on `PATH`),
 `--timeout` (seconds per call, default 60; a verb with a `timeout_s` of its own, such as a backup, gets at
 least that plus 30), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max`
 cuts at 20,000 characters), `--read-only` (offer no write tools, below).
@@ -187,6 +188,35 @@ Python's (3.11 or later), and add `"--ssh", "/path/to/ssh"` to `args` if it can'
 Restart Desktop; the tools appear under the server's name and Desktop asks before each call unless you
 allow it.
 
+## Several gateways
+
+Give `--host` once for each gateway, and one server offers all their tools:
+
+```bash
+claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgate_mcp.py --host gw --host gw2
+```
+
+In a JSON config that's `"args": ["/path/to/labgate_mcp.py", "--host", "gw", "--host", "gw2"]`. The Claude Code plugin
+takes one gateway; add the server like this for more. Each gateway adds its own tool definitions to what your client
+loads.
+
+- **A call goes only to the gateway whose help defined the tool.** Tool names start with the gateway's own name, and
+  with several gateways the titles do too.
+- **One that's away doesn't hide the others.** The list has the tools of those that answered, and
+  `labgate_refresh_tools` while any is missing; it says which host failed and why, and so does a call to a tool that
+  isn't there yet. The missing one is tried again as [above](#labgate-mcp-the-gateway-as-mcp-tools), and announced
+  the same way.
+- **Each needs its own `gateway.name`** in its `labgate.yaml`. When two answer with one name, neither's tools are
+  offered and nothing is sent to either under that name, because which one a tool means would depend on which answered
+  first. The adapter can only see this once both have answered: while one is away, the other's tools are offered.
+  Rename one, then call `labgate_refresh_tools`. A name stays with the first host that had it until the adapter ends, so if it says to
+  restart, restart it. The same `--host` twice is an error at startup.
+- **Refreshing:** `<gw>_refresh_tools` asks that gateway, and only its later calls wait. `labgate_refresh_tools` asks
+  them all.
+- **Limits and order are for each gateway** ([below](#several-calls-at-once)): four calls at once on each, and writes
+  to different gateways don't wait for each other. If a write on one must come after a write on another, wait for the
+  first one's answer before you send the second.
+
 ## Read-only
 
 `--read-only` leaves out every tool that isn't a read: the `_write` tools, a backup, and any call the gateway doesn't
@@ -199,6 +229,8 @@ with your key, isn't held by it. What stops a write is the gateway: your key's r
 For an agent that must never write, give its key a role that can't.
 
 ## Several calls at once
+
+With [several gateways](#several-gateways), all of this is for each one separately.
 
 - **Reads run side by side**, at most four calls at a time, writes included. Each is its own SSH connection, and the
   installer's sshd starts dropping new ones when five are still logging in (`MaxStartups`), other clients' included.
@@ -246,6 +278,9 @@ For an agent that must never write, give its key a role that can't.
   the network can set. The adapter returns output as plain text content and never acts on it; the server's
   instructions tell the model the same. The defence against prompt injection is the gateway's allowlist and its
   write announcements, and your permission prompts on `_write` tools.
+- **A gateway chooses its own name**, so with several gateways one could answer with another's. Once both have
+  answered, both are refused. While the real one hasn't answered since the adapter started, the other can't be told
+  apart from it: don't put a gateway you don't trust in the same adapter as one you do.
 - **Cached tool lists stay with one user:** the results that carry cache hints say `cacheScope: private`, because the
   tools depend on your key's role.
 

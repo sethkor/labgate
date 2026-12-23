@@ -8,11 +8,14 @@ import copy
 import io
 import json
 import os
+import queue
 import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -42,9 +45,11 @@ class FakeSSH(unittest.TestCase):
             "FAKE_SSH_HELP": str(self.help),
         }
         self.saved = {k: os.environ.get(k) for k in list(self.env) + [
-            "FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT"]}
+            "FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT",
+            "FAKE_SSH_HELP_STDERR"]}
         os.environ.update(self.env)
-        for k in ("FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT"):
+        for k in ("FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT",
+                  "FAKE_SSH_HELP_STDERR"):
             os.environ.pop(k, None)
         self.addCleanup(self.restore_env)
 
@@ -228,6 +233,30 @@ class ToolGeneration(FakeSSH):
         names = [t.name for t in m.build_tools(m.parse_help(doc))]
         self.assertIn("gw_unvr_call", names)
         self.assertNotIn("gw_unvr_call_write", names)
+
+    def test_writes_none_never_names_a_write_tool(self):
+        doc = json.loads(FIXTURE.read_text())
+        for t in doc["targets"]:
+            t["access"]["writes"] = {"mode": "none"}
+        self.help.write_text(json.dumps(doc))
+        s, out = self.server()
+        tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
+        for name in ("gw_unvr_call", "gw_home-assistant_ws"):
+            self.assertNotIn("_write", tools[name]["description"])
+            self.assertIn("Anything else is refused", tools[name]["description"])
+        for name, args in (("gw_unvr_call", {"method": "GET", "path": "/a/%2e"}),
+                           ("gw_home-assistant_ws", {"message": {"type": "call_service"}})):
+            text = self.text(self.call(s, out, name, args))
+            self.assertIn("refused before sending", text)
+            self.assertIn("this role has no write tool for it", text)
+            self.assertNotIn("_write", text)
+
+    def test_hints_at_the_write_tool_there_is(self):
+        s, out = self.server()
+        tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
+        for name in ("gw_unvr_call", "gw_home-assistant_ws"):
+            self.assertIn(f"Anything else: use {name}_write.", tools[name]["description"])
+            self.assertIn(name + "_write", tools)
 
     def test_help_fetched_with_help_json_words(self):
         self.server()
@@ -544,6 +573,18 @@ class Protocol(FakeSSH):
         self.assertIn("tools", r["capabilities"])
         self.assertEqual(r["_meta"][m.META_SERVER]["name"], "labgate-mcp")
 
+    def test_modern_cache_hints(self):
+        s, out = self.server()
+        r = self.rpc(s, out, "server/discover")["result"]
+        self.assertEqual((r["ttlMs"], r["cacheScope"]), (3_600_000, "private"))
+        r = self.rpc(s, out, "tools/list")["result"]
+        self.assertEqual((r["ttlMs"], r["cacheScope"]), (60_000, "private"))
+        s, out = self.server(refresh=False)
+        r = self.rpc(s, out, "tools/list")["result"]
+        self.assertEqual((r["ttlMs"], r["cacheScope"]), (5_000, "private"))
+        self.rpc(s, out, "initialize", {"protocolVersion": "2025-11-25"}, meta=False)
+        self.assertNotIn("ttlMs", self.rpc(s, out, "tools/list", meta=False)["result"])
+
     def test_modern_needs_meta(self):
         s, out = self.server()
         r = self.rpc(s, out, "tools/list", meta=False)
@@ -613,6 +654,282 @@ class Protocol(FakeSSH):
         self.assertFalse(replies[2]["result"]["isError"])
         self.assertEqual(self.calls()[-1]["words"], ["pve", "--jq", ".x", "--", "GET", "/version"])
         self.assertIn("17 tools from gateway gw", p.stderr)
+
+
+class Out(io.StringIO):
+    """The server's stdout, with a way to wait for a message instead of sleeping."""
+
+    def __init__(self):
+        super().__init__()
+        self.changed = threading.Condition()
+
+    def write(self, text):
+        with self.changed:
+            n = super().write(text)
+            self.changed.notify_all()
+            return n
+
+    def msgs(self):
+        with self.changed:
+            return [json.loads(x) for x in self.getvalue().splitlines()]
+
+    def wait(self, test, what):
+        with self.changed:
+            if not self.changed.wait_for(lambda: any(test(x) for x in self.msgs()), 20):
+                raise AssertionError(f"no {what} in {self.getvalue()!r}")
+        return next(x for x in self.msgs() if test(x))
+
+    def answer(self, rid):
+        return self.wait(lambda x: x.get("id") == rid, f"answer to {rid}")
+
+
+class StubGateway(m.Gateway):
+    """A gateway whose help and calls end when the test says so: no ssh, no sleeps."""
+
+    def __init__(self):
+        super().__init__(HOST)
+        self.answers = queue.Queue()   # one Result (or exception) per help fetch
+        self.calls = []
+        self.call_started = threading.Event()
+        self.call_may_end = threading.Event()
+
+    def run(self, words, stdin=None, timeout=None):
+        if words == ["help", "--json"]:
+            res = self.answers.get(timeout=20)
+            if isinstance(res, Exception):
+                raise res
+            return res
+        self.calls.append(words)
+        self.call_started.set()
+        self.call_may_end.wait(20)
+        return m.Result(0, "done", "")
+
+    def stop(self):
+        super().stop()
+        self.answers.put(m.Result(None, "", "", "the server is stopping"))
+        self.call_may_end.set()
+
+
+HELP_OK = m.Result(0, FIXTURE.read_text(), "")
+HELP_BAD = m.Result(255, "", "ssh: connect to host gw-test port 22: Connection refused\n")
+
+
+class StartUp(unittest.TestCase):
+    """serve() with its threads: what's answered while the gateway hasn't."""
+
+    def setUp(self):
+        self.gw = StubGateway()
+        self.out = Out()
+        self.s = m.Server(self.gw, out=self.out)
+        self.stdin = queue.Queue()
+        self.err = io.StringIO()
+        self.enterContext(contextlib.redirect_stderr(self.err))
+        self.thread = threading.Thread(target=self.s.serve, args=(iter(self.stdin.get, None),), daemon=True)
+
+    def start(self):
+        self.thread.start()
+        self.addCleanup(self.finish)
+
+    def finish(self):
+        self.gw.call_may_end.set()
+        if self.thread.is_alive():
+            self.gw.answers.put(HELP_BAD)
+        self.stdin.put(None)
+        self.thread.join(20)
+        self.assertFalse(self.thread.is_alive(), "the server didn't stop")
+
+    def send(self, rid, method, params=None, modern=False):
+        params = dict(params or {})
+        if modern:
+            params["_meta"] = dict(MODERN_META)
+        self.stdin.put(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}))
+
+    def initialize(self):
+        self.send(1, "initialize", {"protocolVersion": "2025-11-25"})
+        self.out.answer(1)
+
+    def test_client_answered_before_the_gateway(self):
+        self.start()
+        self.initialize()
+        self.send(2, "ping")
+        self.send(3, "server/discover", modern=True)
+        self.out.answer(2)
+        self.assertIn("supportedVersions", self.out.answer(3)["result"])
+        self.assertIsNone(self.s.doc)
+
+    def test_list_waits_for_the_first_answer(self):
+        self.start()
+        self.initialize()
+        self.send(2, "tools/list")
+        self.send(3, "ping")
+        self.out.answer(3)
+        self.assertNotIn(2, [x.get("id") for x in self.out.msgs()])
+        self.gw.answers.put(HELP_OK)
+        self.assertEqual(len(self.out.answer(2)["result"]["tools"]), 18)
+        # it has the tools already: nothing to announce
+        self.assertNotIn("notifications/tools/list_changed", [x.get("method") for x in self.out.msgs()])
+
+    def test_late_tools_are_announced_to_a_legacy_client(self):
+        with unittest.mock.patch.object(m, "LIST_WAIT", 0):
+            self.start()
+            self.initialize()
+            self.send(2, "tools/list")
+            self.assertEqual([t["name"] for t in self.out.answer(2)["result"]["tools"]], ["labgate_refresh_tools"])
+            self.gw.answers.put(HELP_OK)
+            self.out.wait(lambda x: x.get("method") == "notifications/tools/list_changed", "list_changed")
+            self.send(3, "tools/list")
+            self.assertEqual(len(self.out.answer(3)["result"]["tools"]), 18)
+
+    def test_late_tools_and_a_modern_client(self):
+        with unittest.mock.patch.object(m, "LIST_WAIT", 0):
+            self.start()
+            self.send(2, "tools/list", modern=True)
+            self.assertEqual(self.out.answer(2)["result"]["ttlMs"], 5_000)
+            self.gw.answers.put(HELP_OK)
+            self.assertTrue(self.s.first_try.wait(20))
+            self.send(3, "tools/list", modern=True)
+            r = self.out.answer(3)["result"]
+            self.assertEqual((len(r["tools"]), r["ttlMs"]), (18, 60_000))
+            # the modern protocol has no unsolicited notifications
+            self.assertEqual([x for x in self.out.msgs() if "method" in x], [])
+
+    def test_call_sent_before_the_tools_waits_for_them(self):
+        self.gw.call_may_end.set()
+        self.start()
+        self.initialize()
+        self.send(2, "tools/call", {"name": "gw_check"})
+        self.send(3, "ping")
+        self.out.answer(3)
+        self.gw.answers.put(HELP_OK)
+        self.assertEqual(self.out.answer(2)["result"]["content"][0]["text"], "done")
+
+    def test_refresh_during_a_fetch_shares_its_outcome(self):
+        entered, lock = threading.Event(), threading.Lock()
+
+        class Watched:
+            def __enter__(self):
+                entered.set()
+                lock.acquire()
+
+            def __exit__(self, *_):
+                lock.release()
+
+        self.s.fetch_lock = Watched()
+        got = []
+        with lock:   # another fetch is running
+            t = threading.Thread(target=lambda: got.append(self.s.refresh()), daemon=True)
+            t.start()
+            self.assertTrue(entered.wait(20))
+            self.s.outcome = (True, "the other fetch's")
+            self.s.fetches += 1
+        t.join(20)
+        self.assertEqual(got, ["the other fetch's"])
+
+    def test_refresh_tool_under_every_name_a_client_may_have(self):
+        self.start()
+        self.initialize()
+        self.send(2, "tools/call", {"name": "gw_refresh_tools"})       # from a list the client kept
+        self.gw.answers.put(HELP_OK)
+        self.gw.answers.put(HELP_OK)
+        self.assertIn("17 tools", self.out.answer(2)["result"]["content"][0]["text"])
+        self.send(3, "tools/call", {"name": "labgate_refresh_tools"})  # the name in the first, short list
+        self.gw.answers.put(HELP_OK)
+        self.assertIn("17 tools", self.out.answer(3)["result"]["content"][0]["text"])
+
+    def test_call_without_tools_says_why_and_sends_nothing(self):
+        self.gw.answers.put(HELP_BAD)
+        self.start()
+        self.initialize()
+        self.send(2, "tools/call", {"name": "gw_check"})
+        r = self.out.answer(2)["result"]
+        self.assertTrue(r["isError"])
+        self.assertIn("nothing sent", r["content"][0]["text"])
+        self.assertIn("Connection refused", r["content"][0]["text"])
+        self.assertEqual(self.gw.calls, [])
+
+    def test_ping_answered_during_a_call(self):
+        self.gw.answers.put(HELP_OK)
+        self.start()
+        self.initialize()
+        self.send(2, "tools/call", {"name": "gw_check"})
+        self.assertTrue(self.gw.call_started.wait(20))
+        self.send(3, "ping")
+        self.out.answer(3)
+        self.assertNotIn(2, [x.get("id") for x in self.out.msgs()])
+        self.gw.call_may_end.set()
+        self.out.answer(2)
+
+    def test_no_calls_once_the_client_stopped_reading(self):
+        self.gw.answers.put(HELP_OK)
+        self.start()
+        self.initialize()
+        self.send(2, "tools/call", {"name": "gw_check"})
+        self.send(3, "tools/call", {"name": "gw_udm_backup"})
+        self.assertTrue(self.gw.call_started.wait(20))
+        with unittest.mock.patch.object(self.out, "write", side_effect=BrokenPipeError):
+            self.gw.call_may_end.set()
+            self.stdin.put(None)
+            self.thread.join(20)
+        self.assertFalse(self.thread.is_alive())
+        self.assertEqual(len(self.gw.calls), 1)
+
+    def test_retries_back_off_until_help_works(self):
+        pauses = []
+        self.s.pause = lambda seconds: pauses.append(seconds)
+        for _ in range(4):
+            self.gw.answers.put(HELP_BAD)
+        self.gw.answers.put(RuntimeError("a surprise"))
+        for _ in range(3):
+            self.gw.answers.put(HELP_BAD)
+        self.gw.answers.put(HELP_OK)
+        self.s.load()
+        self.assertEqual(pauses, [15, 30, 60, 120, 240, 480, 600, 600])
+        self.assertIn("gw_check", self.s.tools)
+        self.assertIn("next try 15 s from now", self.err.getvalue())
+
+    def test_retries_end_when_the_refresh_tool_worked(self):
+        self.s.pause = lambda seconds: self.s.refresh() and False
+        self.gw.answers.put(HELP_BAD)
+        self.gw.answers.put(HELP_OK)
+        self.s.load()
+        self.assertTrue(self.gw.answers.empty())
+        self.assertIn("gw_check", self.s.tools)
+
+    def test_stopping_ends_the_retries(self):
+        self.gw.answers.put(HELP_BAD)
+        self.start()
+        self.initialize()
+        self.assertTrue(self.s.first_try.wait(20))
+        self.stdin.put(None)
+        self.thread.join(20)
+        self.assertFalse(self.s.loader.is_alive())
+
+
+class StartUpProcess(FakeSSH):
+    """The program itself, with the fake ssh."""
+
+    def run_server(self, stdin, *args):
+        return subprocess.run([sys.executable, str(MCP_DIR / "labgate_mcp.py"), "--host", HOST, *args], input=stdin,
+                              capture_output=True, text=True, timeout=30, check=False, env=os.environ.copy())
+
+    def test_check_with_no_input(self):
+        p = self.run_server("")
+        self.assertEqual((p.returncode, p.stdout), (0, ""))
+        self.assertIn("17 tools from gateway gw", p.stderr)
+        self.assertIn("role agent", p.stderr)
+
+    def test_check_with_no_input_shows_sshs_error(self):
+        os.environ["FAKE_SSH_HELP_EXIT"] = "255"
+        os.environ["FAKE_SSH_HELP_STDERR"] = "Permission denied (publickey).\n"
+        p = self.run_server("")
+        self.assertEqual((p.returncode, p.stdout), (0, ""))
+        self.assertIn("Permission denied (publickey).", p.stderr)
+
+    def test_leaves_at_once_when_nothing_is_asked_of_the_gateway(self):
+        os.environ["FAKE_SSH_SLEEP"] = "100"   # longer than run_server's timeout
+        p = self.run_server('{"jsonrpc":"2.0","id":1,"method":"ping"}\n', "--timeout", "90")
+        self.assertEqual(json.loads(p.stdout)["id"], 1)
+        self.assertEqual(p.returncode, 0)
 
 
 class PluginCopy(unittest.TestCase):

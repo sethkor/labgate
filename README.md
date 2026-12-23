@@ -63,7 +63,7 @@ things decide what works for you:
 | UniFi Network | Connected devices, access points and switches, networks, Wi-Fi, port forwards, firewall rules, logs, the list of backups | Change those settings, restart equipment, take a backup |
 | UniFi Protect | Cameras, sensors and lights: names, settings, whether they're connected | Change their settings, move cameras that can turn, arm and disarm the alarm |
 | UniFi Access | Doors, readers, who opened which door and when; users and visitors if the token allows | Nothing yet |
-| Home Assistant | Every entity's state, areas, devices, automations | Turn things on and off, run scripts, edit automations |
+| Home Assistant | Every entity's state, areas, devices, automations | Turn things on and off, run scripts, create and edit automations |
 | Proxmox VE | Nodes, virtual machines, containers, storage, tasks, backup jobs | Start, stop, move and change guests |
 | Proxmox Backup Server | Datastores, backups, how full they are, whether jobs worked | Start verify, prune and other jobs |
 
@@ -91,10 +91,35 @@ one](docs/design.md#writes-the-write-allowlist)) and a key with the permission:
 - UniFi Network: *"Give the printer a fixed IP address."*
 - UniFi Protect: *"Rename the camera called G5 Bullet to Driveway."*
 - Home Assistant: *"Turn off all the lights downstairs."*
+- Home Assistant: *"Create an automation that turns off the garage light if it's been on for 30 minutes."* ([how](#example-create-an-automation))
 - Proxmox VE: *"Restart the test container."*
 - Proxmox Backup Server: *"Start a verify job on the main datastore."*
 
 If something is refused, ask the agent why: labgate's answer says whether it was the gateway or the device.
+
+### Example: create an automation
+
+Your agent can write a Home Assistant automation for you, not only flip switches. It looks up your entities, writes the
+automation and saves it, and it then shows up in Home Assistant like one you made yourself. It needs a token made by a
+Home Assistant administrator, and this in `labgate.yaml`:
+
+```yaml
+targets:
+  home-assistant:
+    url: https://homeassistant.home.arpa:8123
+    writes:
+      rules:
+        - method: POST
+          path: /config/automation/config/{id}
+```
+
+Then ask: *"Create an automation that turns off the garage light if it's been on for 30 minutes. Show it to me before
+you save it."*
+
+- **This is a powerful permission.** An automation can do anything Home Assistant can, and keeps running on its own.
+  labgate sees it being saved, not what it does later. Saving with the ID of an existing automation replaces that one.
+- Home Assistant's own automation editor uses this call, but its public API reference doesn't list it, so an update
+  could change it.
 
 ### What it can't do yet
 

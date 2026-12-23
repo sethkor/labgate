@@ -38,8 +38,10 @@ A second device of a type above, or a device labgate doesn't know yet (a plugin,
 
 labgate grew out of the gateway in its maintainer's own homelab, which works every day with real equipment: a UniFi
 Dream Machine Pro, UniFi Protect and UniFi Access on a UniFi NVR, Home Assistant, a Proxmox VE cluster and Proxmox
-Backup Server. It shares labgate's design and its device code, but it's a private build, not a labgate release. The
-maintainer's AWS and GitHub gateways are in daily use too, with code that differs more from the plugins here.
+Backup Server. The agent is Claude Code on a Mac, over plain SSH and, since labgate 0.5.0, through labgate's own
+[plugin and MCP server](#use-it-from-claude-desktop-claude-code-or-another-mcp-client). The gateway shares labgate's
+design and its device code, but it's a private build, not a labgate release. The maintainer's AWS and GitHub gateways
+are in daily use too, with code that differs more from the plugins here.
 
 labgate's own automated tests use stand-ins for the devices (see [Tested with](#tested-with)), so reports from other
 setups are welcome, a UDR or Cloud Gateway most of all.

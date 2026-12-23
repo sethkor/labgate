@@ -238,7 +238,8 @@ ssh gw "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=i
 | `--upload <bytes>` | One file as the whole body, with no form. `--upload-type <type>` gives its content type |
 
 **`writes:` decides, as for any write.** `writes: open` allows any upload, on purpose: `open` means any write, and
-sending a file is one, so it has no setting of its own. A rule allows one only if it has `files:`:
+sending a file is one, so it has no setting of its own. `check` says so for each such target. A rule allows one only if
+it has `files:`:
 
 ```yaml
 targets:

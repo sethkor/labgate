@@ -13,8 +13,9 @@ to the CA, which ssl.create_default_context() reads (-I ignores only PYTHON* var
 - ws(reply): GET /api/websocket upgrades and speaks Home Assistant's protocol once: auth_required, the client's auth
   frame (its access_token kept in ws_auth), auth_ok, one client frame (its JSON kept in ws_messages), then
   reply(msg) sent as one text frame. reply should answer {"id": msg["id"], "type": "result", "success": True,
-  "result": …}, which is what hl's hass_ws waits for. A list is sent as one text frame each. With ws_hold True the
-  connection then stays open, silent, until the client closes it.
+  "result": …}, which is what hl's hass_ws waits for. A list (or a
+  generator, which may never end) is sent as one text frame each. With ws_hold True the connection then stays open,
+  silent, until the client closes it.
 
 Gateway(tmpdir, yaml_text, secrets, plugins=False): hl installed under tmpdir/gw as install.sh lays it out (hl, lib/,
 labgate.yaml 0644 beside it; dirs 0755, files 0644), HOME tmpdir/home, and secrets (a dict) written to the
@@ -177,8 +178,9 @@ class Stub:
                     mask, p = self.rfile.read(4), self.rfile.read(b2 & 0x7F)
                     stub.ws_pongs.append((b1 & 0x0F, bytes(c ^ mask[i % 4] for i, c in enumerate(p))))
                 reply = stub._ws_reply(msg)
-                for r in reply if isinstance(reply, list) else [reply]:
-                    self.wfile.write(_ws_frame(r)); self.wfile.flush()
+                with contextlib.suppress(OSError):   # the client may leave before the last one
+                    for r in [reply] if isinstance(reply, dict) else reply:
+                        self.wfile.write(_ws_frame(r)); self.wfile.flush()
                 if stub.ws_hold:
                     with contextlib.suppress(OSError):
                         self.rfile.read(1)

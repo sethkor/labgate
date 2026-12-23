@@ -122,7 +122,8 @@ with stubhttp.Stub() as stub:
     check("a file's name", *refused(gw, "pve", "POST", P, "--form-field", "content=iso", "--form-file", "filename=a.img:5",
                                     want="filename isn't a value"))
     check("a raw body where a form is allowed", *refused(gw, "pve", "POST", P, "--upload", "5", want="not a raw body"))
-    for ctype in ("application/json", "text/json", "application/vnd.api+json", "Application/JSON",
+    for ctype in ("application/json", "text/json", "application/x-json", "text/x-json", "application/x-ndjson",
+                  "application/ndjson", "application/vnd.api+json", "Application/JSON",
                   "application/x-www-form-urlencoded", "multipart/form-data", "MULTIPART/mixed"):
         raw = ("pve", "POST", "/raw", "--upload", str(len(ISO)), "--upload-type", ctype)
         check(f"files: raw refuses {ctype}, which the rule can't check", *refused(gw, *raw, want="is for parameters"))

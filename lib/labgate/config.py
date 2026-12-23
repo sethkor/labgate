@@ -105,6 +105,7 @@ DEFAULTS = {
     "max_writes_per_window": 30,
     "max_response_mib": 32,
     "max_download_mib": 1024,
+    "max_upload_mib": 1024,
     "alerts_label": "the alerts channel",
     "routine_label": "the routine channel",
     "webhook_source": "the installer's webhook file",
@@ -138,6 +139,7 @@ class Config:
         self.max_writes_per_window = DEFAULTS["max_writes_per_window"]
         self.max_response_mib = DEFAULTS["max_response_mib"]
         self.max_download_mib = DEFAULTS["max_download_mib"]
+        self.max_upload_mib = DEFAULTS["max_upload_mib"]
         self.notify = None
         self.notifier = "none"
         self.alerts_label = DEFAULTS["alerts_label"]
@@ -457,7 +459,8 @@ def defaults(path, plugin_keys=None):
 def _gateway(cfg, path, node):
     g = _mapping(path, node, "gateway")
     _check_keys(path, g, {"name", "caller_role", "secrets_file", "state_dir", "timezone", "certs", "hints",
-                          "max_download_mib", "max_response_mib", "max_writes_per_window"}, "gateway")
+                          "max_download_mib", "max_response_mib", "max_upload_mib",
+                          "max_writes_per_window"}, "gateway")
     v = lambda k: g[k][1]
     if "name" in g:
         cfg.name = _matching(GATEWAY_NAME, "a lower-case name, 2 to 16 letters and digits")(path, v("name"),
@@ -498,6 +501,8 @@ def _gateway(cfg, path, node):
         cfg.max_response_mib = _int_range(1, 999)(path, v("max_response_mib"), "gateway.max_response_mib")
     if "max_download_mib" in g:   # http.download stops passing on a file past this, 0 no limit
         cfg.max_download_mib = _int_range(0, 99999)(path, v("max_download_mib"), "gateway.max_download_mib")
+    if "max_upload_mib" in g:   # a call sending more than this is refused (cli), 0 no limit
+        cfg.max_upload_mib = _int_range(0, 99999)(path, v("max_upload_mib"), "gateway.max_upload_mib")
 
 
 def _notify(cfg, path, node):

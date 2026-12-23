@@ -53,6 +53,7 @@ SECURITY_REFUSALS = {"setkey-not-admin", "delkey-not-admin", "setkey-reserved", 
                      "setup-not-local",   # init or allow from an SSH key: the gateway's own admin only
                      "write-budget",   # a caller's writes past gateway.max_writes_per_window
                      "bad-binary",   # --binary where it means nothing: exit 2 (cli.refuse_bad_binary)
+                     "bad-upload",   # an upload option that can't be used, or on a read: exit 2 (cli.upload_of)
                      "bad-jq"}   # a --jq filter naming a module, file or environment word: exit 2
 
 # The roles labgate-ssh may pass: the core's two (the caller role, agent by default, and admin), then the plugins'
@@ -62,7 +63,8 @@ ROLES = {gateway.CALLER_ROLE, "admin"}
 # Audit log: through labgate-ssh (gateway.restricted(): it sets HL_ and LABGATE_RESTRICTED) every call
 # and refusal is one journal line, identifier the instance's name (GW), facility auth:
 #   event=call|refused|setkey|delkey|unreported id=<gateway>-<boot>-<seq> from=<client> role=<role> [target= method=
-# path=] [reason=] [status=] [size= type=, a download's] (unreported: a Slack post that should have gone out didn't; the id in a Slack post is its
+# path=] [reason=] [status=] [size= type=, a download's; file= size=, an upload's]
+# (unreported: a Slack post that should have gone out didn't; the id in a Slack post is its
 # journal line's id.) Never bodies, --jq filters, responses, query strings or key values. The id's sequence numbers show
 # gaps.
 def _clean(v):
@@ -77,7 +79,7 @@ def _next_id():
 _LOGGED = False   # set once this run has written an audit line (see labgate.cli.run)
 
 
-def audit(event, target="", method="", path="", status="", reason="", size="", ctype=""):
+def audit(event, target="", method="", path="", status="", reason="", size="", ctype="", fname=""):
     """Log one audit line through labgate-ssh; a no-op elsewhere. Returns the line's id ("" if none). Never raises."""
     global _LOGGED
     conn = os.environ.get("SSH_CONNECTION", "").split()
@@ -86,7 +88,7 @@ def audit(event, target="", method="", path="", status="", reason="", size="", c
                      enabled=bool(gateway.restricted()),
                      sink=gateway.audit_file())   # tests only; labgate-ssh removes it from the environment
     line_id = a(event, target=target, method=method, path=path, reason=reason, status=status,
-                size=size, ctype=ctype)
+                size=size, ctype=ctype, fname=fname)
     _LOGGED = _LOGGED or a.logged
     return line_id
 
@@ -360,7 +362,7 @@ def announce_admin(target, method="", path=""):
 EXIT_USAGE, EXIT_REFUSED = 2, 3
 # The refusals that are usage (exit 2): labgate-ssh reads this set too (through the entry), with its own fallback
 USAGE_REASONS = frozenset({"usage", "bad-body", "bad-ws-message", "setkey-bad-name", "delkey-bad-name",
-                           "unparsable", "bad-jq", "bad-binary"})
+                           "unparsable", "bad-jq", "bad-binary", "bad-upload"})
 
 
 class Refused(SystemExit):

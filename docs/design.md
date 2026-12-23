@@ -202,6 +202,7 @@ targets:
   A `{name}` there is a bad rule (see below). labgate 0.6.0 and older loaded any webhook rule but never allowed the
   call, so check yours before you upgrade.
 - No `body:` means the call may have no body. `body:` lists the keys allowed, and `values:` pins a key's value.
+- No `files:` means the call can't send a file. `files:` says it does: see [uploads](#uploads-sending-a-file).
 - `roles:` defaults to the caller role. The admin role isn't limited, so naming it in a rule is an error.
 - A bad rule, or a role the gateway doesn't have, refuses every call and names the file and line.
 
@@ -210,6 +211,63 @@ actually does, run with `open` for a while, then run `labgate-api allow suggest 
 gateway. It reads the journal and prints rules that allow exactly the writes it saw. Calls with a body (`POST`,
 `PUT`, `PATCH`) and Home Assistant WebSocket writes are printed commented out, because the journal doesn't record
 bodies, so a person has to finish them.
+
+### Uploads: sending a file
+
+A `POST`, `PUT` or `PATCH` can send files instead of JSON. The bytes come from the agent's machine on standard input,
+and the agent says how many there are:
+
+```sh
+size=$(($(wc -c < debian.iso)))
+ssh gw "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=iso --form-file filename=debian.iso:$size" < debian.iso
+```
+
+| Option | What it sends |
+|---|---|
+| `--form-file <field>=<file name>:<bytes>[:<content type>]` | A file in a form (`multipart/form-data`), which most devices want. Repeat it for several files, and send them one after another: `cat key.pem cert.pem \| ssh gw "…"` |
+| `--form-field <name>=<value>` | A text field of the same form. Repeat it for more |
+| `--upload <bytes>` | One file as the whole body, with no form. `--upload-type <type>` gives its content type |
+
+**`writes:` decides, as for any write**, and `writes: open` allows any upload. A rule allows one only if it has `files:`:
+
+```yaml
+targets:
+  proxmox-ve:
+    url: https://pve.home.arpa:8006
+    writes:
+      rules:
+        - method: POST
+          path: /nodes/{node}/storage/local/upload
+          files: [filename]
+          body: [content]
+          values: {content: iso, filename: '.*[.]iso'}
+```
+
+- `files:` lists the form fields that may hold a file. The call must send at least one, and no other. `files: raw`
+  allows `--upload` instead.
+- `body:` lists the form's text fields, and `values:` pins them, as for JSON. For a field in `files:`, `values:` checks
+  the **file's name**, which is often what decides what gets replaced.
+- A rule with `files:` allows only uploads, never the same call with JSON. A rule without it never allows an upload.
+- **Nobody checks what's in the file**, or that it's what its name says.
+
+How it behaves:
+
+- **An upload is always a write:** posted first with Slack, and refused on a read-only target. A call that only reads
+  can't carry one.
+- The file is passed on as it arrives and never held whole or kept on the gateway. `gateway.max_upload_mib` (default
+  1024, 0 for no limit) caps what one call may send. labgate waits up to 5 minutes at a time for the device, and up to
+  2 for the agent's next bytes.
+- **The size must be exact.** Devices need it before the file. If fewer bytes come, or more, labgate breaks the request
+  off before its end, so the device never gets a cut file that looks whole.
+- **If it fails part-way, the device may still have received some or all of it.** The error says how much was
+  sent. Check on the device before sending it again.
+- The name in `--form-file` is only what the device is told. labgate never opens a file on the gateway: `@file` stays
+  refused. Names may have letters, digits, spaces and `._+@()[]=~-`.
+- An option that can't be used is refused (`bad-upload`, exit 2) and posted, so that adding one can't keep another
+  refusal out of Slack. Uploads don't go with `--binary` or another body.
+- A [plugin's](extending.md) target takes no files unless it says so.
+
+The MCP adapter has no upload tool: it would let the model name any file on the agent's machine. Use SSH.
 
 ### `downloads:`, which files may be returned
 
@@ -328,7 +386,10 @@ It promises:
   It's there only once you set `downloads:`, and a client that doesn't know it, such as the v0.6.0 adapter, loses
   nothing by ignoring it. In the same way, `writes` has an `allow_query` key once a rule has `query:`. It repeats those
   rules with their `query`. In `allow` they look like any other rule, and a client that doesn't know the key leaves the
-  query string for the gateway to check.
+  query string for the gateway to check. A rule with `files:` isn't in `allow` at all, because a client would take it for
+  a call with JSON. It's in the target's `access` under `uploads`: `flags`, the options that send a file; `mode`; and
+  the rules, each with `query` and either `raw` or `files` and `body_keys`. If a role's only rules are uploads, its
+  `writes` mode is `none`.
 
 `help` alone prints the same as text. `classify <target> <METHOD> <path>` returns the gateway's own verdict,
 `{"effect": "read"|"write", "allowed": true|false, "why": "…"}`, from the same code a real call runs. It sends
@@ -371,6 +432,8 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
   couldn't even be spooled).
 - A download's line also has the file's `size=` in bytes and its `type=`, never its content. One that ended early has
   the bytes that were passed on.
+- An upload's result line has the files' names, `file=` (none for `--upload`), and their total `size=`, never their
+  content. One that failed part-way has the bytes that were passed on.
 - Values are single tokens: spaces, quotes, `=`, `\` and control characters become `_`, at most 200 characters.
 - **Never logged:** bodies, `--jq` filters, responses, query strings (replaced by `?…`) and key values. Home
   Assistant webhook ids in a path are redacted, because they work as credentials.
@@ -408,7 +471,8 @@ What posts, how bursts are grouped, what happens when Slack is down, and the man
 
 `labgate.yaml` holds the site settings: the gateway's name, the caller role, where the secrets and state live, the
 time zone, the certificate check's hour and days, the write budget (`max_writes_per_window`, default 30 writes per
-caller in 5 minutes), the caps on a device's answer (`max_response_mib`) and on a file (`max_download_mib`), the
+caller in 5 minutes), the caps on a device's answer (`max_response_mib`) and on a file fetched (`max_download_mib`) or
+sent (`max_upload_mib`), the
 notifier, and each target. It holds no
 secrets. A root-owned `max-writes-per-window` file beside it, one number from 0 to 999, sets one gateway's own
 budget over the file's value (a bad file is ignored).

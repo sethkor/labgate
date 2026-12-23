@@ -5,7 +5,7 @@ A device target's writes: is one of
 - open: any write (audited, and posted first with a notifier);
 - a list of presets, or a mapping of presets:, rules: and (a target with a WebSocket method, home-assistant) ws:.
 A preset is a named rule set its target module ships (PRESETS). A rule is one line, "METHOD /path/{name}/…", or the
-full form {method, path, match, query, body, values, roles, note}; a ws rule is a message type, or {type, values, roles,
+full form {method, path, match, query, body, files, values, roles, note}; a ws rule is a message type, or {type, values, roles,
 note}. Reads never come here (policy.is_read decides them); admin isn't limited (policy.check_write).
 
 - {name} is one whole path segment of [A-Za-z0-9._:-], narrowed by match: {name: <pattern>} (an anchored full match).
@@ -17,6 +17,10 @@ note}. Reads never come here (policy.is_read decides them); admin isn't limited 
   None may be a body: key too: Proxmox VE takes the query's value over the body's, which would get round values:.
 - body: the top-level JSON keys a body may have (absent: no body at all). values: {key: <pattern>}, a key that must
   be there and whose value (a string, number or true/false, as JSON writes it) fully matches.
+- files: the rule is for an upload (labgate.uploads) and nothing else: raw, one file as the whole body; or the form
+  fields that may hold a file, at least one of which the call sends. The form's text fields are checked by body: and
+  values:, as JSON keys are, and a file's field in values: is checked against the file's name. Absent: no upload, so a
+  rule never allows one by accident. What's in a file isn't checked.
 - roles: the roles a rule allows (absent: the gateway's caller role).
 
 downloads: (which files --binary may return) is here too: absent, open, or rules: of the same shape, without body: and
@@ -27,6 +31,8 @@ top (install.sh swaps lib/ under running calls).
 """
 import copy, json, re
 
+from labgate import uploads
+
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 SEGMENT = re.compile(r"[A-Za-z0-9._:-]+")               # what a {name} takes from a request path
 LITERAL = re.compile(r"[A-Za-z0-9._:~@+=,-]+")          # a fixed segment in a rule's path
@@ -36,7 +42,8 @@ WS_TYPE = re.compile(r"[a-z_][a-z0-9_/]{0,63}")
 ROLE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 PRESET = re.compile(r"[a-z][a-z0-9_-]{0,31}")   # a preset's name (vm-power)
 PATTERN_MAX = 200
-FULL_KEYS = {"method", "path", "match", "query", "body", "values", "roles", "note"}
+FULL_KEYS = {"method", "path", "match", "query", "body", "files", "values", "roles", "note"}
+RAW = "raw"   # files: raw
 # classify's body (labgate.help): a call whose body isn't known yet. Rule.refusal and
 # Writes.refusal then check the method, path and role only; the body and values: are checked when it's sent.
 UNKNOWN_BODY = object()
@@ -164,10 +171,10 @@ def _match_problem(v):
 class Rule:
     """One REST rule: method, segs (each a literal string, or (name,) for a {name}), match {name: pattern}, query (the
     query parameters a call may have; empty: no query string), body (None: no body; else the keys a body may have),
-    values {key: pattern}, roles (None until resolve() fills in the caller role), note, line."""
+    files (None: no upload; RAW; else the form fields that may hold a file), values {key: pattern}, roles (None until resolve() fills in the caller role), note, line."""
 
     def __init__(self, method, path, match=None, query=None, body=None, values=None, roles=None, note=None, line=None,
-                 where="rule"):
+                 where="rule", files=None):
         self.line = line
         if not isinstance(method, str) or method not in METHODS:
             raise RuleError(f"{where}: the method is one of {', '.join(METHODS)}, in capitals", line)
@@ -213,17 +220,58 @@ class Rule:
                                      not all(isinstance(k, str) and KEY.fullmatch(k) for k in body)):
                 raise RuleError(f"{where}.body: a list of the top-level keys a body may have")
             self.body = None if body is None else frozenset(body)
-            both = sorted(self.query & (self.body or frozenset()))
+            self.files = self._files(files, where)
+            keys = self.body or frozenset()
+            if self.files and self.files != RAW:
+                if keys & self.files:
+                    raise RuleError(f"{where}.files: {sorted(keys & self.files)[0]} is in body: too: name it in one of "
+                                    "them")
+                keys |= self.files
+            both = sorted(self.query & keys)
             if both:
-                raise RuleError(f"{where}.query: {both[0]} is in body: too (a device may take the query's value over "
-                                "the body's, which values: doesn't check): name it in one of them")
-            if values is not None and body is None:
+                raise RuleError(f"{where}.query: {both[0]} is in {'body' if both[0] in (self.body or ()) else 'files'}: "
+                                "too (a device may take the query's value over the body's, which values: doesn't "
+                                "check): name it in one of them")
+            if values is not None and body is None and (self.files is None or self.files == RAW):
                 raise RuleError(f"{where}.values: needs a body: list (without one the call has no body)")
-            self.values = _values(values, self.body, where)
+            self.values = _values(values, keys, where)
             self.roles = _roles(roles, where)
             self.note = _note(note, where)
         except RuleError as e:
             raise RuleError(str(e), line) from None
+
+    def _files(self, files, where):
+        if files is None:
+            return None
+        if self.method not in uploads.METHODS:
+            raise RuleError(f"{where}.files: only a {', '.join(uploads.METHODS)} sends a file")
+        if files == RAW:
+            if self.body is not None:
+                raise RuleError(f"{where}.files: raw is the whole body, so the rule can't have a body: list")
+            return RAW
+        if not isinstance(files, list) or not files or not all(isinstance(k, str) and KEY.fullmatch(k) for k in files):
+            raise RuleError(f"{where}.files: raw, or a list of the form fields that may hold a file")
+        return frozenset(files)
+
+    def _upload_refusal(self, body):
+        """refusal's last part when the call sends a file or the rule is for one."""
+        if self.files is None:
+            return "the rule allows no file (files:)"
+        if not isinstance(body, uploads.Upload):
+            return "the rule is for sending a file (files:), and the call sends none"
+        if body.raw != (self.files == RAW):
+            return ("the rule takes a form's file (--form-file), not a raw body" if body.raw else
+                    "the rule takes a file as the whole body (--upload), not a form")
+        if body.raw:
+            return None
+        named = {f.field: f.name for f in body.files}
+        extra = sorted(set(named) - self.files)
+        if extra:
+            return f"file field {extra[0][:40]} isn't one the rule allows (files:)"
+        extra = sorted(set(body.fields) - (self.body or frozenset()))
+        if extra:
+            return f"form field {extra[0][:40]} isn't one the rule allows (body:)"
+        return _values_refusal({**body.fields, **named}, self.values)
 
     @property
     def webhook(self):
@@ -250,6 +298,8 @@ class Rule:
             return f"role {role or '?'} isn't one the rule allows"
         if body is UNKNOWN_BODY:   # classify: the body is checked when the call is sent
             return None
+        if self.files is not None or isinstance(body, uploads.Upload):
+            return self._upload_refusal(body)
         if self.body is None:
             return None if body is None else "the rule allows no body"
         if body is None:   # no body has no keys: allowed, unless values: needs one

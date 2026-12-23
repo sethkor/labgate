@@ -84,7 +84,8 @@ def writes_doc(w, role):
     doesn't know. A rule that spells out a webhook segment moves that guard onto the others (default_access)."""
     if role == "admin" or (w is not None and w.open):
         return {"mode": "announced"}
-    rules = [r for r in (w.rules if w is not None else ()) if role in r.roles]
+    # a rule for uploads (files:) is uploads_doc's: here a client would take it for a call with a JSON body
+    rules = [r for r in (w.rules if w is not None else ()) if role in r.roles and r.files is None]
     if not rules:
         return {"mode": "none"}
     hooks = any(r.webhook for r in rules)
@@ -107,6 +108,24 @@ def downloads_doc(t, role):
     rules = [{"methods": [r.method], "path": rule_path(r), "guards": [DOTDOT], "query": sorted(r.query)}
              for r in d.rules if role in r.roles]
     return {"flag": "--binary", "mode": "allowlist", "allow": rules} if rules else None
+
+
+def uploads_doc(t, role):
+    """The uploads this role may make to a target, as access.uploads, or None when there are none (then the key is left
+    out): mode open (writes: open, or role admin), or allowlist with the files: rules this role is in. raw: one file as
+    the whole body; else files, the form fields that may hold one, and body_keys, the form's text fields. flags: the
+    options that send a file."""
+    w = t.writes
+    if not t.uploads or w is None:
+        return None
+    flags = {"raw": "--upload", "file": "--form-file", "field": "--form-field"}
+    if w.open or role == "admin":
+        return {"flags": flags, "mode": "open"}
+    allow = [dict({"methods": [r.method], "path": rule_path(r), "guards": [DOTDOT], "query": sorted(r.query)},
+                  **({"raw": True} if r.files == writes.RAW else
+                     {"files": sorted(r.files), "body_keys": sorted(r.body or ())}))
+             for r in w.rules if r.files is not None and role in r.roles]
+    return {"flags": flags, "mode": "allowlist", "allow": allow} if allow else None
 
 
 def default_access(t, role):
@@ -171,6 +190,9 @@ def target_doc(name, t, role, prole):
     files = downloads_doc(t, role) if call else None
     if files:
         access = dict(access, downloads=files)
+    sends = uploads_doc(t, role) if call else None
+    if sends:
+        access = dict(access, uploads=sends)
     verbs = [call_verb(name, access["methods"], call)] if call else []
     if prole is None:
         calls = h.get("write_calls", {})
@@ -255,6 +277,14 @@ def text(doc):
             lines.append(f"  {sent_as}: {' '.join(r['methods'])} {r['path']}"
                          + (f" (body keys: {', '.join(r['body_keys'])})" if r.get("body_keys") else "")
                          + (f" (query: {', '.join(r['query'])})" if r.get("query") else ""))
+        sends = a.get("uploads")
+        if sends and sends["mode"] == "open":
+            lines.append("  uploads: any write can send a file, with --form-file or --upload")
+        for r in (sends or {}).get("allow", ()):
+            lines.append(f"  upload allowed: {' '.join(r['methods'])} {r['path']} "
+                         + ("--upload" if r.get("raw") else f"--form-file (file fields: {', '.join(r['files'])})")
+                         + (f" (form fields: {', '.join(r['body_keys'])})" if r.get("body_keys") else "")
+                         + (f" (query: {', '.join(r['query'])})" if r["query"] else ""))
         files = a.get("downloads")
         if files and files["mode"] == "open":
             lines.append("  downloads: any call's answer as a file, with --binary")

@@ -295,6 +295,11 @@ credentials. The second is up to the agent platform, not the gateway.
 
   Prefer rules that name one camera or one path to `downloads: open`. The file then goes to the agent's machine and,
   if the agent looks at it, to its model provider.
+- **An upload's content isn't checked.** A `files:` rule decides where a file may go, under which field and, with
+  `values:`, which name. What's in it is up to whoever controls the agent: an ISO image a guest later boots, for
+  example. Pin the name where a file of the same name would be replaced. Uploads are streamed, up to
+  `gateway.max_upload_mib` each, so `max_writes_per_window` times that is what a misled agent could put on a device's
+  disk in 5 minutes.
 - **`writes:` on a UniFi Access target can open doors.** It's off until you set it, and opening a door also needs a
   token with an `edit:` scope. After that, a misled agent, or anyone who controls it, can use whatever the rule allows.
   A Slack post tells you but doesn't stop it, and without Slack it's in the journal only. Access has no scope for a

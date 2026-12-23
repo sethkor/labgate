@@ -1,5 +1,6 @@
 """labgate.http: TLS contexts (verified, pinned, the emergency override), redirects that keep credentials home,
-rest(), the one REST call every target makes, and download(), the same call with its answer passed on as bytes.
+rest(), the one REST call every target makes, download(), the same call with its answer passed on as bytes, and
+upload(), the same call with a file from the client as its body.
 
 A name's patch point (tests) is this module's attribute, read at each
 call. Every import at the top: install.sh swaps lib/ under running calls.
@@ -7,7 +8,7 @@ call. Every import at the top: install.sh swaps lib/ under running calls.
 import hashlib, hmac, http.client, ipaddress, json, socket, ssl, sys, urllib.error, urllib.request
 from urllib.parse import urlparse
 
-from labgate import common, gateway
+from labgate import common, gateway, uploads
 
 # Every device's certificate is verified, chain and name, but Access's port
 # 12445, whose own certificate is pinned instead (labgate.yaml's targets.<name>.cert_sha256; no pin, no connection).
@@ -180,10 +181,15 @@ def _text(r):
 def _send(base, headers, ctx, method, path, body, read, timeout=None, probe=False):
     """One request to base (a URL, or a list of URLs to try in order when one can't be reached: PVE nodes):
     (status, read(response), True), or (status, the error answer's text, False) for one urllib calls an error.
+    body: None, a JSON value, or an uploads.Stream, which can be sent only once: no other node is tried once it has begun.
     timeout: for each wait on the device, in place of 30 s (8 s when another node can answer). probe: try the other
     nodes' port first, for 8 s, so a long timeout isn't spent on a node that's down."""
     data = None
-    if body is not None:
+    stream = body if isinstance(body, uploads.Stream) else None
+    if stream is not None:   # its length known, so http.client sends it as it comes, not chunked
+        data = stream
+        headers = dict(headers, **{"Content-Type": stream.ctype, "Content-Length": str(stream.length)})
+    elif body is not None:
         data = json.dumps(body).encode()
         headers = dict(headers, **{"Content-Type": "application/json"})
     bases = base if isinstance(base, list) else [base]
@@ -202,7 +208,7 @@ def _send(base, headers, ctx, method, path, body, read, timeout=None, probe=Fals
             return e.code, read_capped(e).decode(errors="replace"), False
         except (urllib.error.URLError, OSError) as e:
             bad = not_verified(b, ctx, e)
-            if last:
+            if last or (stream is not None and stream.begun):
                 if bad:
                     raise CertNotVerified(bad) from None
                 raise
@@ -216,13 +222,40 @@ def rest(base, headers, unwrap, ctx, method, path, body, timeout=None):
     gateway.max_response_mib raises ResponseTooLarge (read_capped), an error answer's body too; one that isn't text
     raises NotText."""
     status, raw, _ = _send(base, dict(headers, Accept="application/json"), ctx, method, path, body, _text, timeout)
+    return status, _answer(status, raw, unwrap)
+
+
+def _answer(status, raw, unwrap):
+    """An answer's text as rest() gives it: JSON where it is (unwrap: its data), else the text."""
     try:
         out = json.loads(raw) if raw else None
         if unwrap and isinstance(out, dict) and "data" in out and status < 400:
             out = out["data"]
     except json.JSONDecodeError:
         out = raw
-    return status, out
+    return out
+
+
+UPLOAD_TIMEOUT = 300   # s, each wait on the device, not the whole file: it may check or copy a big one before it answers
+
+
+def upload(base, headers, unwrap, ctx, method, path, stream):
+    """rest()'s call with stream (an uploads.Stream) as its body: (status, answer). uploads.UploadStopped when the file
+    didn't come whole from the client, or the device's connection failed once the body had begun: the device may have
+    it, or part of it."""
+    try:
+        status, raw, _ = _send(base, dict(headers, Accept="application/json"), ctx, method, path, stream, _text,
+                               UPLOAD_TIMEOUT, True)
+    except (OSError, http.client.HTTPException) as e:
+        if not stream.begun:
+            raise
+        size, why = stream.upload.size, getattr(e, "reason", None) or type(e).__name__
+        raise uploads.UploadStopped(
+            f"the device's connection failed ({why}) after {stream.sent} of {size} bytes: it may have received "
+            f"{'the file' if stream.sent == size else 'part of the file'}, so check before you send it again. A device "
+            "that refuses a call early (its path, its key's permissions, the size) can look like this too",
+            stream.sent) from None
+    return status, _answer(status, raw, unwrap)
 
 
 DOWNLOAD_TIMEOUT = 120   # s, each wait on the device, not the whole file: Proxmox VE can take a while to open a backup

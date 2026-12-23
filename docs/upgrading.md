@@ -13,6 +13,23 @@ what changed in every version since yours, so you can skip versions. For each on
 It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
 `--config` is never changed: you only get the warnings.
 
+## From 0.8.0 to 0.9.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml` unless you have a rule with `files: raw`.
+
+- **A rule with `files: raw` now refuses JSON and form content types** in `--upload-type`, such as `application/json`,
+  because it can't check what's in them. `install.sh` names the targets this affects. Other types still go, and so does
+  any type with `writes: open` or your admin key. If your agent needs one of them, use another rule
+  ([uploads](design.md#uploads-sending-a-file)): for JSON, one with `body:`; for a form with a file, one with its file
+  fields in `files:` and its text fields in `body:`.
+- **Home Assistant's `render_template`**, sent with `ws`, now gives the text, where it gave `null`. A template that fails
+  is now an error.
+- **If you read the log with a script:** when a `writes:` rule allows a write with a query string, the log and the
+  Slack post now name its parameters, never their values. Where both had `?…`, the log now has `?purge_…`, for example,
+  and Slack `?purge=…`.
+
+**Going back to 0.8.0:** there's nothing to take out of `labgate.yaml` first.
+
 ## From 0.7.0 to 0.8.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.

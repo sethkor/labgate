@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 import yaml
 from labgate import __version__, config
+from labgate.writes import RAW
 
 
 class ByHandError(Exception):
@@ -111,11 +112,19 @@ def open_sends_files(targets):
     return [f"`writes: open` now also allows sending files: {', '.join(names)}"] if names else []
 
 
+def raw_refuses_parameters(targets):
+    """0.9.0, tell. A files: raw rule refuses the content types a device reads parameters from."""
+    names = [name for name, t in targets.items()
+             if t.writes not in (None, "open") and any(r.files == RAW for r in t.writes.rules)]
+    return [f"rules with `files: raw` now refuse JSON and form content types: {', '.join(names)}"] if names else []
+
+
 # (version, kind, function), oldest first. convert: f(root node, lines) -> [(first line, last line, what it is)] to
 # comment out, or ByHandError where a line holds something else too. tell: f({name: config.Target}) -> [what to say].
 STEPS = (
     ("0.7.0", "convert", ignored_before_0_7),
     ("0.8.0", "tell", open_sends_files),
+    ("0.9.0", "tell", raw_refuses_parameters),
 )
 
 

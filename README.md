@@ -49,6 +49,27 @@ A compromised agent can still make the calls its role allows (that's the point),
 can't make calls outside its role, and can't write without you seeing it. The details, and what labgate does
 *not* protect against: [docs/threat-model.md](docs/threat-model.md).
 
+## Use it from Claude Desktop, Claude Code or another MCP client
+
+Any agent with a shell can use the gateway with plain `ssh gw …`. For one without a shell, or to allow and refuse
+calls tool by tool, labgate comes with an **MCP server** that runs on the agent's machine, never on the gateway:
+
+```mermaid
+flowchart LR
+  C[Claude Desktop, Claude Code<br/>or another MCP client] -- "MCP over stdio" --> M[labgate-mcp<br/>on the same machine,<br/>holds no keys]
+  M -- "ssh, with your own key" --> G[labgate gateway<br/>holds the device keys]
+  G -- "HTTPS, allowed calls only" --> D[Your devices]
+```
+
+- **The tools come from your gateway:** it offers only what your key's role may run, so there's no list to maintain.
+- **Reads and writes are separate tools:** let the agent read freely and have your client ask you before each write.
+- **Nothing new to trust with a secret:** it holds no credentials and opens no port, and the gateway still checks
+  every call.
+- **One Python file**, standard library only (Python 3.11 or later).
+
+For Claude Code there's also a [plugin](plugin/), which adds a skill that teaches Claude how to use the gateway.
+Once your gateway is [installed](#install), set up either one with [mcp/README.md](mcp/README.md).
+
 ## Install
 
 On Proxmox VE, the guided installer, `labgate-install.sh`, does it all: it makes a small Debian container on a node,
@@ -281,6 +302,8 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 
 - [Threat model](docs/threat-model.md): what labgate protects, from whom, and what it doesn't
 - [Design](docs/design.md): roles, the forced command, audit and Slack, secrets backends, plugins
+- [MCP server and Claude Code plugin](mcp/README.md): labgate's tools in Claude Desktop, Claude Code and other MCP
+  clients, with reads and writes as separate tools
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't
 - [Names and certificates](docs/names-and-certificates.md): internal names, a private CA, and publicly-trusted device
   certificates from a registered domain without publishing addresses or making devices reachable
@@ -307,7 +330,8 @@ Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Debian 12 and 13 as the gateway (CI installs it on both, as root, twice), with Debian's own python3 and
 python3-yaml. The test suite runs the device modules against local HTTPS stubs, never a real device, and fuzzes the
-`labgate.yaml` loader and the `writes:` rule matching with generated input (Debian's python3-hypothesis). If you run it
+`labgate.yaml` loader and the `writes:` rule matching with generated input (Debian's python3-hypothesis). The MCP server's
+tests use a stand-in `ssh` that never connects. If you run labgate
 against a device or setup the docs don't name yet, an issue or a discussion saying whether it worked helps others.
 
 ## AI assistance

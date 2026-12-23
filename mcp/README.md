@@ -62,7 +62,7 @@ Logs go to stderr.
 As a plugin (MCP server, the `labgate-api` skill, a prompt for the host alias):
 
 ```bash
-claude --plugin-dir ./plugin      # from a checkout; a marketplace entry comes with the first release
+claude --plugin-dir ./plugin      # from a checkout or an unpacked release
 ```
 
 Or just the server:

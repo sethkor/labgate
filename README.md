@@ -7,7 +7,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 A small, auditable gateway that lets an AI agent work on your homelab's devices without ever holding their
-credentials.
+credentials, over plain SSH or through the included [MCP
+server](#use-it-from-claude-desktop-claude-code-or-another-mcp-client) for Claude Desktop, Claude Code and other
+MCP clients.
 
 The agent runs `ssh gw <target> <METHOD> <path>`. The gateway (`labgate-api`) checks the call against the caller's
 role, announces writes in Slack (the first of each 5-minute window before it's made, the rest in a summary when
@@ -330,9 +332,9 @@ Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Debian 12 and 13 as the gateway (CI installs it on both, as root, twice), with Debian's own python3 and
 python3-yaml. The test suite runs the device modules against local HTTPS stubs, never a real device, and fuzzes the
-`labgate.yaml` loader and the `writes:` rule matching with generated input (Debian's python3-hypothesis). The MCP server's
-tests use a stand-in `ssh` that never connects. If you run labgate
-against a device or setup the docs don't name yet, an issue or a discussion saying whether it worked helps others.
+`labgate.yaml` loader and the `writes:` rule matching with generated input (Debian's python3-hypothesis). The MCP
+server's tests use a stand-in `ssh` that never connects. If you run labgate against a device or setup the docs don't
+name yet, an issue or a discussion saying whether it worked helps others.
 
 ## AI assistance
 

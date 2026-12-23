@@ -13,12 +13,12 @@
     "mcp",
     "mcp-server",
     "model-context-protocol",
+    "protect",
     "proxmox",
     "pve",
     "ssh",
     "udm",
     "udm-pro",
-    "unifi",
-    "unifi-protect"
+    "unifi"
   ]
 }

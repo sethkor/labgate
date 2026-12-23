@@ -17,6 +17,7 @@ from labgate import common, gateway, uploads
 # run that uses it warns on stderr. A plugin role that reads no secrets.env always verifies (the daily certificate
 # check says first when a certificate stops verifying).
 VERIFIED = ssl.create_default_context()
+VERIFIED.minimum_version = ssl.TLSVersion.TLSv1_2   # Python's default already, spelled out, as in each context below
 _INSECURE_WARNED = set()
 
 
@@ -28,6 +29,7 @@ def tls(env, dev):
     """dev's context: verified, knowing its override's name for the error; with <DEV>_TLS_INSECURE=1, a context
     with no chain or name check (encrypted only)."""
     ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.hl_override = f"{dev}_TLS_INSECURE"
     ctx.hl_insecure = env.get(ctx.hl_override) == "1"
     if ctx.hl_insecure:
@@ -87,6 +89,7 @@ def pinned_tls(pin, name=None, port=None):
     name and port (the target's, as its URL has them) are for the messages only. No <DEV>_TLS_INSECURE override
     applies (hl_insecure stays False)."""
     ctx = PinnedContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     ctx.hl_pin, ctx.hl_name, ctx.hl_port, ctx.hl_insecure = pin or "", name, port, False

@@ -27,8 +27,8 @@ class ReaderGone(Exception):
 
 class Socket:
     """A connection to url (https://…, its path the feed's), upgraded. ctx: the target's TLS context (a pinned one
-    checks its pin before anything is sent); headers: the credential's. deadline (time.monotonic()'s) bounds every read from
-    then on, whatever keeps arriving: TimeoutError past it. None: 30 s for each wait on the device. reader: a file
+    checks its pin before anything is sent); headers: the credential's. deadline (time.monotonic()'s) bounds every read
+    from then on, whatever keeps arriving: TimeoutError past it. None: 30 s for each wait on the device. reader: a file
     descriptor this run writes to, watched during every read once it's set (ReaderGone)."""
 
     def __init__(self, url, ctx, headers=None, deadline=None):

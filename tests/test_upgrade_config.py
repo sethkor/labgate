@@ -115,7 +115,7 @@ class To07(Case):
 
 
 class Steps(Case):
-    """Which steps run, in which order, and 0.8.0's, which only tells."""
+    """Which steps run, in which order, and 0.8.0's and 0.9.0's, which only tell."""
 
     BOTH = (ACCESS + "    writes: open\n  proxmox-ve:\n    url: https://pve.home.arpa:8006\n    writes: open\n"
                      "  home-assistant:\n    url: https://ha.home.arpa:8123\n    writes:\n      rules: [PUT /x]\n")
@@ -137,6 +137,14 @@ class Steps(Case):
                 rc, out, err = self.run_on(self.BOTH, old, new)
                 self.assertEqual((rc, out), (0, self.BOTH), err)   # 0.7.0's lines may be there on purpose by now
                 self.assertEqual(err, self.FILES + "door, proxmox-ve (docs/upgrading.md)\n" if files else "")
+
+    def test_raw_rules_are_named_from_0_9(self):
+        rule = "    writes:\n      rules:\n        - {method: POST, path: /x, files: %s}\n"
+        text = HASS + rule % "raw" + "  proxmox-ve:\n    url: https://pve.home.arpa:8006\n" + rule % "[f]"
+        note = "note: rules with `files: raw` now refuse JSON and form content types: home-assistant (docs/upgrading.md)\n"
+        for old, new, want in (("0.8.0", "0.9.0", note), ("0.8.0", "0.8.1", ""), ("0.9.0", "0.10.0", "")):
+            with self.subTest(old=old, new=new):
+                self.assertEqual(self.run_on(text, old, new), (0, text, want))
 
     def test_nothing_open_says_nothing(self):
         _, out, err = self.converted(HASS, "0.7.0", "0.8.0")

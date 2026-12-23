@@ -302,7 +302,9 @@ class ToolGeneration(FakeSSH):
             for verb in target["verbs"]:
                 props = tools[f"gw_{target['name']}_{verb['name']}"]["inputSchema"]["properties"]
                 for p in verb["params"] + (doc["options"] if verb["jq"] else []):
-                    self.assertEqual("description" in props[p["name"]], "description" in p, p["name"])
+                    self.assertIn(p["name"], props)
+                    if "description" in p or p.get("encoding") == "stdin-json":
+                        self.assertTrue(props[p["name"]].get("description"), p["name"])
 
     def test_only_known_texts_are_shortened(self):
         doc = json.loads(FIXTURE.read_text())

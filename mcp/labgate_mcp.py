@@ -659,6 +659,8 @@ def _param_schema(p: Param, method_enum=None) -> dict:
         s["type"] = p.type
     if p.description:
         s["description"] = SHORT_TEXTS.get(p.description, p.description)
+    elif p.encoding == "stdin-json":
+        s["description"] = "JSON request body"  # the gateway's help publishes it without a description
     enum = method_enum if method_enum is not None else p.enum
     if enum is not None:
         s["enum"] = list(enum)

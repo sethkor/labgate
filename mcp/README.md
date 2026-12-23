@@ -25,7 +25,7 @@ flowchart LR
   first label of its host name, or `labgate` when that isn't 2 to 16 letters and digits starting with a
   letter), as `help --json` reports it. It isn't the SSH alias you pass to `--host`. The target part is the target's
   name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
-  Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_fetch_write`, 12): some clients and model
+  Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_listen_write`, 13): some clients and model
   APIs cap a tool name at 64 characters including the client's prefix, which is 29 for this plugin in Claude Code
   (`mcp__plugin_labgate_labgate__`). The adapter warns on stderr about any name over 35, and still offers it.
 - **Reads and writes are separate tools.** A REST `call` becomes `<gw>_<target>_call` (only what the gateway
@@ -273,6 +273,9 @@ With [several gateways](#several-gateways), all of this is for each one separate
   Reads of other targets don't wait, so a backup (up to ten minutes) holds only its own target's calls, other
   writes, and reads sent after one of those waiting writes to the same target. Two targets that are one device (a UniFi
   console's apps, for example) count as two.
+- **A `listen` takes its place for as long as it listens** (up to `gateway.max_listen_seconds`, 5 minutes by default):
+  a write to the same target sent after it waits until it ends, so an agent can't start listening and then switch
+  something on through the same target. A `listen_write` holds every other write too.
 - What's sent after `<gw>_refresh_tools` waits for it and gets the new tools, unless the refresh is cancelled.
 - **Cancelling** (`notifications/cancelled`) stops that call's ssh, or drops the call if it was still waiting its
   turn, and nothing more is sent for it. **A cancelled write may have been made all the same**: stopping ssh doesn't

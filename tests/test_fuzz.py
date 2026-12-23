@@ -56,6 +56,7 @@ def refuses_or_loads(test, text):
 # Every key name the loader knows, so structured input reaches the checks past the top level
 KNOWN_KEYS = sorted({"gateway", "notify", "secret_sources", "targets", "plugins", "name", "caller_role",
                      "secrets_file", "state_dir", "timezone", "certs", "hints", "max_response_mib",
+                     "max_listeners", "max_listen_seconds", "max_listen_events",
                      "max_download_mib", "downloads", "query", "max_writes_per_window", "check_hour", "min_days", "log", "log_unit", "client_ssh", "admin_ssh",
                      "slack", "webhook_file", "routine_webhook_file", "alerts_label", "routine_label",
                      "webhook_source", "command", "token", "token_env", "env", "env_prefix", "env_allow", "timeout",
@@ -241,6 +242,8 @@ def valid_configs(draw):
     if draw(st.booleans()):
         g["max_download_mib"] = want["max_download_mib"] = draw(st.integers(0, 99999))
     if draw(st.booleans()):
+        g["max_listeners"] = want["max_listeners"] = draw(st.integers(0, 20))
+    if draw(st.booleans()):
         g["hints"] = {"log": "journalctl -t " + draw(st.sampled_from(["{name}", "{id}", "{name}-{id}", "x"]))}
         want["log_hint"] = g["hints"]["log"]
     if g:
@@ -300,6 +303,7 @@ class ValidFilesLoad(unittest.TestCase):
                          want.get("max_writes_per_window", config.DEFAULTS["max_writes_per_window"]))
         self.assertEqual(cfg.max_response_mib, want.get("max_response_mib", config.DEFAULTS["max_response_mib"]))
         self.assertEqual(cfg.max_download_mib, want.get("max_download_mib", config.DEFAULTS["max_download_mib"]))
+        self.assertEqual(cfg.max_listeners, want.get("max_listeners", config.DEFAULTS["max_listeners"]))
         self.assertEqual(cfg.hints["log"], want.get("log_hint", config.DEFAULTS["hints"]["log"]))
         self.assertEqual(cfg.notify, want.get("notify"))
         self.assertEqual(cfg.notifier, "slack" if want.get("notify") else "none")

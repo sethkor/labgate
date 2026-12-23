@@ -64,7 +64,7 @@ ROLES = {gateway.CALLER_ROLE, "admin"}
 # Audit log: through labgate-ssh (gateway.restricted(): it sets HL_ and LABGATE_RESTRICTED) every call
 # and refusal is one journal line, identifier the instance's name (GW), facility auth:
 #   event=call|refused|setkey|delkey|unreported id=<gateway>-<boot>-<seq> from=<client> role=<role> [target= method=
-# path=] [reason=] [status=] [size= type=, a download's; file= size=, an upload's]
+# path=] [reason=] [status=] [size= type=, a download's; file= size=, an upload's] [events= seconds=, a listen's]
 # (unreported: a Slack post that should have gone out didn't; the id in a Slack post is its
 # journal line's id.) Never bodies, --jq filters, responses, query strings (but for the parameter names a writes: rule
 # lists: logged_path) or key values. The id's sequence numbers show gaps.
@@ -80,7 +80,8 @@ def _next_id():
 _LOGGED = False   # set once this run has written an audit line (see labgate.cli.run)
 
 
-def audit(event, target="", method="", path="", status="", reason="", size="", ctype="", fname=""):
+def audit(event, target="", method="", path="", status="", reason="", size="", ctype="", fname="", events="",
+          seconds=""):
     """Log one audit line through labgate-ssh; a no-op elsewhere. Returns the line's id ("" if none). Never raises."""
     global _LOGGED
     conn = os.environ.get("SSH_CONNECTION", "").split()
@@ -89,7 +90,7 @@ def audit(event, target="", method="", path="", status="", reason="", size="", c
                      enabled=bool(gateway.restricted()),
                      sink=gateway.audit_file())   # tests only; labgate-ssh removes it from the environment
     line_id = a(event, target=target, method=method, path=path, reason=reason, status=status,
-                size=size, ctype=ctype, fname=fname)
+                size=size, ctype=ctype, fname=fname, events=events, seconds=seconds)
     _LOGGED = _LOGGED or a.logged
     return line_id
 
@@ -255,6 +256,8 @@ def is_read(target, method, path, msg=None):
         return True   # a reads-only target (a plugin's): its verbs can't write
     if m == "WS" and t and t.ws_read:
         return t.ws_read(msg)
+    if m == "LISTEN" and t and t.listen:   # labgate.listen's message, its options taken out
+        return t.listen.read(msg)
     p = str(path).split("?", 1)[0]
     # encoded characters can hide a webhook or traversal from the checks below: never a read, but for a GET or HEAD
     # whose whole path is one of its target's read_encoded (Proxmox Backup Server's task IDs)
@@ -275,13 +278,15 @@ def check_write(target, method, path, body=None, msg=None):
     """Refuse a device write its target's writes: doesn't allow: absent is read-only, open
     takes any write, rules what they list (labgate.writes). Before credentials are read or anything sent; posted ⛔
     not-allowed. Reads (is_read), role admin (not limited) and a target writes: doesn't govern (a plugin's: Target.writes
-    None, its rules in allowed) pass; a run outside labgate-ssh is the caller role. method WS: msg is the WebSocket
-    message."""
+    None, its rules in allowed) pass; a run outside labgate-ssh is the caller role. method WS or LISTEN: msg is the
+    WebSocket message."""
     why = write_refusal(target, method, path, body, msg)
     if why:
         m = str(method).upper()
-        what = ("WS " + _clean(msg.get("type", "?") if isinstance(msg, dict) else "?") if m == "WS" else
+        what = (f"{m} " + _clean(msg.get("type", "?") if isinstance(msg, dict) else "?") if m in ("WS", "LISTEN") else
                 f"{m} {path_only(str(path))}")
+        if m == "LISTEN":
+            why += f". {TARGETS[target].listen.doc['instead']}"
         refuse("not-allowed", f"{gateway.PROG}: {target}: {what}: {why} (refused, nothing sent; "
                               f"{gateway.CONFIG_FILE}'s targets.{target}.writes)", target)
 
@@ -299,7 +304,7 @@ def write_refusal(target, method, path, body=None, msg=None):
         return None
     # a run outside labgate-ssh (on the gateway itself: a timer, a console) counts as the caller role, as git push does
     role = gateway.role("") if gateway.restricted() else gateway.CALLER_ROLE
-    if str(method).upper() == "WS":
+    if str(method).upper() in ("WS", "LISTEN"):   # a listen that writes is a WebSocket message: the ws: rules'
         return t.writes.ws_refusal(msg, role)
     return t.writes.refusal(str(method).upper(), str(path), body, role)
 
@@ -367,7 +372,7 @@ def announce_admin(target, method="", path=""):
 EXIT_USAGE, EXIT_REFUSED = 2, 3
 # The refusals that are usage (exit 2): labgate-ssh reads this set too (through the entry), with its own fallback
 USAGE_REASONS = frozenset({"usage", "bad-body", "bad-ws-message", "setkey-bad-name", "delkey-bad-name",
-                           "unparsable", "bad-jq", "bad-binary", "bad-upload"})
+                           "unparsable", "bad-jq", "bad-binary", "bad-upload", "bad-listen"})
 
 
 class Refused(SystemExit):

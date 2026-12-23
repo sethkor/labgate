@@ -7,7 +7,7 @@ call. Every import at the top: install.sh swaps lib/ under running calls.
 import json, os, re, signal, sys, syslog
 from urllib.parse import unquote
 
-from labgate import common, gateway
+from labgate import common, gateway, uploads
 
 # The registry (filled by labgate.cli at startup): every target this run knows, the core's then the plugins', and
 # the plugins loaded (labgate.plugins.Loaded). is_read, enabled_targets and the plugin refusals read them.
@@ -53,6 +53,7 @@ SECURITY_REFUSALS = {"setkey-not-admin", "delkey-not-admin", "setkey-reserved", 
                      "setup-not-local",   # init or allow from an SSH key: the gateway's own admin only
                      "write-budget",   # a caller's writes past gateway.max_writes_per_window
                      "bad-binary",   # --binary where it means nothing: exit 2 (cli.refuse_bad_binary)
+                     "bad-upload",   # an upload option that can't be used, or on a read: exit 2 (cli.upload_of)
                      "bad-jq"}   # a --jq filter naming a module, file or environment word: exit 2
 
 # The roles labgate-ssh may pass: the core's two (the caller role, agent by default, and admin), then the plugins'
@@ -62,7 +63,8 @@ ROLES = {gateway.CALLER_ROLE, "admin"}
 # Audit log: through labgate-ssh (gateway.restricted(): it sets HL_ and LABGATE_RESTRICTED) every call
 # and refusal is one journal line, identifier the instance's name (GW), facility auth:
 #   event=call|refused|setkey|delkey|unreported id=<gateway>-<boot>-<seq> from=<client> role=<role> [target= method=
-# path=] [reason=] [status=] [size= type=, a download's] (unreported: a Slack post that should have gone out didn't; the id in a Slack post is its
+# path=] [reason=] [status=] [size= type=, a download's; file= size=, an upload's]
+# (unreported: a Slack post that should have gone out didn't; the id in a Slack post is its
 # journal line's id.) Never bodies, --jq filters, responses, query strings or key values. The id's sequence numbers show
 # gaps.
 def _clean(v):
@@ -77,7 +79,7 @@ def _next_id():
 _LOGGED = False   # set once this run has written an audit line (see labgate.cli.run)
 
 
-def audit(event, target="", method="", path="", status="", reason="", size="", ctype=""):
+def audit(event, target="", method="", path="", status="", reason="", size="", ctype="", fname=""):
     """Log one audit line through labgate-ssh; a no-op elsewhere. Returns the line's id ("" if none). Never raises."""
     global _LOGGED
     conn = os.environ.get("SSH_CONNECTION", "").split()
@@ -86,7 +88,7 @@ def audit(event, target="", method="", path="", status="", reason="", size="", c
                      enabled=bool(gateway.restricted()),
                      sink=gateway.audit_file())   # tests only; labgate-ssh removes it from the environment
     line_id = a(event, target=target, method=method, path=path, reason=reason, status=status,
-                size=size, ctype=ctype)
+                size=size, ctype=ctype, fname=fname)
     _LOGGED = _LOGGED or a.logged
     return line_id
 
@@ -285,9 +287,13 @@ def check_write(target, method, path, body=None, msg=None):
 
 def write_refusal(target, method, path, body=None, msg=None):
     """check_write's verdict without refusing (labgate.help's classify too): None when the call may go as far
-    as writes: is concerned (a read, role admin, a target writes: doesn't govern, a write it allows), else why not."""
+    as writes: is concerned (a read, role admin, a target writes: doesn't govern, a write it allows), else why not.
+    Admin may send a file only to a target whose writes: is open or has a files: rule (then any file, anywhere on it),
+    so an upgrade opens no upload to a read-only target, as with downloads:."""
     t = TARGETS.get(target)
     admin = gateway.restricted() and gateway.role() == "admin"   # labgate-ssh's admin key only
+    if admin and t is not None and t.writes is not None and isinstance(body, uploads.Upload) and not t.writes.uploads:
+        return "the target takes no files, from the admin key too: its writes: isn't open and has no files: rule"
     if t is None or t.writes is None or admin or is_read(target, method, path, msg):
         return None
     # a run outside labgate-ssh (on the gateway itself: a timer, a console) counts as the caller role, as git push does
@@ -360,7 +366,7 @@ def announce_admin(target, method="", path=""):
 EXIT_USAGE, EXIT_REFUSED = 2, 3
 # The refusals that are usage (exit 2): labgate-ssh reads this set too (through the entry), with its own fallback
 USAGE_REASONS = frozenset({"usage", "bad-body", "bad-ws-message", "setkey-bad-name", "delkey-bad-name",
-                           "unparsable", "bad-jq", "bad-binary"})
+                           "unparsable", "bad-jq", "bad-binary", "bad-upload"})
 
 
 class Refused(SystemExit):

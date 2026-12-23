@@ -179,6 +179,7 @@ class Stub:
             do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = _handle
 
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.num_tickets = 0   # unread, they'd make a client that hangs up part-way reset the connection, its body lost here
         ctx.load_cert_chain(os.path.join(self._dir, "server.pem"), os.path.join(self._dir, "server.key"))
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True
@@ -284,7 +285,7 @@ class Gateway:
 
     def run(self, *args, role="agent", env=None, stub=None, binary=False, stdin=None, stdout=subprocess.PIPE):
         """(exit code, stdout, stderr, the audit lines) of hl run with args. binary: stdout as bytes (a --binary call's).
-        stdin: text for @-. stdout: where it goes instead of coming back (None then)."""
+        stdin: text for @-, or bytes (with binary). stdout: where it goes instead of coming back (None then)."""
         if os.path.exists(self.audit_file):
             os.unlink(self.audit_file)
         e = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.home, "HL_RESTRICTED": "1",
@@ -296,7 +297,7 @@ class Gateway:
         e = {k: v for k, v in e.items() if v is not None}   # env's None: left out (HL_ROLE=None, no role at all)
         p = subprocess.run([sys.executable, "-I", os.path.join(self.dir, "labgate-api"), *args], env=e,
                            stdout=stdout, stderr=subprocess.PIPE, text=not binary, timeout=60,
-                           input=stdin.encode() if binary and stdin is not None else stdin)
+                           input=stdin.encode() if binary and isinstance(stdin, str) else stdin)
         err = p.stderr.decode() if binary else p.stderr
         audit = open(self.audit_file).read() if os.path.exists(self.audit_file) else ""
         return p.returncode, p.stdout, err, audit

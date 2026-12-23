@@ -423,7 +423,8 @@ def suggest(t, seen, since, source):
                     "(renamed, or not this gateway's line)")
     if needs_body:
         head += ["# Writes seen that may send a body (POST, PUT, PATCH), not made rules: the journal doesn't record",
-                 "# bodies, and a rule without body: allows only the call without one. Each needs its body: keys:"]
+                 "# bodies, and a rule without body: allows only the call without one. Each needs its body: keys:",
+                 "# (a call that sent a file has size= and no type= in its journal line: its rule needs files:)"]
         head += needs_body
     if seen.ws:
         head += ["# WebSocket writes seen, not made rules: a ws rule with only the type allows every message of it",

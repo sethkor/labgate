@@ -3,6 +3,20 @@
 How to run an upgrade is in the [README](../README.md#upgrading-and-checking-a-release). This page is about your own
 `labgate.yaml`.
 
+## From 0.7.0 to 0.8.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
+
+- **`writes: open` now also allows sending files** to that device, from your agent and from your admin key. Rules allow
+  none until you add one with `files:`. If you'd rather your agent didn't send files, replace `open` with rules
+  ([uploads](design.md#uploads-sending-a-file)).
+- **If you wrote a plugin:** `--upload`, `--upload-type`, `--form-file` and `--form-field` are labgate's own options now,
+  so a plugin that adds one of those names is left out. On a target that takes its own words, such as an AWS gateway's,
+  put a word like that after `--`.
+
+**Going back to 0.7.0:** first take out every rule with `files:`, and `max_upload_mib`, if you used them. An older version
+refuses every call when it finds a line it doesn't know.
+
 ## From 0.6.0 or older to 0.7.0 or later
 
 **Run the new release's `install.sh`, and that's it.** Your agent may do what it could do before, and your keys and

@@ -49,10 +49,12 @@ setups are welcome, a UDR or Cloud Gateway most of all.
 ## What it can and can't do
 
 You ask your agent in plain words. The agent works out which calls to make, and labgate decides whether each one may go
-and makes it. labgate has no list of supported API calls: it can pass on almost any call the device's API has. Three
+and makes it. labgate has no list of supported API calls: it can pass on almost any call the device's API has. These
 things decide what works for you:
 
 - **Your `writes:` lines** in `labgate.yaml`: which changes the agent may make. Without them it can only look.
+- **`files:` in those lines:** which files it may send, such as an ISO image for Proxmox VE
+  ([how](docs/design.md#uploads-sending-a-file)). A rule without it never allows one.
 - **Your `downloads:` lines** there: which pictures and other files the agent may fetch. Without them, none.
 - **The key you gave labgate:** a device refuses what its key has no permission for.
 - **The kind of call:** a few kinds aren't built yet ([below](#what-it-cant-do-yet)).
@@ -193,13 +195,12 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 
 | You might ask | What happens today | Plan |
 |---|---|---|
-| *"Upload this ISO from my computer to Proxmox"*, or to send any other file | Not possible: labgate only sends JSON. Proxmox VE can fetch the file itself from a web address, which works today with a `writes:` line | [Uploads](https://github.com/sethkor/labgate/issues/107) |
 | *"Tell me the moment someone rings the doorbell"* or *"when the washing machine stops"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works where the device keeps a history: UniFi Access and Home Assistant do | [Live events](https://github.com/sethkor/labgate/issues/108) |
 | *"Open a console on this virtual machine"* (Proxmox VE or Backup Server) | Not possible: a console is a live connection | None yet |
 
 Four limits that are easy to trip over:
 
-- **Slow calls:** labgate stops waiting for a device after 30 seconds (a UniFi Network backup or a file gets longer). A
+- **Slow calls:** labgate stops waiting for a device after 30 seconds (a UniFi Network backup, or sending or fetching a file, gets longer). A
   change may still have been made, so have the agent check before it tries again.
 - **A `%` in a path:** even a call that only looks counts as a write if its path has a `%` in it, such as a Home
   Assistant history call with an encoded time (`T00%3A00`). Plain characters work (`T00:00`), and a `%` after the `?`
@@ -401,6 +402,9 @@ What's installed where: [docs/design.md](docs/design.md#whats-installed-where). 
 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
 you made it). It keeps your config, keys and secrets.
+
+**From 0.7.0 to 0.8.0:** nothing to change, but `writes: open` now also allows sending files
+([details](docs/upgrading.md#from-070-to-080)).
 
 **From 0.6.0 or older to 0.7.0 or later:** the same command is all it takes. Two kinds of line in `labgate.yaml` did
 nothing before and would start to matter: a `writes:` rule with a webhook in its path, and a `writes:` line for UniFi

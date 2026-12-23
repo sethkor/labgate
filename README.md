@@ -198,8 +198,9 @@ you save it."*
 `writes: open` allows everything. When you'd rather allow only what your agent needs, labgate can draft the rules from
 its log.
 
-**1. Run with `writes: open` for a few days** and use your agent as you normally would. Skip this for UniFi Access:
-`open` there can unlock your doors.
+**1. Run with `writes: open` for a few days** and use your agent as you normally would. While it's open, the agent
+can do anything its key allows. **Don't do this where that includes locks, an alarm or a garage door:** UniFi Access, or a
+Home Assistant that controls any. Write the rules by hand there, from [the device's examples](docs/devices.md).
 
 **2. Print the draft,** as root on the gateway, with your target's name:
 
@@ -207,8 +208,8 @@ its log.
 labgate-api allow suggest home-assistant --since "7 days ago"
 ```
 
-It only prints: your `labgate.yaml` stays as it is. The lines starting with `#` are notes (shortened here). If the agent turned on a
-light and deleted an old sensor, the parts that matter look like this:
+It only prints: your `labgate.yaml` stays as it is. The lines starting with `#` are notes (shortened here). If the agent
+turned on a light and deleted an old sensor, the parts that matter look like this:
 
 ```text
 # Writes seen that may send a body (POST, PUT, PATCH), not made rules: […] Each needs its body: keys:
@@ -237,8 +238,8 @@ targets:
 That allows the one light. `'light\.[a-z0-9_]+'` would allow any light.
 
 **4. Put them in `/etc/labgate/labgate.yaml`** in place of `writes: open`, leaving out any you don't want. There's
-nothing to restart. Then run `ssh gw check` from your computer: a mistake in the file stops every
-call, and the message names the line.
+nothing to restart. Then run `ssh gw check` from your computer: a mistake in the file stops every call, and the message
+names the line.
 
 - **Read each rule before you use it.** The draft allows what the agent did, whether or not you wanted it to.
 - Anything you didn't list is refused from then on. If the agent needs it later, add a rule.

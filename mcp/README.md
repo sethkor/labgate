@@ -206,8 +206,9 @@ For an agent that must never write, give its key a role that can't.
   `ssh … failed (exit 255)`: send a read again; for a write, read the current state first.
 - **Writes run one at a time, in the order they were sent.** A write and a read of the same target keep their order
   too: a read sent after a write waits for it and shows its result, and a write waits for the reads sent before it.
-  Reads of other targets don't wait, so a backup (up to ten minutes) holds only its own target's calls and other
-  writes. Two targets that are one device (a UniFi console's apps, for example) count as two.
+  Reads of other targets don't wait, so a backup (up to ten minutes) holds only its own target's calls, other
+  writes, and reads sent after one of those waiting writes to the same target. Two targets that are one device (a UniFi
+  console's apps, for example) count as two.
 - What's sent after `<gw>_refresh_tools` waits for it and gets the new tools, unless the refresh is cancelled.
 - **Cancelling** (`notifications/cancelled`) stops that call's ssh, or drops the call if it was still waiting its
   turn, and nothing more is sent for it. **A cancelled write may have been made all the same**: stopping ssh doesn't
@@ -218,8 +219,9 @@ For an agent that must never write, give its key a role that can't.
   known.
 - **When the client leaves:** closing the adapter's input alone doesn't stop anything, since a script may pipe its
   requests and close; everything asked is answered, then the adapter exits. When its output is closed too, or it gets
-  a `SIGTERM`, it exits at once: running reads are stopped, waiting calls are never sent, and a write that's running is
-  left to finish on its own, with its answer lost.
+  a `SIGTERM`, it exits at once: running reads are stopped, waiting calls are never sent, and a write that's running isn't
+  killed, but its answer is lost. It can still be cut short, if its request body wasn't all sent yet or the gateway
+  sends output before the end, so read the current state afterwards.
 
 ## Security notes
 

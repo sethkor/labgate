@@ -197,8 +197,8 @@ claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgat
 ```
 
 In a JSON config that's `"args": ["/path/to/labgate_mcp.py", "--host", "gw", "--host", "gw2"]`. One `--host` can also
-name them all, separated by commas or spaces: `--host gw,gw2`. That form and `=read-only` (below) need a release after
-v0.5.0.
+name them all, separated by commas or spaces: `--host gw,gw2`. That form and `=read-only` (below) need v0.6.0 or
+later.
 
 The Claude Code plugin takes them that way, in its one "Gateway SSH host (or several)" setting (up to v0.5.0 it takes a
 single gateway). A setting with one alias works as before:
@@ -241,8 +241,8 @@ may do. In the plugin it's the "Read-only" setting, off by default (`--config re
 `/plugin configure labgate@labgate` later). `--read-only false` is the same as leaving it out.
 
 That covers every gateway. **For one of [several](#several-gateways)**, put `=read-only` after its host instead, with no
-spaces (in a release after v0.5.0): `--host gw --host gw2=read-only`, or `gateway_host=gw,gw2=read-only` in the plugin. `gw` keeps its write tools
-and `gw2` has only its reads. `--read-only` still makes them all read-only, and `--read-only false` doesn't undo a
+spaces (since v0.6.0): `--host gw --host gw2=read-only`, or `gateway_host=gw,gw2=read-only` in the plugin. `gw` keeps
+its write tools and `gw2` has only its reads. `--read-only` still makes them all read-only, and `--read-only false` doesn't undo a
 gateway's own `=read-only`. Anything else after the `=` stops the server with an error.
 
 **It's a convenience on your machine, not the enforcement.** Whoever can change the adapter's options, or run `ssh`

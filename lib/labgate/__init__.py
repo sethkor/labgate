@@ -5,5 +5,5 @@ are at /etc/labgate/lib/, root 0644 in root 0755 directories, installed as one t
 whole, so no call imports half of one tree and half of the other. Stdlib, and PyYAML for labgate.config.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 PLUGIN_API = 1   # lib/plugins/<name>.py's register(api) contract; bumped on an incompatible change

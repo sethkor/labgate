@@ -13,6 +13,11 @@ what changed in every version since yours, so you can skip versions. For each on
 It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
 `--config` is never changed: you only get the warnings.
 
+**New features work straight after an upgrade**, with nothing to set, unless their notes below say otherwise. Your agent
+can only use them within what your file already allows: a target without a `writes:` line stays read-only. With
+`writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
+how to turn it off.
+
 ## From 0.10.0 to 0.11.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.

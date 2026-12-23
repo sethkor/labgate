@@ -15,8 +15,8 @@ flowchart LR
   and makes one tool per verb your key's role may run, except `interactive` ones (`setkey`, `delkey`: they need a
   terminal). Nothing to keep in sync; `<gw>_refresh_tools` re-reads it.
 - **Tool names start with the gateway's name**, `<gw>` here: `gateway.name` in its `labgate.yaml` (by default the
-  first label of its host name, or `labgate` when that isn't 2 to 16 letters and digits starting with a letter), as `help --json` reports it. It isn't the SSH alias you pass to
-  `--host`. The target part is the target's name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
+  first label of its host name, or `labgate` when that isn't 2 to 16 letters and digits starting with a letter), as
+  `help --json` reports it. It isn't the SSH alias you pass to `--host`. The target part is the target's name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
   Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_call_write`, 11): some clients and model
   APIs cap a tool name at 64 characters including the client's prefix, which is 29 for this plugin in Claude Code
   (`mcp__plugin_labgate_labgate__`). The adapter warns on stderr about any name over 35, and still offers it.
@@ -24,7 +24,8 @@ flowchart LR
   treats as a read by its published `reads` rules and guards, `readOnlyHint`) and `<gw>_<target>_call_write`
   (everything else, `destructiveHint`, offering only the target's `access.methods`). Allow the first, get asked for
   the second. A target your role may not write to (the default, until its `writes:` in `labgate.yaml` allows some) has
-  no `_write` tool. Unsure which a call is? `<gw>_classify` asks the gateway, which runs its own check and sends nothing.
+  no `_write` tool. Unsure which a call is? `<gw>_classify` asks the gateway, which runs its own check and sends
+  nothing.
 - **No credentials, no HTTP, no shell.** It holds nothing but the host alias. ssh gets an argv list; the call's words
   are joined with shlex quoting into ssh's one remote-command argument, which the gateway splits again (it runs no
   shell either). Options come first, then `--` (the gateway parses no option after it), then the positionals, so a
@@ -63,7 +64,8 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
 
 Options: `--host` (required: the alias or `user@host`), `--ssh` (path to ssh, default `ssh` on `PATH`),
 `--timeout` (seconds per call, default 60; a verb with a longer `timeout_s` of its own, such as a backup, gets that
-plus 30), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max` cuts at 20,000 characters).
+plus 30), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max`
+cuts at 20,000 characters).
 Logs go to stderr.
 
 ## Claude Code
@@ -139,7 +141,8 @@ Settings → Developer → Edit Config (`claude_desktop_config.json`):
 ```
 
 Desktop starts servers without your shell's `PATH`, so give full paths: `which python3` prints
-Python's (3.11 or later), and add `"--ssh", "/path/to/ssh"` to `args` if it can't find `ssh`. Restart Desktop; the tools appear under the server's name and Desktop asks before each call unless you
+Python's (3.11 or later), and add `"--ssh", "/path/to/ssh"` to `args` if it can't find `ssh`.
+Restart Desktop; the tools appear under the server's name and Desktop asks before each call unless you
 allow it.
 
 ## Security notes
@@ -152,7 +155,8 @@ allow it.
   gets in `help --json`, and its checks are a convenience: a modified adapter gains nothing the key couldn't do with
   plain `ssh`.
 - **Annotations are hints.** `readOnlyHint` is set only for calls the gateway's own rules treat as reads (it posts
-  nothing for them, unless your role is set to post every call); everything else is `destructiveHint`. Clients may use them for prompting, but set permissions
+  nothing for them, unless your role is set to post every call); everything else is `destructiveHint`.
+  Clients may use them for prompting, but set permissions
   per tool name as above.
 - **Arguments are checked before ssh runs:** unknown arguments, values outside the method list or path pattern
   (Python `re.fullmatch`, as the gateway matches), option values starting with `-`, control characters, and anything

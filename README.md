@@ -413,6 +413,8 @@ you made it). It keeps your config, keys and secrets.
 If you use Slack: Home Assistant's weather forecast, calendar events and to-do list calls, and four WebSocket messages
 that only look, now count as reads. They need no `writes:` line and are no longer posted, only logged.
 
+[Step by step, with examples](docs/upgrading.md).
+
 If a script of yours reads labgate's answers, check it when you upgrade from 0.4.0 or older: since 0.5.0 a `--jq`
 filter that fails exits 5 with its error on stderr (it used to exit 0 with the error in the answer), and the line that
 says an answer was cut short is on stderr too, not at the end of the answer.

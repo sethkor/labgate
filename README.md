@@ -61,7 +61,7 @@ things decide what works for you:
 | Device | It can look at | With `writes:` and a key that allows it, it can also |
 |---|---|---|
 | UniFi Network | Connected devices, access points and switches, networks, Wi-Fi, port forwards, firewall rules, logs, the list of backups | Change those settings, restart equipment, take a backup |
-| UniFi Protect | Cameras, sensors and lights: names, settings, whether they're connected | Change their settings |
+| UniFi Protect | Cameras, sensors and lights: names, settings, whether they're connected | Change their settings, move cameras that can turn, arm and disarm the alarm |
 | UniFi Access | Doors, readers, who opened which door and when; users and visitors if the token allows | Nothing yet |
 | Home Assistant | Every entity's state, areas, devices, automations | Turn things on and off, run scripts, edit automations |
 | Proxmox VE | Nodes, virtual machines, containers, storage, tasks, backup jobs | Start, stop, move and change guests |
@@ -103,13 +103,13 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 
 | You might ask | What happens today | Plan |
 |---|---|---|
-| *"Show me the driveway camera"* (UniFi Protect or Home Assistant), *"Get this file out of last night's backup"* (Proxmox), or any other picture, video or file | The call is made, but unless the file is plain text the answer fails with a `UnicodeDecodeError` | [Downloads](https://github.com/sethkor/labgate/issues/105) |
+| *"Show me the driveway camera"* (UniFi Protect or Home Assistant), *"Get this file out of last night's backup"* (Proxmox), or any other picture, video or file | Unless the file is plain text, the answer fails with a `UnicodeDecodeError`, or with `ResponseTooLarge` if it's over 32 MiB. Downloading a UniFi Network backup counts as a write, so without `writes:` it's refused | [Downloads](https://github.com/sethkor/labgate/issues/105) |
 | *"Unlock the front door"*, or any other change in UniFi Access | Refused, and not sent | [Access writes](https://github.com/sethkor/labgate/issues/106) |
 | *"Upload this ISO from my computer to Proxmox"*, or to send any other file | Not possible: labgate only sends JSON. Proxmox VE can fetch the file itself from a web address, which works today with a `writes:` line | [Uploads](https://github.com/sethkor/labgate/issues/107) |
-| *"Tell me the moment someone rings the doorbell"* or *"when the washing machine stops"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works | [Live events](https://github.com/sethkor/labgate/issues/108) |
+| *"Tell me the moment someone rings the doorbell"* or *"when the washing machine stops"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works where the device keeps a history: UniFi Access and Home Assistant do | [Live events](https://github.com/sethkor/labgate/issues/108) |
 | *"Open a console on this virtual machine"* (Proxmox VE or Backup Server) | Not possible: a console is a live connection | None yet |
 
-Three limits that are easy to trip over:
+Four limits that are easy to trip over:
 
 - **Slow calls:** labgate stops waiting for a device after 30 seconds (taking a UniFi Network backup gets longer). A
   change may still have been made, so have the agent check before it tries again.
@@ -117,6 +117,8 @@ Three limits that are easy to trip over:
   Assistant history call with an encoded time (`T00%3A00`). Plain characters work (`T00:00`), and a `%` after the `?`
   is fine. Otherwise a target without `writes:` refuses it, and only `writes: open` allows it; UniFi Access always
   refuses it. [Why, and the one exception](docs/design.md#the-read-allowlist).
+- **What the device's API leaves out:** UniFi Protect's has no list of past events or recordings, so *"What did the
+  cameras see last night?"* has no call behind it, with labgate or without.
 - **Some questions count as changes:** Home Assistant answers a few of them, such as *"What's the weather forecast?"*
   and *"What's on my to-do list?"*, through a service call, and labgate treats every service call as a write. Without a
   `writes:` line that allows it, it's refused ([planned change](https://github.com/sethkor/labgate/issues/111)).

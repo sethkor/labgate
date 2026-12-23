@@ -56,7 +56,7 @@ with stubhttp.Stub() as stub:
     U = stub.url
     stub.answer("POST", SENT, body={"data": "UPID:a:1"})
     for p in ("raw", "json", "two"):
-        stub.answer("POST", f"/api2/json/{p}", body={"data": p})
+        stub.answer("POST", f"/api2/json/{p}", body={"data": {"at": p}})
 
     def run(gw, *args, data=ISO, role="agent"):
         k = len(stub.requests)
@@ -73,7 +73,7 @@ with stubhttp.Stub() as stub:
     # --- what arrives ---
     r = run(gw, *FORM)
     ok = r[0] == 0 and len(r[4]) == 1
-    check("a form: sent once, the device's answer back", ok and r[1] == '"UPID:a:1"\n', r[:4])
+    check("a form: sent once, the device's answer back", ok and r[1] == "UPID:a:1\n", r[:4])
     check("... its fields and file byte for byte, the text field first",
           ok and form_of(r[4][0]) == [("content", None, None, b"iso"),
                                       ("filename", "my disk.iso", "application/octet-stream", ISO)])
@@ -86,7 +86,7 @@ with stubhttp.Stub() as stub:
                           rb'Content-Disposition: form-data; name="filename"; filename="my disk.iso"\r\n', r[4][0]["body"]))
     check("... a start line first, then the file's name and size in the result line",
           "status=start" in r[3] and re.search(rf"status=200 file=my_disk\.iso size={len(ISO)}\n", r[3]), r[3])
-    r = run(gw, "pve", "POST", "/raw", "--upload", str(len(ISO)), "--upload-type", "image/png", "--jq", ".")
+    r = run(gw, "pve", "POST", "/raw", "--upload", str(len(ISO)), "--upload-type", "image/png", "--jq", ".at")
     check("a raw body: the bytes alone, with the type given; --jq still works", r[0] == 0 and r[1] == '"raw"\n'
           and r[4][0]["body"] == ISO and r[4][0]["headers"]["content-type"] == "image/png", r[:4])
     check("... its audit line has the size, no name", f"status=200 size={len(ISO)}\n" in r[3], r[3])

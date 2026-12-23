@@ -224,7 +224,7 @@ class Rule:
             keys = self.body or frozenset()
             if self.files and self.files != RAW:
                 if keys & self.files:
-                    raise RuleError(f"{where}.files: {sorted(keys & self.files)[0]} is in body: too: name it in one of "
+                    raise RuleError(f"{where}.files: {min(keys & self.files)} is in body: too: name it in one of "
                                     "them")
                 keys |= self.files
             both = sorted(self.query & keys)

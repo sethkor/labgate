@@ -104,6 +104,7 @@ DEFAULTS = {
               "admin_ssh": "ssh -t {name}-admin"},
     "max_writes_per_window": 30,
     "max_response_mib": 32,
+    "max_download_mib": 1024,
     "alerts_label": "the alerts channel",
     "routine_label": "the routine channel",
     "webhook_source": "the installer's webhook file",
@@ -136,6 +137,7 @@ class Config:
         self.hints = dict(DEFAULTS["hints"])
         self.max_writes_per_window = DEFAULTS["max_writes_per_window"]
         self.max_response_mib = DEFAULTS["max_response_mib"]
+        self.max_download_mib = DEFAULTS["max_download_mib"]
         self.notify = None
         self.notifier = "none"
         self.alerts_label = DEFAULTS["alerts_label"]
@@ -170,13 +172,15 @@ class Target:
     """One targets.<name> entry: type, url (a string, or a list for a type that takes one; None: the target is off),
     site (unifi-network), cert_sha256 (unifi-access: its certificate's pin, lower-case hex; None when unset, and then
     every connection to it is refused), writes (None: read-only, the default; "open": any write; else a writes.Spec,
-    its presets looked up when the target's module makes it: labgate.writes.resolve), keys ({slot: secrets.env key},
+    its presets looked up when the target's module makes it: labgate.writes.resolve), downloads (None: no file may be
+    downloaded, the default; "open": any; else a writes.Spec whose rules are DownloadRules), keys ({slot: secrets.env key},
     the overrides only: key() works out the rest), line (for messages)."""
 
     def __init__(self, name, line):
         self.name, self.line = name, line
         self.type, self.url, self.site, self.writes, self.keys = name, None, None, None, {}
         self.cert_sha256 = None
+        self.downloads = None
 
     @property
     def urls(self):
@@ -267,7 +271,7 @@ def _matching(regex, what):
 def _int_range(lo, hi):
     def check(path, node, key):
         v = _scalar(path, node, key)
-        if not re.fullmatch(r"[0-9]{1,3}", v) or not lo <= int(v) <= hi:
+        if not re.fullmatch(rf"[0-9]{{1,{max(3, len(str(hi)))}}}", v) or not lo <= int(v) <= hi:
             raise _err(path, node, f"{key}: a whole number from {lo} to {hi}")
         return int(v)
     return check
@@ -453,7 +457,7 @@ def defaults(path, plugin_keys=None):
 def _gateway(cfg, path, node):
     g = _mapping(path, node, "gateway")
     _check_keys(path, g, {"name", "caller_role", "secrets_file", "state_dir", "timezone", "certs", "hints",
-                          "max_response_mib", "max_writes_per_window"}, "gateway")
+                          "max_download_mib", "max_response_mib", "max_writes_per_window"}, "gateway")
     v = lambda k: g[k][1]
     if "name" in g:
         cfg.name = _matching(GATEWAY_NAME, "a lower-case name, 2 to 16 letters and digits")(path, v("name"),
@@ -492,6 +496,8 @@ def _gateway(cfg, path, node):
                                                         "gateway.max_writes_per_window")
     if "max_response_mib" in g:   # http.rest stops reading a device's answer past this
         cfg.max_response_mib = _int_range(1, 999)(path, v("max_response_mib"), "gateway.max_response_mib")
+    if "max_download_mib" in g:   # http.download stops passing on a file past this, 0 no limit
+        cfg.max_download_mib = _int_range(0, 99999)(path, v("max_download_mib"), "gateway.max_download_mib")
 
 
 def _notify(cfg, path, node):
@@ -634,7 +640,7 @@ def _targets(cfg, path, node):
             raise _err(path, knode, f"{where}: no type: line, and {name!r} isn't a type's name "
                                     f"(known: {', '.join(TYPES)})")
         kind = TYPES[t.type]
-        _check_keys(path, e, {"type", "url", "writes", "keys"} | kind["keys"], where)
+        _check_keys(path, e, {"type", "url", "writes", "downloads", "keys"} | kind["keys"], where)
         if "url" in e:
             u = e["url"][1]
             if isinstance(u, yaml.SequenceNode):
@@ -663,6 +669,8 @@ def _targets(cfg, path, node):
                     path, sv, f"{where}.keys.{slot}")
         if "writes" in e:
             t.writes = _writes(path, e["writes"][1], f"{where}.writes", kind.get("ws", False))
+        if "downloads" in e:
+            t.downloads = _downloads(path, e["downloads"][1], f"{where}.downloads")
         for slot in kind["slots"]:
             k = t.key(slot)
             if k in RESERVED_KEYS or "SLACK" in k or k.endswith(("_URL", "_TLS_INSECURE")):
@@ -716,6 +724,28 @@ def _writes(path, node, where, ws):
                     spec.rules.append(writes.rule(_plain(path, item, f"{where}.rules"), line, f"{where}.rules"))
                 else:
                     spec.ws.append(writes.ws_rule(_plain(path, item, f"{where}.ws"), line, f"{where}.ws"))
+            except writes.RuleError as e:
+                raise ConfigError(f"{path}:{e.line or line}: {e}") from None
+    return spec
+
+
+def _downloads(path, node, where):
+    """targets.<name>.downloads: "open", or a writes.Spec of DownloadRules (rules:); no line at all is None (off). The
+    roles are checked when the target is made, as writes:'s are."""
+    if isinstance(node, yaml.ScalarNode) and node.value == "open":
+        return "open"
+    if not isinstance(node, yaml.MappingNode):
+        raise _err(path, node, f"{where}: open, or rules: lines (no downloads: line allows no download)")
+    entries = _mapping(path, node, where)
+    _check_keys(path, entries, {"rules"}, where)
+    spec = writes.Spec(line=node.start_mark.line + 1)
+    for _, n in entries.values():
+        if not isinstance(n, yaml.SequenceNode):
+            raise _err(path, n, f"{where}.rules: a list (- lines, or [a, b])")
+        for item in n.value:
+            line = item.start_mark.line + 1
+            try:
+                spec.rules.append(writes.download_rule(_plain(path, item, f"{where}.rules"), line, f"{where}.rules"))
             except writes.RuleError as e:
                 raise ConfigError(f"{path}:{e.line or line}: {e}") from None
     return spec

@@ -201,7 +201,8 @@ What each part does:
 - `TARGET`: where the device is (`base`), how to sign in (`auth`, from the key in secrets.env), how to check its
   certificate (`ctx`), what `check` calls (`probe`), which calls may go on (`allowed`: the reads in `READS`,
   every other read refused; writes go on to `writes:`), and `needs`: the target is off until its key is set.
-  `lib/labgate/targets/__init__.py`'s `Target` lists everything else a target can have (extra verbs, more reads).
+  `lib/labgate/targets/__init__.py`'s `Target` lists everything else a target can have (extra verbs, more reads,
+  `downloads` for `--binary`: a plugin's target returns no files unless it sets that).
 - `_access`: what `help --json` tells the agent it may read and write, so it matches `_allowed` and `writes:`.
 - `_url` and `_writes`: the checks for its two settings. A bad value stops every call and names the file and line,
   as a bad `labgate.yaml` does.

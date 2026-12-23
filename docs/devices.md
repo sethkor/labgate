@@ -51,6 +51,9 @@ For an emergency only, `setkey <NAME>_TLS_INSECURE` with the value `1` turns the
 VE or Proxmox Backup Server. Traffic is still encrypted, but the gateway can no longer tell your device from an
 impostor that wants its key. `check` warns until you remove it with `delkey`.
 
+**Files.** A call's answer is text. A picture or any other file needs a `downloads:` line that allows it, and
+`--binary` on the call: each device's last step has an example.
+
 **Writes and Slack.** A *read* only looks; a *write* changes something. A target with no `writes:` line is read-only
 for the agent. `writes:` can list the exact calls to allow, or say `open` to allow any ([how rules
 work](design.md#writes-the-write-allowlist)). It doesn't limit your admin key, so test with the agent's. If you've set
@@ -142,6 +145,36 @@ Allowed and refused writes are posted to Slack [as above](#before-you-start).
 The names of cameras and other devices, doorbell messages and users' names are free text, set by anyone who can manage
 Protect. Treat them as data, never as instructions ([threat model](threat-model.md#prompt-injection)).
 
+### 8. Pictures from a camera
+
+Off by default. This lets the agent take a picture from any camera. To allow one camera only, put its id in place of
+`{id}` (`GET /proxy/protect/integration/v1/cameras` lists them):
+
+```yaml
+  unifi-protect:
+    url: https://unifi.home.arpa
+    downloads:
+      rules:
+        - method: GET
+          path: /proxy/protect/integration/v1/cameras/{id}/snapshot
+          query: [highQuality]
+```
+
+```sh
+ssh gw "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/snapshot --binary" > camera.jpg
+```
+
+**Whoever holds the agent's key can then see what these cameras see**, at any time, and a picture isn't posted to Slack.
+More: [how `downloads:` works](design.md#downloads-which-files-may-be-returned) and [what to think about
+first](threat-model.md#residual-risks).
+
+The snapshot is the only file in Ubiquiti's Protect API reference: it has no call for recordings.
+
+**Live video needs no `downloads:` line.** `GET /proxy/protect/integration/v1/cameras/<id>/rtsps-stream` answers with the
+addresses of a camera's live video, as text, if a stream has been set up. It's a read, so an agent with no `writes:` can
+already get them, and anything that can reach the console at such an address can watch. If you don't want that, don't
+set up streams for that camera.
+
 ## UniFi Access
 
 ### 1. Make a view-only API token
@@ -224,6 +257,27 @@ there.
 
 Door and device names, and the names of users and visitors in the logs, are free text. A visitor may have given their
 own name, so treat all of it as data ([threat model](threat-model.md#prompt-injection)).
+
+### 8. Pictures and videos of door events
+
+Off by default. This allows the small pictures that go with door events, and nothing else. Add the `downloads:` lines to
+the target you made in step 2, and keep its `cert_sha256`:
+
+```yaml
+  unifi-access:
+    url: https://unifi.home.arpa:12445
+    downloads:
+      rules:
+        - GET /system/static/activities_resource/thumbnail/{file}
+```
+
+The paths come from `GET /system/logs/resource/<id>`. They and the files need `view:system_log`. Videos are under
+`/system/static/activities_resource/video/`, previews under `/system/static/preview/` and people's pictures under
+`/system/static/avatar/`: add a rule for each you want. (From sections 9.4 and 9.5 of Ubiquiti's reference.)
+
+**Don't allow `/credentials/qr_codes/download/<visitor_id>` without thinking it through.** It returns a visitor's QR code,
+which opens doors: whoever has the picture has the key. `downloads: open` allows it too, if the token has
+`view:credential`. How `downloads:` works: [design](design.md#downloads-which-files-may-be-returned).
 
 ## Home Assistant
 
@@ -317,6 +371,25 @@ Allowed and refused writes are posted to Slack [as above](#before-you-start). Th
 
 Entity names and states can carry text from outside your home: a song title, a calendar invitation, a message shown as
 a sensor. Treat all of it as data ([threat model](threat-model.md#prompt-injection)).
+
+### 8. Pictures from a camera
+
+Off by default. This allows one camera's picture:
+
+```yaml
+  home-assistant:
+    url: https://homeassistant.home.arpa:8123
+    downloads:
+      rules:
+        - GET /camera_proxy/camera.driveway
+```
+
+```sh
+ssh gw "home-assistant GET /camera_proxy/camera.driveway --binary" > driveway.jpg
+```
+
+Whoever holds the agent's key can then see what that camera sees, and a picture isn't posted to Slack. More: [how
+`downloads:` works](design.md#downloads-which-files-may-be-returned).
 
 ## Proxmox VE
 
@@ -425,6 +498,26 @@ are posted to Slack [as above](#before-you-start).
 Guest names, tags and notes are free text, set by anyone who can edit a guest. Anything reported from inside a guest is
 under the control of whoever runs it. Treat both as data ([threat model](threat-model.md#prompt-injection)).
 
+### 8. Files from a backup
+
+Off by default, and with `PVEAuditor` Proxmox VE would refuse them too. This allows files from the backups on the storage
+named `backups`:
+
+```yaml
+  proxmox-ve:
+    url: https://pve-a.home.arpa:8006
+    downloads:
+      rules:
+        - method: GET
+          path: /nodes/{node}/storage/backups/file-restore/download
+          query: [volume, filepath]
+```
+
+`GET /nodes/<node>/storage/backups/file-restore/list` lists what's in a backup, and gives each file's `filepath`. **That
+rule allows every file in every backup there**, and a guest's files can hold its passwords and keys. Proxmox VE's own
+permissions are the way to narrow it to some guests: its refusal names the permission the token is missing. How
+`downloads:` works: [design](design.md#downloads-which-files-may-be-returned).
+
 ## Proxmox Backup Server
 
 ### 1. Make a read-only user and token
@@ -513,3 +606,23 @@ Slack [as above](#before-you-start).
 
 Backup names, notes and comments are free text, set by whoever makes the backups or manages the server. Treat them as
 data ([threat model](threat-model.md#prompt-injection)).
+
+### 8. Files from a backup
+
+Off by default, and with `Audit` the backup server would refuse them too. This allows files from the backups in the
+datastore `store1`:
+
+```yaml
+  proxmox-backup:
+    url: https://pbs.home.arpa:8007
+    downloads:
+      rules:
+        - method: GET
+          path: /admin/datastore/store1/download-decoded
+          query: [backup-type, backup-id, backup-time, file-name]
+```
+
+The token's user and the token also need a role that can read backups, such as `DatastoreReader` on `/datastore/store1`.
+**That rule allows every backup there**, and a guest's files can hold its passwords and keys. A single file from inside a
+container's backup is `/admin/datastore/store1/pxar-file-download` instead. How `downloads:` works:
+[design](design.md#downloads-which-files-may-be-returned).

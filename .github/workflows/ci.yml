@@ -398,6 +398,26 @@ jobs:
           ./install.sh "${args[@]}" --config /tmp/home-secrets.yaml | tee /tmp/out
           grep -q "^labgate-install: $h/secrets.env kept" /tmp/out
           ./install.sh "${args[@]}" --config packaging/config/labgate.yaml.example
+      - name: Upgrades from 0.6.0 without a change by hand
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          args=(); if [ "$HOST" = shared ]; then args+=(--shared-host); fi
+          c=/etc/labgate/labgate.yaml v=/etc/labgate/lib/labgate/__init__.py
+          printf 'targets:\n  home-assistant:\n    url: https://ha.home.arpa\n    writes:\n      rules:\n        - PUT /x\n        - POST /webhook/{id}\n' > "$c"
+          cp "$c" /tmp/old.yaml
+          sed -i 's/^__version__ = .*/__version__ = "0.6.0"/' "$v"
+          ./install.sh "${args[@]}" | tee /tmp/up
+          grep -q "^labgate-install: $c: the lines above did nothing before" /tmp/up
+          cmp /tmp/old.yaml "$c.before-0.7.0"
+          grep -q '^        # 0.7.0: - POST /webhook/{id}$' "$c"
+          grep -q '^        - PUT /x$' "$c"
+          test "$(stat -c '%a %U:%G' "$c")" = "644 root:root"
+          if grep -q '"0.6.0"' "$v"; then echo "the old code is still there" >&2; exit 1; fi
+          # Again, now from the new version: nothing to do
+          ./install.sh "${args[@]}" | tee /tmp/again
+          if grep -q '^labgate-install: wrote' /tmp/again; then echo "the rerun changed something" >&2; exit 1; fi
+          ./install.sh "${args[@]}" --config packaging/config/labgate.yaml.example
       - name: Refuses a Proxmox VE host
         run: |
           mkdir /etc/pve

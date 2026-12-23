@@ -88,6 +88,7 @@ The AWS and GitHub gateways have fixed lists of their own: [docs/aws.md](docs/aw
 **These change something,** so each needs a `writes:` line that allows it ([how to write
 one](docs/design.md#writes-the-write-allowlist)) and a key with the permission:
 
+- UniFi Network: *"Restart the downstairs Wi-Fi access point."* ([how](#example-restart-one-access-point))
 - UniFi Network: *"Give the printer a fixed IP address."*
 - UniFi Protect: *"Rename the camera called G5 Bullet to Driveway."*
 - Home Assistant: *"Turn off all the lights downstairs."*
@@ -96,6 +97,31 @@ one](docs/design.md#writes-the-write-allowlist)) and a key with the permission:
 - Proxmox Backup Server: *"Start a verify job on the main datastore."*
 
 If something is refused, ask the agent why: labgate's answer says whether it was the gateway or the device.
+
+### Example: restart one access point
+
+A `writes:` rule can be as narrow as you like. This one lets the agent restart a single access point and change nothing
+else on your network:
+
+```yaml
+targets:
+  unifi-network:
+    url: https://unifi.home.arpa
+    writes:
+      rules:
+        - method: POST
+          path: /proxy/network/integration/v1/sites/{site}/devices/{device}/actions
+          match: {device: 11111111-2222-3333-4444-555555555555}
+          body: [action]
+          values: {action: RESTART}
+```
+
+Replace the `device` ID with your access point's: ask your agent *"What's the ID of the downstairs access point?"*, which
+only looks. Leave the `match:` line out to allow restarting any UniFi device, the router included. Then ask: *"Restart the
+downstairs Wi-Fi access point, and tell me when it's back online."*
+
+Wi-Fi from that access point drops while it restarts. If your agent's own computer is connected through it, the agent may
+lose the gateway for a few minutes too.
 
 ### Example: create an automation
 

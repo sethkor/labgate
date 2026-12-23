@@ -454,7 +454,7 @@ class Writes:
 
     def named_query(self, method, path, body, role):
         """The query parameter names an allowed write's audit line and post may show: those of a call a rule allows, so
-        each is one the rule lists in query:. None with open, or for a call no rule allows: there the names are the
+        each is one the rule lists in query:. Empty with open, or for a call no rule allows: there the names are the
         caller's own text."""
         if self.open or self.refusal(method, path, body, role) is not None:
             return []

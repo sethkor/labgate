@@ -210,8 +210,12 @@ The check runs before anything is sent, and before any secret-source read. To wr
 actually does, run with `open` for a while, then run `labgate-api allow suggest <target> --since <when>` on the
 gateway. It reads the journal and prints rules that allow exactly the writes it saw. Calls with a body (`POST`,
 `PUT`, `PATCH`) and Home Assistant WebSocket writes are printed commented out, because the journal doesn't record
-bodies, so a person has to finish them. With `open` the journal doesn't name a call's query parameters either, so a
-write that had some is only listed in a comment, for you to write its rule with `query:`.
+bodies, so a person has to finish them.
+
+Query parameters are the exception to "exactly". With `open` the journal doesn't name them, so a write that had some is
+only listed in a comment, for you to write its rule with `query:`. For a write that a rule allowed, the journal has the
+names but not the values, so the printed rule lists them in `query:`. It then takes any value for them, and the call
+without them.
 
 ### Uploads: sending a file
 

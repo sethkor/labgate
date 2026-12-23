@@ -396,7 +396,7 @@ def answer(args, names, who=None, jq=None, binary=False):
         policy.refuse("usage", f"{gateway.PROG}: classify takes a REST method ({', '.join(METHODS)}); a WebSocket "
                                "message's read types are help --json's read_when")
     m = method.upper() if re.fullmatch(r"[A-Za-z]{1,10}", method) else "?"
-    logged = policy.path_only(path if path.startswith("/") else "/" + path)   # as a call's: no query, no webhook id
+    logged = policy.path_only(path if path.startswith("/") else "/" + path)   # never a query's names, nor a webhook id
     policy.announce_admin("classify", m, logged)
     out = classify(names, target, method, path, binary)
     policy.audit("call", target="classify", method=m, path=logged,

@@ -228,7 +228,7 @@ check("suggest pve: the DELETEs seen, one rule each, sorted; another role's with
     '- {method: DELETE, path: "/nodes/pve-1/qemu/110", query: ["destroy_x", "purge"]}'], (rc, out, err))
 check("suggest pve: query: names in a rule still to finish, and said to take any value",
       '#   - {method: PUT, path: "/nodes/pve-1/qemu/111/config", query: ["digest"], body: [<key>, …]}' in out
-      and "takes any value for those parameters" in out, out)
+      and "# The exception is a rule with query:" in out, out)
 check("suggest pve: another ? in a path is no rule", "/nodes/pve-1/qemu/112?purge: not a query string" in out, out)
 check("suggest pve: a POST is commented out, needing body: keys (the journal has no bodies)",
       '#   - {method: POST, path: "/nodes/pve-1/qemu/101/status/start", body: [<key>, …]}' in out

@@ -396,6 +396,7 @@ def _roles_part(roles):
 def suggest(t, seen, since, source):
     """(the writes: block's text, [(method, path, body, roles)]: each write a printed rule must allow). A rule is
     printed only where it allows exactly the call seen: a DELETE (no body), a command's call (its body exactly).
+    The exception, said in the header: a query: rule takes any value for the logged names, and the call without them.
     A POST, PUT or PATCH may have sent a body the journal doesn't record, and a one-line rule allows only the call
     without one, so those are printed commented out, needing body: keys, as is a ws write (only its type is logged);
     what can't be a rule at all is said in comments."""
@@ -445,8 +446,9 @@ def suggest(t, seen, since, source):
             "# rule before you use it. Paste under targets." + t.name + ": in place of its writes: line. Each rule",
             "# allows exactly the call seen (a DELETE without a body, a command's call with its body), with an exact",
             "# path (no {name}): widen one by hand only where you mean to."]
-    if any("?" in path for _, path, _, _ in checks):
-        head.append("# A rule with query: takes any value for those parameters: the journal has only their names.")
+    if any("query: [" in r for r in rules + needs_body):
+        head += ["# The exception is a rule with query:. The journal has only the parameters' names, so the rule takes",
+                 "# any value for them, and the call without them."]
     if seen.admin:
         head.append(f"# {seen.admin} admin call(s) left out: admin isn't limited by writes:")
     for role, n in sorted(seen.roles.items()):

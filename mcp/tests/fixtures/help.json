@@ -19,6 +19,7 @@
       "1": "HTTP 400 or more (stderr: HTTP <status>), or the device couldn't be reached",
       "2": "usage",
       "3": "refused by the gateway, nothing sent (journal event=refused)",
+      "5": "the call was made, but --jq failed on its answer (stderr says why): don't repeat a write",
       "255": "ssh itself failed, not the gateway"
     }
   },

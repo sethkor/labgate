@@ -149,7 +149,9 @@ is a write, because such a download can be a backup that contains the console's 
 query are reads (Home Assistant's template render, some UniFi report queries), and so is a short list of Home
 Assistant WebSocket message types. Everything else is a write, including:
 
-- any path with `%`, because encoding could hide the checks below;
+- any path with `%`, because encoding could hide the checks below. The one exception is a `GET` or `HEAD` of a Proxmox
+  Backup Server task, its `/log` or its `/status`: a task's id can hold an escaped character (`%5Cx3a` for a `:`), so
+  a path that matches a task's exact pattern, with no other encoding in it, is a read;
 - any non-GET path with `..` or `//`;
 - any path with a `webhook` segment, whatever the method;
 - unknown WebSocket message types and unknown methods.
@@ -212,6 +214,7 @@ with a worked example, in [extending.md](extending.md).
 - **Output:** `--jq` filters on the gateway, so the agent's context stays small: jq runs as the gateway user,
   sandboxed (no modules, files or environment; 10 s, 128 MB, 32 MB of output: see [residual
   risks](threat-model.md#residual-risks)). `--max` caps the size (default 20,000 characters, `0` for none). A
+  failed filter's error, and the line saying an answer was cut, go to stderr, never into the answer. A
   device's answer over `gateway.max_response_mib` (default 32) is refused unread (`ResponseTooLarge`).
 - **Certificates:** once a day the gateway's timer verifies every endpoint it can reach. It posts while any has fewer
   than 14 days left or doesn't verify, and posts once more when they're all OK again. An endpoint it can't reach
@@ -235,7 +238,8 @@ It promises:
   `interactive`).
 - **How to call it:** the argument prefix, shell-style quoting, `--` to end the options, the token for a body on
   stdin, and the exit codes: **0** done, **1** HTTP 400 or more, an unreachable device or a few configuration errors,
-  **2** usage, **3** refused by the gateway with nothing sent (255 is ssh's own).
+  **2** usage, **3** refused by the gateway with nothing sent, **5** the call was made but its `--jq` filter failed, so
+  don't repeat a write (255 is ssh's own).
 - **What it never contains:** URLs, host names, key names or values. It sends nothing to any device and uses no credential.
 - **Stability:** a gateway adds fields a version-1 client doesn't know only by raising `version`, and a client
   refuses any version but 1.

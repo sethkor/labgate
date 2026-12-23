@@ -181,7 +181,8 @@ client, or anything else that ends in the same forced command.
    first in each 5-minute window is announced on its own, and the window's summary lists the rest by call (A1). A
    caller's burst is capped by its write budget (`gateway.max_writes_per_window`).
 5. **Anything unusual is never a quiet read.** Unknown methods, unknown WebSocket message types, encoded characters
-   (`%`) in any path, `..` or `//` in a non-GET path, and any path with a `webhook` segment (a Home Assistant
+   (`%`) in any path (except a read of a Proxmox Backup Server task, whose id can hold one: the path must match a
+   task's exact pattern), `..` or `//` in a non-GET path, and any path with a `webhook` segment (a Home Assistant
    webhook can run an automation on a GET) are posted as writes or refused. A new read is added to the allowlist with a test,
    never guessed.
 6. **`classify` asks the gateway rather than the model.** `classify <target> <METHOD> <path>` returns the gateway's
@@ -276,9 +277,9 @@ credentials. The second is up to the agent platform, not the gateway.
   before anything is read or sent: exit 2, and posted as a security refusal (a word inside a string counts too).
   jq then runs with only `HOME` in its environment, an empty temporary directory that is also its working directory
   and its only `-L`, for at most 10 seconds, 128 MB of address space (`RLIMIT_AS`) and 32 MB of output
-  (`RLIMIT_FSIZE`); past a limit it's killed and the answer says which. The call itself was made by then, so a
-  write it carried still happened. The filter is still the client's code running on the gateway, inside those
-  limits.
+  (`RLIMIT_FSIZE`); past a limit it's killed and stderr says which (exit 5, as for any
+  filter that fails). The call itself was made by then, so a write it carried still happened. The filter is still the
+  client's code running on the gateway, inside those limits.
 - **Device answers are capped, not streamed.** An answer over `gateway.max_response_mib` (default 32, 1 to 999) is
   refused unread past that size (`ResponseTooLarge`), Home Assistant's WebSocket (`hass ws`) included. The request
   was sent, so a write it carried still happened. An answer under the cap is read whole before `--jq` and `--max`.

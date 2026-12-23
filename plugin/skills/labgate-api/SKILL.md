@@ -29,7 +29,8 @@ gateway's own name (its `gateway.name`), not the SSH host alias, and `<target>` 
 
 Only the tools your key's role may run exist. A tool refused **before sending** failed the adapter's own check
 (wrong method for a read tool, a bad path): fix the arguments or use the `_write` tool. A **gateway exit 1** is
-the device's HTTP error; **refused by the gateway (exit 3)** means this role may not make that call. The gateway's
+the device's HTTP error; **refused by the gateway (exit 3)** means this role may not make that call. **Exit 5** means
+the call was made but its `jq` filter failed: fix the filter, and don't repeat a write. The gateway's
 decision is final, so don't look for a way round it.
 
 **Shell fallback** (a client with Bash but no MCP): `ssh <gateway> <target> <METHOD> <path> [@-] [--jq FILTER] [--max N]`.

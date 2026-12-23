@@ -1,6 +1,6 @@
 ---
 name: labgate-api
-description: Read or change devices behind a labgate API gateway (UniFi controller/UDM, UniFi Protect/UNVR, Home Assistant, Proxmox VE, Proxmox Backup Server) through its MCP tools or `ssh <gateway> …`. Use this instead of a browser or the devices' web UIs, and instead of asking for device API keys.
+description: Read or change devices behind a labgate API gateway (UniFi controller/UDM, UniFi Protect/UNVR, UniFi Access (read-only), Home Assistant, Proxmox VE, Proxmox Backup Server) through its MCP tools or `ssh <gateway> …`. Use this instead of a browser or the devices' web UIs, and instead of asking for device API keys.
 ---
 
 # Devices through the labgate gateway
@@ -14,13 +14,13 @@ bypasses the gateway's audit log and announcements.
 **MCP tools (preferred).** This plugin's `labgate` server turns each tool into one `ssh <gateway> …` call with the
 user's own key. Tool names are `<gw>_<target>_<verb>`, generated from the gateway's `help --json`: `<gw>` is the
 gateway's own name (its `gateway.name`), not the SSH host alias, and `<target>` is a target's name in the gateway's
-`labgate.yaml`. The names below are the example config's (`unifi-network`, `unifi-protect`, `home-assistant`,
-`proxmox-ve`, `proxmox-backup`); the tools you have show this gateway's own:
+`labgate.yaml`. The names below are the example config's (`unifi-network`, `unifi-protect`, `unifi-access`,
+`home-assistant`, `proxmox-ve`, `proxmox-backup`); the tools you have show this gateway's own:
 
 | Tool | What |
 |---|---|
 | `<gw>_<target>_call` | REST call the gateway treats as a **read** (GET/HEAD, plus the few read-only POSTs it lists). Read-only |
-| `<gw>_<target>_call_write` | Any other REST call. **A change**: the gateway announces it before it acts |
+| `<gw>_<target>_call_write` | Any other REST call. **A change**. Missing when your role may not write to that target |
 | `<gw>_home-assistant_ws` / `<gw>_home-assistant_ws_write` | One Home Assistant WebSocket message: read-only types / anything else |
 | `<gw>_unifi-network_backups` / `<gw>_unifi-network_backup` | List the UDM's backups (read) / take an on-demand one (a change) |
 | `<gw>_check` | Which device credentials and certificates work |

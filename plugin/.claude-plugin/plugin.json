@@ -27,7 +27,7 @@
     "timeout": {
       "type": "number",
       "title": "Call timeout (seconds)",
-      "description": "Seconds to wait for one gateway call; a verb's own timeout (such as a backup's) is added to it",
+      "description": "Seconds to wait for one gateway call; a verb with its own timeout (such as a backup) gets at least that plus 30",
       "default": 60,
       "min": 5,
       "max": 3600

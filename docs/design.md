@@ -165,6 +165,10 @@ A new read is added with a test, never inferred, and only when it's certain to c
 configuration checks (`POST /config/core/check_config` and the WebSocket message `validate_config`) stay writes for that
 reason: either can install the packages an integration needs. A rule can allow them.
 
+A WebSocket call returns one answer and closes, so subscriptions don't work, except `render_template`: Home Assistant
+sends its text as an event, and labgate waits up to 30 seconds for the first one. A template that fails is an error with
+Home Assistant's reason.
+
 ### `writes:`, the write allowlist
 
 Each device target in `labgate.yaml` says what may be written:

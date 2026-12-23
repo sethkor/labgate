@@ -11,12 +11,20 @@ flowchart LR
   G -- "HTTPS + device key" --> D[Devices]
 ```
 
-- **Tools come from the gateway**: at startup it runs `ssh <gateway> help --json` (format `labgate-help`, version 1)
-  and makes one tool per verb your key's role may run, except `interactive` ones (`setkey`, `delkey`: they need a
-  terminal). Nothing to keep in sync; `<gw>_refresh_tools` re-reads it.
+- **Tools come from the gateway**: at startup, in the background, it runs `ssh <gateway> help --json` (format
+  `labgate-help`, version 1) and makes one tool per verb your key's role may run, except `interactive` ones
+  (`setkey`, `delkey`: they need a terminal). Nothing to keep in sync; `<gw>_refresh_tools` re-reads it.
+- **It starts without the gateway.** The client is answered at once. The first tool list waits up to 5 seconds for
+  the gateway's answer (normally well under a second), so a client that asks only once still gets the tools. If the
+  gateway is away, the list has just `labgate_refresh_tools`, and the adapter tries again after 15 seconds, then
+  after pauses that double up to 10 minutes: each try is an SSH login, and a gateway may shut out an address that
+  fails too often. When the tools arrive, clients that opened with `initialize` are told
+  (`notifications/tools/list_changed`); a `2026-07-28` client finds them when it lists again, which `ttlMs` puts at 5
+  seconds without tools and a minute with them. `labgate_refresh_tools` tries at once.
 - **Tool names start with the gateway's name**, `<gw>` here: `gateway.name` in its `labgate.yaml` (by default the
   first label of its host name, or `labgate` when that isn't 2 to 16 letters and digits starting with a
-  letter), as `help --json` reports it. It isn't the SSH alias you pass to `--host`. The target part is the target's name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
+  letter), as `help --json` reports it. It isn't the SSH alias you pass to `--host`. The target part is the target's
+  name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
   Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_call_write`, 11): some clients and model
   APIs cap a tool name at 64 characters including the client's prefix, which is 29 for this plugin in Claude Code
   (`mcp__plugin_labgate_labgate__`). The adapter warns on stderr about any name over 35, and still offers it.
@@ -169,7 +177,11 @@ allow it.
   the network can set. The adapter returns output as plain text content and never acts on it; the server's
   instructions tell the model the same. The defence against prompt injection is the gateway's allowlist and its
   write announcements, and your permission prompts on `_write` tools.
-- Calls run one at a time; a slow call (a backup waits up to ten minutes) holds the others.
+- Calls run one at a time, in the order they were sent; a slow call (a backup waits up to ten minutes) holds the
+  others. `ping` is answered meanwhile. When the client closes the adapter's input, what it had already asked is
+  still answered before the adapter exits.
+- **Cached tool lists stay with one user:** the results that carry cache hints say `cacheScope: private`, because the
+  tools depend on your key's role.
 
 ## Tests
 

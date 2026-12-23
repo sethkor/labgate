@@ -4,7 +4,8 @@
 It runs on the client, next to the agent. It holds no credentials: every call is an
 ordinary `ssh` with the user's own key, and the gateway's forced command decides what
 that key may do. Tools are generated from the gateway's `help --json` (format
-`labgate-help`, version 1), fetched at startup and on the refresh tool.
+`labgate-help`, version 1), fetched in the background at startup (and again, with growing
+pauses, until it works) and on the refresh tool.
 
 Design rules:
   * No shell. ssh gets an argv list; the one remote-command word is the call's words
@@ -23,13 +24,16 @@ legacy revisions 2025-11-25, 2025-06-18 and 2025-03-26 (dual-era server).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import queue
 import re
 import shlex
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -65,6 +69,22 @@ ROLE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 # An ssh destination as the user would type it: an alias from ~/.ssh/config, or user@host.
 HOST_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._@:%+-]{0,252}$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+# How long a tools/list waits for the first help fetch (normally well under a second), so a client that lists once and
+# never again still gets the tools, while one whose gateway is away isn't held up. After it, the list has only the
+# refresh tool and the real one is announced (legacy) or found when ttlMs runs out (modern).
+LIST_WAIT = 5.0
+# Pauses between help fetches until one works: 15 s, doubling to 10 minutes. Each try is an ssh login that may fail,
+# and sshd or a firewall can shut out an address that fails too often.
+RETRY_FIRST = 15.0
+RETRY_MAX = 600.0
+# Cache hints (MCP 2026-07-28): how long a client may keep a result. A tools/list costs no ssh, so its time is short:
+# it's also how a modern client finds out about a refresh. Shorter still while the gateway hasn't answered.
+TTL_DISCOVER_MS = 3_600_000
+TTL_TOOLS_MS = 60_000
+TTL_NO_TOOLS_MS = 5_000
+# The tools depend on this user's key and role, so no cache may share them between users.
+CACHE_SCOPE = "private"
 
 INSTRUCTIONS = (
     "Each tool runs one labgate gateway command over SSH with the user's own key. The gateway holds the "
@@ -530,6 +550,11 @@ def _message_param(verb: Verb) -> Param | None:
     return None
 
 
+def write_tool_name(t: Tool) -> str | None:
+    """The tool for what this read tool won't take, or None when the target has none (its write mode is none)."""
+    return f"{t.name}_write" if t.target is not None and t.target.access.write_mode != "none" else None
+
+
 def build_tools(doc: HelpDoc) -> list[Tool]:
     tools: list[Tool] = []
 
@@ -623,15 +648,16 @@ def tool_description(t: Tool) -> str:
     if t.target is not None:
         parts.insert(0, f"{t.target.title}:")
     if t.variant == "read":
+        write = write_tool_name(t)
+        other = f"Anything else: use {write}." if write else "Anything else is refused: no writes to this target."
         if v.read_when == "access":
             rules = "; ".join(
                 f"{'/'.join(r.methods)} {r.path.pattern}" + (f" (not segments {', '.join(r.deny_segments)})"
                                                             if r.deny_segments else "")
                 for r in t.target.access.reads)
-            parts.append(f"Read-only: only calls the gateway treats as reads ({rules}). "
-                         f"Anything else: use {t.name}_write.")
+            parts.append(f"Read-only: only calls the gateway treats as reads ({rules}). {other}")
         else:
-            parts.append(f"Read-only: only messages the gateway treats as reads. Anything else: use {t.name}_write.")
+            parts.append(f"Read-only: only messages the gateway treats as reads. {other}")
     elif t.variant == "write":
         mode = t.target.access.write_mode
         if mode == "allowlist":
@@ -760,12 +786,14 @@ def build_call(doc: HelpDoc, t: Tool, args: Any, default_timeout: int) -> Call:
         values[p.name] = _check_value(p, args[p.name], t.method_enum if p.name == "method" else None)
 
     v = t.verb
+    write = write_tool_name(t)
+    instead = f"use {write}" if write else "this role has no write tool for it"
     if t.variant in ("read", "write") and v.read_when == "access":
         method, path = values["method"].upper(), values["path"]
         access = t.target.access
         if t.variant == "read" and not is_read_call(access, method, path):
             hint = f" ({doc.gateway}_classify asks the gateway)" if has_classify(doc) else ""
-            raise ArgError(f"{method} {path} isn't a read for {t.target.name}; use {t.name}_write{hint}")
+            raise ArgError(f"{method} {path} isn't a read for {t.target.name}; {instead}{hint}")
         if t.variant == "write" and access.write_mode == "allowlist":
             rule = next((r for r in access.allow if rule_matches(r, access, method, path)), None)
             if rule is None:
@@ -780,7 +808,7 @@ def build_call(doc: HelpDoc, t: Tool, args: Any, default_timeout: int) -> Call:
     elif t.variant == "read" and isinstance(v.read_when, list):
         msg = values[_message_param(v).name]
         if not any(msgrule_matches(r, msg) for r in v.read_when):
-            raise ArgError(f"that message isn't a read for {t.target.name}; use {t.name}_write")
+            raise ArgError(f"that message isn't a read for {t.target.name}; {instead}")
 
     # argv_prefix + verb.argv + options (flag, then value; a boolean flag alone) + end_of_options + positionals
     words = list(doc.argv_prefix) + list(v.argv)
@@ -848,75 +876,157 @@ class Gateway:
         if not HOST_RE.fullmatch(host):
             raise SystemExit(f"{SERVER_NAME}: --host {host!r} isn't an ssh host alias or user@host")
         self.host, self.ssh, self.timeout, self.max_output = host, ssh, timeout, max_output
+        self.lock = threading.Lock()
+        self.procs: set[subprocess.Popen] = set()
+        self.stopped = False
 
     def argv(self, words: list[str]) -> list[str]:
         # -T: no terminal; BatchMode: never prompt on the MCP server's stdin; "--": host can't be an option.
         return [self.ssh, "-T", "-o", "BatchMode=yes", "--", self.host, remote_command(words)]
 
     def run(self, words: list[str], stdin: bytes | None = None, timeout: int | None = None) -> Result:
+        timeout = timeout or self.timeout
         try:
-            # The ssh client and host given at startup, no shell
-            proc = subprocess.run(  # noqa: S603
-                self.argv(words),
-                input=stdin if stdin is not None else b"",
-                capture_output=True,
-                timeout=timeout or self.timeout,
-                shell=False,
-                check=False,  # the exit code is mapped to a tool result below
-                env=os.environ.copy(),
-            )
-        except subprocess.TimeoutExpired:
-            return Result(None, "", "", f"no answer from {self.host} within {timeout or self.timeout} s")
+            with self.lock:  # so stop() sees every ssh: one is either in procs or not started
+                if self.stopped:
+                    return Result(None, "", "", "the server is stopping")
+                # The ssh client and host given at startup, no shell
+                proc = subprocess.Popen(  # noqa: S603
+                    self.argv(words),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    shell=False,
+                    env=os.environ.copy(),
+                )
+                self.procs.add(proc)
         except OSError as e:
             return Result(None, "", "", f"can't run {self.ssh}: {e.strerror or e}")
-        out = proc.stdout[: self.max_output].decode("utf-8", "replace")
-        if len(proc.stdout) > self.max_output:
+        with proc:  # closes the pipes and reaps ssh on every way out
+            try:
+                stdout, stderr = proc.communicate(stdin if stdin is not None else b"", timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                return Result(None, "", "", f"no answer from {self.host} within {timeout} s")
+            except BaseException:
+                proc.kill()
+                raise
+            finally:
+                with self.lock:
+                    self.procs.discard(proc)
+        out = stdout[: self.max_output].decode("utf-8", "replace")
+        if len(stdout) > self.max_output:
             out += f"\n[labgate-mcp: output cut at {self.max_output} bytes]"
-        err = proc.stderr[:20000].decode("utf-8", "replace")
+        err = stderr[:20000].decode("utf-8", "replace")
         return Result(proc.returncode, out, err)
+
+    def stop(self) -> None:
+        """Kill the ssh processes still running and start no more."""
+        with self.lock:
+            self.stopped = True
+            for proc in self.procs:
+                proc.kill()
 
 
 # --------------------------------------------------------------------------- the server
 
 
 class Server:
+    """Answers one client. serve() reads requests on its own thread and answers initialize, server/discover and ping
+    there, at once; tools/list and tools/call go to one worker thread, in the order they came. A third thread
+    fetches the gateway's help until it has it. Without serve(), handle_line answers everything itself."""
+
     def __init__(self, gw: Gateway, out=None):
         self.gw = gw
         self.out = out or sys.stdout
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()  # one line at a time on stdout
+        # doc, tools and help_error change together under this lock, and a tools/list is answered under it, so its
+        # answer can't come after the list_changed that replaces it
+        self.state = threading.Lock()
         self.doc: HelpDoc | None = None
         self.tools: dict[str, Tool] = {}
         self.help_error = ""
         self.legacy: str | None = None  # the negotiated legacy version once `initialize` was seen
+        self.legacy_listed = False  # a legacy client has a tool list, so it must hear of a new one
+        self.fetch_lock = threading.Lock()  # one help fetch at a time
+        self.fetches = 0
+        self.outcome: tuple[bool, str] = (False, "")
+        self.loader: threading.Thread | None = None
+        self.first_try = threading.Event()  # the first help fetch ended, well or badly
+        self.stopping = threading.Event()
+        self.work: queue.SimpleQueue[Callable[[], None] | None] | None = None
+        self.gone = False  # stdout is closed: nobody reads the answers
 
     # ----- help
 
     def refresh(self) -> str:
-        """Fetch help --json and rebuild the tools. Returns a summary; keeps the old tools on failure."""
+        """Fetch help --json and rebuild the tools. Returns a summary; keeps the old tools on failure (HelpError).
+        Called while another fetch is running, it waits for that one and shares its outcome."""
+        seen = self.fetches
+        with self.fetch_lock:
+            if self.fetches == seen:
+                try:
+                    self.outcome = (True, self._fetch())
+                except HelpError as e:
+                    with self.state:
+                        self.help_error = str(e)
+                    self.outcome = (False, str(e))
+                self.fetches += 1
+            ok, text = self.outcome
+        if not ok:
+            raise HelpError(text)
+        return text
+
+    def _fetch(self) -> str:
         res = self.gw.run(HELP_WORDS)
         if res.code != 0:
             why = res.note or (res.stderr.strip().splitlines() or [f"exit {res.code}"])[-1]
-            self.help_error = f"help --json from {self.gw.host} failed: {why[:300]}"
-            raise HelpError(self.help_error)
+            raise HelpError(f"help --json from {self.gw.host} failed: {why[:300]}")
         try:
             doc = parse_help(json.loads(res.stdout))
-            tools = build_tools(doc)
+            tools = {t.name: t for t in build_tools(doc)}
         except ValueError as e:
-            self.help_error = f"help --json from {self.gw.host} isn't JSON: {e}"
-            raise HelpError(self.help_error) from None
+            raise HelpError(f"help --json from {self.gw.host} isn't JSON: {e}") from None
         except HelpError as e:
-            self.help_error = f"help --json from {self.gw.host}: {e}"
-            raise HelpError(self.help_error) from None
-        old = sorted(self.tools)
-        self.doc, self.tools, self.help_error = doc, {t.name: t for t in tools}, ""
-        long = sorted(n for n in self.tools if len(n) > TOOL_NAME_BUDGET)
+            raise HelpError(f"help --json from {self.gw.host}: {e}") from None
+        long = sorted(n for n in tools if len(n) > TOOL_NAME_BUDGET)
         if long:
             log(f"warning: {len(long)} tool name(s) over {TOOL_NAME_BUDGET} characters, which a client's prefix can "
                 f"take past a 64-character limit some clients have (a shorter gateway or target name fixes it): "
                 f"{', '.join(long[:5])}{' …' if len(long) > 5 else ''}")
-        if old and old != sorted(self.tools) and self.legacy:
-            self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        with self.state:
+            old = sorted(self.tools)
+            self.doc, self.tools, self.help_error = doc, tools, ""
+            if self.legacy and (old or self.legacy_listed) and old != sorted(tools):
+                self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
         return f"{len(tools)} tools from gateway {doc.gateway} (labgate {doc.labgate}), role {doc.role}"
+
+    def load(self) -> None:
+        """The loader thread: fetch help until it works, by this thread or the refresh tool, or the server stops."""
+        delay = RETRY_FIRST
+        while True:
+            try:
+                log(self.refresh())
+            except HelpError as e:
+                if not self.stopping.is_set():
+                    log(f"{e}; serving only the refresh tool until it works (next try {delay:.0f} s from now, "
+                        "if still running)")
+            except Exception as e:  # noqa: BLE001 (a surprise in one help document mustn't end the retries)
+                log(f"internal error on help --json: {e!r}")
+            finally:
+                self.first_try.set()
+            if self.doc is not None or self.pause(delay) or self.doc is not None:
+                return
+            delay = min(delay * 2, RETRY_MAX)
+
+    def pause(self, seconds: float) -> bool:
+        """Wait before the next try. True: the server is stopping."""
+        return self.stopping.wait(seconds)
+
+    def wait_for_tools(self, seconds: float) -> None:
+        """Wait for the first help fetch to end, if it's still running."""
+        if self.loader is not None and self.doc is None:
+            self.first_try.wait(seconds)
 
     def refresh_tool(self) -> dict:
         return {
@@ -935,16 +1045,24 @@ class Server:
     def send(self, msg: dict) -> None:
         line = json.dumps(msg, separators=(",", ":"), ensure_ascii=False)
         with self.lock:
-            self.out.write(line + "\n")
-            self.out.flush()
+            if self.gone:
+                return
+            try:
+                self.out.write(line + "\n")
+                self.out.flush()
+            except BrokenPipeError:
+                self.gone = True
 
-    def result(self, rid, result: dict, modern: bool) -> None:
+    def result(self, rid, result: dict, modern: bool, ttl_ms: int | None = None) -> None:
+        """Send a result. ttl_ms: the cache hint a modern client needs on server/discover and tools/list."""
         result = dict(result)
         result.setdefault("resultType", "complete")
         if modern:
             meta = dict(result.get("_meta", {}))
             meta[META_SERVER] = {"name": SERVER_NAME, "version": SERVER_VERSION}
             result["_meta"] = meta
+            if ttl_ms is not None:
+                result["ttlMs"], result["cacheScope"] = ttl_ms, CACHE_SCOPE
         self.send({"jsonrpc": "2.0", "id": rid, "result": result})
 
     def error(self, rid, code: int, message: str, data=None) -> None:
@@ -985,11 +1103,21 @@ class Server:
         if not isinstance(params, dict):
             self.error(rid, INVALID_PARAMS, "params must be an object")
             return
+        self.guarded(rid, method, lambda: self.dispatch(rid, method, params))
+
+    def guarded(self, rid, method: str, answer: Callable[[], None]) -> None:
         try:
-            self.dispatch(rid, method, params)
+            answer()
         except Exception as e:  # noqa: BLE001 (one bad request must never kill the server)
             log(f"internal error on {method}: {e!r}")
             self.error(rid, INTERNAL_ERROR, "Internal error")
+
+    def later(self, rid, method: str, answer: Callable[[], None]) -> None:
+        """Answer on the worker thread, after what was asked before; at once when serve() isn't running."""
+        if self.work is None:
+            answer()
+        else:
+            self.work.put(lambda: self.guarded(rid, method, answer))
 
     def dispatch(self, rid, method: str, params: dict) -> None:
         if method == "initialize":
@@ -1015,15 +1143,21 @@ class Server:
                 "supportedVersions": MODERN_VERSIONS + LEGACY_VERSIONS,
                 "capabilities": {"tools": {"listChanged": False}},
                 "instructions": INSTRUCTIONS,
-            }, modern)
+            }, modern, TTL_DISCOVER_MS)
         if method == "tools/list":
             if params.get("cursor"):
                 return self.error(rid, INVALID_PARAMS, "unknown cursor")
-            tools = [tool_listing(t) for t in self.tools.values()] + [self.refresh_tool()]
-            return self.result(rid, {"tools": tools}, modern)
+            return self.later(rid, method, lambda: self.list_tools(rid, modern))
         if method == "tools/call":
-            return self.call(rid, params, modern)
+            return self.later(rid, method, lambda: self.call(rid, params, modern))
         return self.error(rid, METHOD_NOT_FOUND, f"Method not found: {method}")
+
+    def list_tools(self, rid, modern: bool) -> None:
+        self.wait_for_tools(LIST_WAIT)
+        with self.state:
+            tools = [tool_listing(t) for t in self.tools.values()] + [self.refresh_tool()]
+            self.legacy_listed = self.legacy_listed or not modern
+            self.result(rid, {"tools": tools}, modern, TTL_NO_TOOLS_MS if self.doc is None else TTL_TOOLS_MS)
 
     def initialize(self, rid, params: dict) -> None:
         asked = params.get("protocolVersion")
@@ -1042,23 +1176,32 @@ class Server:
         name = params.get("name")
         if not isinstance(name, str):
             return self.error(rid, INVALID_PARAMS, "tools/call needs a tool name")
-        if name == refresh_name(self.doc.gateway if self.doc else None):
+        first_name = refresh_name(None)  # stays good after the tools load: a client may still have only the first list
+        if name != first_name:
+            self.wait_for_tools(self.gw.timeout)
+        with self.state:
+            doc, tool, why = self.doc, self.tools.get(name), self.help_error
+        # Before the tools load, the gateway's name isn't known: take the refresh tool under any (a kept older list)
+        if name in (first_name, refresh_name(doc.gateway)) if doc else name.endswith("_refresh_tools"):
             try:
                 text = self.refresh()
             except HelpError as e:
                 return self.result(rid, tool_error(str(e)), modern)
             return self.result(rid, {"content": [{"type": "text", "text": text}], "isError": False}, modern)
-        tool = self.tools.get(name)
+        if doc is None:
+            return self.result(rid, tool_error(
+                f"nothing sent: the gateway's tools aren't loaded ({why or 'no answer yet'}). The server keeps trying; "
+                f"{first_name} tries now"), modern)
         if tool is None:
             return self.error(rid, INVALID_PARAMS, f"Unknown tool: {name}")
         try:
-            call = build_call(self.doc, tool, params.get("arguments"), self.gw.timeout)
+            call = build_call(doc, tool, params.get("arguments"), self.gw.timeout)
         except ArgError as e:
             return self.result(rid, tool_error(f"refused before sending: {e}"), modern)
         res = self.gw.run(call.words, call.stdin, call.timeout)
-        self.result(rid, self.map_result(res), modern)
+        self.result(rid, self.map_result(res, doc), modern)
 
-    def map_result(self, res: Result) -> dict:
+    def map_result(self, res: Result, doc: HelpDoc) -> dict:
         if res.code is None:
             return tool_error(res.note)
         content = []
@@ -1067,7 +1210,7 @@ class Server:
             if res.stderr.strip():
                 content.append({"type": "text", "text": "stderr: " + res.stderr.strip()})
             return {"content": content, "isError": False}
-        meaning = self.doc.exit.get(str(res.code)) if self.doc else None
+        meaning = doc.exit.get(str(res.code))
         if res.code == 255:
             head = f"ssh to {self.gw.host} failed (exit 255): check the key, the host alias and the network"
         elif res.code == 3:
@@ -1086,8 +1229,36 @@ class Server:
     # ----- loop
 
     def serve(self, stdin=None) -> None:
-        for line in stdin or sys.stdin:
-            self.handle_line(line)
+        """Answer until stdin ends, and then everything already asked: a script may pipe its requests and close."""
+        self.work = queue.SimpleQueue()
+        worker = threading.Thread(target=self.worker, args=(self.work,), name="calls", daemon=True)
+        self.loader = threading.Thread(target=self.load, name="help", daemon=True)
+        worker.start()
+        self.loader.start()
+        asked = False
+        try:
+            for line in stdin or sys.stdin:
+                asked = True
+                self.handle_line(line)
+                if self.gone:
+                    break
+            self.work.put(None)
+            worker.join()
+            if not asked:
+                # `labgate_mcp.py --host gw </dev/null`: the check in the README. Say what the gateway answered.
+                self.first_try.wait()
+        finally:
+            # Both threads end before Python shuts down. Bounded: a helper ssh started can hold its pipes open
+            self.stopping.set()
+            self.gw.stop()
+            self.work.put(None)
+            worker.join(5)
+            self.loader.join(5)
+
+    def worker(self, work: queue.SimpleQueue) -> None:
+        while (job := work.get()) is not None:
+            if not self.gone:  # nobody would see the answer: don't make the call
+                job()
 
 
 def tool_error(text: str) -> dict:
@@ -1106,13 +1277,13 @@ def main(argv: list[str] | None = None) -> int:
     if a.timeout <= 0 or a.max_output <= 0:
         ap.error("--timeout and --max-output must be positive")
     server = Server(Gateway(a.host, a.ssh, a.timeout, a.max_output))
-    try:
-        log(server.refresh())
-    except HelpError as e:
-        log(f"{e}; serving only the refresh tool until it works")
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     sys.stdout.reconfigure(encoding="utf-8")
     server.serve()
+    if server.gone:
+        # Python flushes stdout once more at exit: give it somewhere to go
+        with contextlib.suppress(OSError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 0
 
 

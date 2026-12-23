@@ -20,12 +20,12 @@ context stays small). No shell, no forwarding, no free-form access: every SSH ke
 
 | Device | Target type | Agent writes | Docs |
 |---|---|---|---|
-| UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | [In daily use](#in-daily-use) with a Dream Machine; UDR and Cloud Gateway not tried yet. Documented end to end (the [try](#try-it-in-10-minutes-docker-try-only) uses it) |
-| UniFi Protect | `unifi-protect` | Only those `writes:` allows | [In daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-protect) |
-| UniFi Access | `unifi-access` | None (read-only) | [In daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-access) |
-| Home Assistant | `home-assistant` | Only those `writes:` allows | [In daily use](#in-daily-use); [setup guide](docs/devices.md#home-assistant) |
-| Proxmox VE | `proxmox-ve` | Only those `writes:` allows | [In daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-ve) |
-| Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | [In daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-backup-server) |
+| UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | Device code [in daily use](#in-daily-use) with a Dream Machine; UDR and Cloud Gateway not tried yet. Documented end to end (the [try](#try-it-in-10-minutes-docker-try-only) uses it) |
+| UniFi Protect | `unifi-protect` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-protect) |
+| UniFi Access | `unifi-access` | None (read-only) | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-access) |
+| Home Assistant | `home-assistant` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#home-assistant) |
+| Proxmox VE | `proxmox-ve` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-ve) |
+| Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-backup-server) |
 | AWS, read-only (a gateway of its own) | the `aws` plugin | None (read-only) | [docs/aws.md](docs/aws.md); tested against a stand-in AWS CLI (see [In daily use](#in-daily-use)) |
 | GitHub, as a bot account (a gateway of its own) | the `gh` plugin | A few fixed writes: issues, comments, labels, its own pull requests | [docs/github.md](docs/github.md); tested against a stand-in GitHub API (see [In daily use](#in-daily-use)) |
 

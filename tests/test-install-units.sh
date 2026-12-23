@@ -349,7 +349,7 @@ if python3 -c 'import yaml' 2>/dev/null; then
     check ok "upgrade_config: from $v" upgrade "$v" "$hook"
     verdict "upgrade_config: from $v: left alone" same
   done
-  check ok "upgrade_config: nothing to change" upgrade 0.6.0 $'gateway: {secrets_file: /var/lib/labgate/s/secrets.env}'
+  check ok "upgrade_config: nothing to change" upgrade 0.6.0 "gateway: {secrets_file: $HOME_DIR/s/secrets.env}"
   verdict "upgrade_config: nothing to change: left alone" same
   printf 'targets:\n  unifi-access:\n    url: https://a.home.arpa\n    writes: open\n' > "$t/other.yaml"
   check ok "upgrade_config: --config" upgrade 0.6.0 "$hook" "$t/other.yaml"

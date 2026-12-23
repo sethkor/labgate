@@ -1,0 +1,514 @@
+# Setting up each device
+
+How to connect UniFi Protect, UniFi Access, Home Assistant, Proxmox VE and Proxmox Backup Server to a labgate gateway
+that's already [installed](../README.md#install). UniFi Network is covered in README's [Try it in 10
+minutes](../README.md#try-it-in-10-minutes-docker-try-only).
+
+- [Before you start](#before-you-start)
+- [UniFi Protect](#unifi-protect)
+- [UniFi Access](#unifi-access)
+- [Home Assistant](#home-assistant)
+- [Proxmox VE](#proxmox-ve)
+- [Proxmox Backup Server](#proxmox-backup-server)
+
+labgate's code for these five is tested against stubs (small stand-ins for the devices), not against other people's real
+ones: see [Tested with](../README.md#tested-with). The steps on the devices were checked against the documentation
+linked in each section in December 2026. Menu names may move between versions, so follow the vendor's page if a label
+differs.
+
+## Before you start
+
+**The steps are the same for every device:**
+
+1. Make a key on the device for labgate alone, with as little power as the device allows. A *key* or *token* is a
+   long password for programs. A key of its own can be revoked without touching anything else.
+2. Add the device to `/etc/labgate/labgate.yaml` on the gateway, as root. Each entry under `targets:` is a *target*:
+   one device the agent may call. The file is read at every call, so there's nothing to restart.
+3. Save the key on the gateway with `setkey`, from your [admin key](admin-keys.md). It asks for the value without
+   showing it.
+4. Run `check`, then make a first read.
+
+**Two lists that some gateways have.** The standard install has neither. If yours lists its targets (in
+`/etc/labgate/targets`, or `HL_TARGETS` in `secrets.env`), add the new one there too, or it's refused as "isn't enabled
+on this gateway". If it has `/etc/labgate/setkey-keys`, add the new key names there before you run `setkey`.
+
+**Names in the examples.** `gw` is the agent's SSH alias for the gateway and `gw-admin` is yours, as the installer
+prints them. Device names such as `pve-a.home.arpa` are examples: use your own. An IP address works too
+(`https://192.0.2.10:8006`), but a device's certificate usually doesn't name its address, so the certificate check
+below would fail.
+
+**Key names** come from the target's name: capitals, with `-` as `_`, then an ending for its type. If you name a target
+something else, its key names change too ([extending.md](extending.md#another-device-of-a-type-labgate-knows)).
+
+**Certificates (TLS).** A device proves who it is with a *certificate*. labgate checks on every call that the
+certificate was signed by an authority the gateway trusts, and that it carries the name in `url:`. If not, the call
+fails before the key is sent. Many devices arrive with a certificate that can't pass, so you may need to give yours a
+better one: [names and certificates](names-and-certificates.md) explains how. UniFi Access is the exception: its
+certificate is *pinned*, meaning labgate accepts one exact certificate that you name.
+
+For an emergency only, `setkey <NAME>_TLS_INSECURE` with the value `1` turns the check off for UniFi Protect, Proxmox
+VE or Proxmox Backup Server. Traffic is still encrypted, but the gateway can no longer tell your device from an
+impostor that wants its key. `check` warns until you remove it with `delkey`.
+
+**Writes and Slack.** A *read* only looks; a *write* changes something. A target with no `writes:` line is read-only
+for the agent. `writes:` can list the exact calls to allow, or say `open` to allow any ([how rules
+work](design.md#writes-the-write-allowlist)). It doesn't limit your admin key, so test with the agent's. If you've set
+up [Slack](slack.md#what-posts):
+
+- The first write in each 5-minute window is posted before it's sent. The rest are listed in a summary when the
+  window ends.
+- A write that `writes:` doesn't allow is refused, never sent, and the refusal is posted to the alerts channel.
+- `setkey` and `delkey` are posted too.
+- The agent's reads are never posted. They're in the gateway's journal (its system log).
+
+With `notify: none`, the default, nothing is posted.
+
+**Text you didn't write.** Answers can hold names and messages that other people chose, and an AI agent may mistake
+them for instructions. This is *prompt injection*. labgate doesn't filter it out; it limits what a misled agent can do
+([threat model](threat-model.md#prompt-injection)). Each section says where such text turns up.
+
+## UniFi Protect
+
+### 1. Make an API key
+
+1. Sign in to the console that runs Protect, at its local address, with an administrator account.
+2. Open Protect and go to **Integrations** (or open `https://unifi.home.arpa/protect/integrations/`).
+3. Enter a name, such as `labgate`, and select **Create New API Key** (some versions say **Create API Key**).
+4. Copy the key now: it's shown only once.
+
+From Ubiquiti's [Protect API reference](https://developer.ui.com/protect/) ("Obtaining an API Key"). The direct address
+and the need for an administrator are from [Home Assistant's UniFi Protect
+page](https://www.home-assistant.io/integrations/unifiprotect/). A personal key stops working if the UniFi account that
+made it is deleted.
+
+**Don't count on this key being limited to reads.** Ubiquiti's Protect API reference describes no read-only key, and
+the API can change camera settings. Treat it as a key that can write: labgate's `writes:` is what keeps the agent
+read-only.
+
+### 2. Add the target
+
+```yaml
+targets:
+  unifi-protect:
+    url: https://unifi.home.arpa
+```
+
+If Protect runs on the same console as UniFi Network, both targets have the same `url`. If it runs on a separate
+recorder, use that one's name.
+
+### 3. Save the key and check it
+
+```sh
+ssh -t gw-admin setkey UNIFI_PROTECT_API_KEY
+ssh gw check
+```
+
+`check` should print `unifi-protect ok`.
+
+### 4. First reads
+
+```sh
+ssh gw unifi-protect GET /proxy/protect/integration/v1/meta/info
+ssh gw "unifi-protect GET /proxy/protect/integration/v1/cameras --jq '.[]|{name,state}'"
+ssh gw "unifi-protect GET /proxy/protect/integration/v1/nvrs --jq '.name'"
+```
+
+The first gives Protect's version, the second each camera and whether it's connected, the third the recorder's name.
+
+### 5. Certificate
+
+The console's certificate must verify: signed by an authority the gateway trusts, for the name in `url:`. There is no
+pin for Protect. See [names and certificates](names-and-certificates.md).
+
+### 6. Writes
+
+None by default. This lets the agent rename a camera and change nothing else about it:
+
+```yaml
+  unifi-protect:
+    url: https://unifi.home.arpa
+    writes:
+      rules:
+        - method: PATCH
+          path: /proxy/protect/integration/v1/cameras/{id}
+          body: [name]
+```
+
+Allowed and refused writes are posted to Slack [as above](#before-you-start).
+
+### 7. Text other people can influence
+
+The names of cameras and other devices, doorbell messages and users' names are free text, set by anyone who can manage
+Protect. Treat them as data, never as instructions ([threat model](threat-model.md#prompt-injection)).
+
+## UniFi Access
+
+### 1. Make a view-only API token
+
+1. Sign in to the console that runs Access and open **Access → Settings → General → Advanced**.
+2. Under **API Token**, select **Create New**.
+3. Enter a name, such as `labgate`, and how long it's valid.
+4. For the permission scopes (what the token may do), pick only ones that view:
+   - `view:space`: doors and door groups. Needed, because `check` reads the doors.
+   - `view:device`: Access's hubs and readers. Optional.
+   - `view:system_log`: who opened which door, and when. Optional.
+5. Select **Create** and copy the token. It's shown only once.
+
+The screen may word the scopes differently: these are the names in Ubiquiti's [UniFi Access API
+reference](https://assets.identity.ui.com/unifi-access/api_reference.pdf) (PDF, section 1.1 and each call's
+"Permission Key").
+
+- **Pick no `edit:` scope.** `edit:space` can unlock doors. labgate refuses those calls anyway, but a view-only token
+  can't make them even if someone steals it.
+- **Leave out `view:webhook`.** What it reads includes each webhook's secret.
+- **Make the token in Access**, not on the console's own Integrations page. [Access rejects a key made
+  there](https://www.home-assistant.io/integrations/unifi_access/).
+
+### 2. Add the target
+
+Access's API has a port of its own, 12445, and its certificate is pinned. First read the certificate's *fingerprint*,
+a short code that identifies it, from a machine you trust on your own network:
+
+```sh
+openssl s_client -connect unifi.home.arpa:12445 -servername unifi.home.arpa </dev/null 2>/dev/null \
+  | openssl x509 -noout -fingerprint -sha256
+```
+
+(With an IP address, leave out `-servername` and the name after it.) Put the part after `=` in `cert_sha256`:
+
+```yaml
+targets:
+  unifi-access:
+    url: https://unifi.home.arpa:12445
+    cert_sha256: <64 hex digits>
+```
+
+Colons and capitals in it are fine.
+
+### 3. Save the token and check it
+
+```sh
+ssh -t gw-admin setkey UNIFI_ACCESS_TOKEN
+ssh gw check
+```
+
+`check` should print `unifi-access ok`. Until the token is saved the target is off, and `check` doesn't list it.
+
+### 4. First reads
+
+```sh
+ssh gw "unifi-access GET /doors --jq '.data[]|{name,door_lock_relay_status}'"
+ssh gw "unifi-access GET /devices"
+echo '{"topic":"door_openings"}' | ssh gw "unifi-access POST /system/logs?page_num=1&page_size=5 @-"
+```
+
+Paths start after `/api/v1/developer`, which labgate adds. The second needs `view:device` and the third
+`view:system_log`. The third is a `POST`, but it only fetches logs, so labgate counts it as a read. `@-` means "the
+call's data comes from standard input", here the `echo`.
+
+### 5. Certificate
+
+The pin replaces the usual check. Without `cert_sha256`, or if the certificate isn't that one, every Access call is
+refused, and no override skips it. If calls stop with "not the pinned certificate", find out why it changed before you
+change the pin. Reinstalling Access can be a reason. More: [why Access is
+pinned](names-and-certificates.md#why-it-matters-for-labgate).
+
+### 6. Writes
+
+None, ever. labgate sends Access only `GET`, `HEAD` and the log fetch above. `writes:` can't open more, and your admin
+key is held to the same limit. A refused call is posted to Slack's alerts channel, so an attempt to unlock a door shows
+there.
+
+### 7. Text other people can influence
+
+Door and device names, and the names of users and visitors in the logs, are free text. A visitor may have given their
+own name, so treat all of it as data ([threat model](threat-model.md#prompt-injection)).
+
+## Home Assistant
+
+### 1. Make a token from a user of its own
+
+A *long-lived access token* lets a program act as the user who made it. So make a user just for labgate:
+
+1. As an administrator, go to **Settings → People** and open the **Users** tab. Add a user, such as `labgate`, with a
+   strong password. Leave **Administrator** off. Turn **Local access only** on if the gateway is on your home network.
+   If you don't see a Users tab, add a person instead, turn on **Allow login** and leave **Administrator** off.
+2. Sign in to Home Assistant as that user (a private browser window is handy).
+3. Select the user's name at the bottom of the sidebar, open **Security**, and create a long-lived access token. Copy
+   it now: it can't be shown again.
+
+From Home Assistant's pages on [people and users](https://www.home-assistant.io/docs/configuration/user-configuration/),
+[authentication](https://www.home-assistant.io/docs/authentication/) and [its authentication
+API](https://contributors.home-assistant.io/core/internals/auth-api/), which says the token lasts 10 years. Delete it on
+the same Security page when you no longer need it.
+
+**What a non-admin user limits, and what it doesn't:**
+
+- It **can't** change Home Assistant's configuration or system settings, or manage users.
+- It **can** still see and control every entity (each light, lock, sensor and so on). Home Assistant's [permissions
+  page](https://contributors.home-assistant.io/core/internals/permissions/) says users and administrators control the
+  same ones.
+
+So **this token isn't limited to reads**: whoever holds it can turn things on or unlock a lock. labgate's `writes:` is
+what keeps the agent read-only. Some reads also need an administrator, such as `/error_log` and rendering a template
+(`POST /template`), so Home Assistant refuses them with this token. We suggest living without them.
+
+### 2. Add the target
+
+```yaml
+targets:
+  home-assistant:
+    url: https://homeassistant.home.arpa:8123
+```
+
+Use the port your Home Assistant listens on. From version 2026.8, Home Assistant Operating System's default is 80
+rather than 8123 ([HTTP settings](https://www.home-assistant.io/integrations/http/)). Without a port in `url:`,
+labgate uses 443. The address must start with `https://`: see [the certificate](#5-certificate-2).
+
+### 3. Save the token and check it
+
+```sh
+ssh -t gw-admin setkey HOME_ASSISTANT_TOKEN
+ssh gw check
+```
+
+`check` should print `home-assistant ok`.
+
+### 4. First reads
+
+```sh
+ssh gw home-assistant GET /
+ssh gw home-assistant GET /states/sun.sun
+ssh gw "home-assistant GET /states --jq '.[]|{entity_id,state}'"
+```
+
+Paths start after `/api`, which labgate adds. The first answers "API running.", the second is one entity, the third is
+all of them.
+
+### 5. Certificate
+
+Home Assistant must serve `https://` with a certificate that verifies, for the name in `url:`. There is no pin, and no
+override: `HOME_ASSISTANT_TLS_INSECURE` does nothing. If you open yours with `http://`, set up a certificate first. Its
+settings are under **Settings → System → Network**, in the HTTP server section ([Home Assistant's
+page](https://www.home-assistant.io/integrations/http/)). Where to get one: [names and
+certificates](names-and-certificates.md).
+
+### 6. Writes
+
+None by default. This lets the agent turn on one light and nothing else:
+
+```yaml
+  home-assistant:
+    url: https://homeassistant.home.arpa:8123
+    writes:
+      rules:
+        - method: POST
+          path: /services/light/turn_on
+          body: [entity_id]
+          values: {entity_id: 'light\.porch'}
+```
+
+Be careful with `open` here: with this token it would let the agent control every device in your home, locks included.
+Allowed and refused writes are posted to Slack [as above](#before-you-start). The post names the call
+(`/services/light/turn_on`), not the entity.
+
+### 7. Text other people can influence
+
+Entity names and states can carry text from outside your home: a song title, a calendar invitation, a message shown as
+a sensor. Treat all of it as data ([threat model](threat-model.md#prompt-injection)).
+
+## Proxmox VE
+
+### 1. Make a read-only user and token
+
+Run these as root on one node (in the web interface: select the node, then **Shell**). In a cluster, once is enough:
+
+```sh
+pveum user add labgate@pve --comment "labgate gateway"
+pveum acl modify / --users labgate@pve --roles PVEAuditor
+pveum user token add labgate@pve agent --privsep 1
+pveum acl modify / --tokens 'labgate@pve!agent' --roles PVEAuditor
+```
+
+1. The first line makes a user. It has no password, because only its token is used.
+2. The second gives the user the role `PVEAuditor`, which is read-only, on `/`, meaning everything.
+3. The third makes a token named `agent` and prints its secret. **Copy the secret now: it's shown only once.**
+4. The fourth gives the token the same role. Keep the single quotes: without them your shell may trip on the `!`.
+
+**Both the user and the token need the role.** `--privsep 1` (*privilege separation*) means the token gets nothing
+from its user automatically. It can do only what both are allowed. If you miss one, the token works but sees nothing.
+
+To see the result: `pveum user token permissions labgate@pve agent`. The web interface has the same steps under
+**Datacenter → Permissions**. From Proxmox's [User Management](https://pve.proxmox.com/pve-docs/chapter-pveum.html)
+chapter ("API Tokens" and "Limited API Token for Monitoring").
+
+This key **is** limited to reads by Proxmox VE itself, whatever `writes:` says.
+
+### 2. Add the target
+
+```yaml
+targets:
+  proxmox-ve:
+    url: [https://pve-a.home.arpa:8006, https://pve-b.home.arpa:8006]
+```
+
+List a cluster's nodes and labgate tries them in order until one can be reached. Any node answers for the whole
+cluster. For a single node, `url: https://pve-a.home.arpa:8006` is enough.
+
+### 3. Save the token and check it
+
+The token has two parts, so there are two keys:
+
+```sh
+ssh -t gw-admin setkey PROXMOX_VE_TOKEN_ID
+ssh -t gw-admin setkey PROXMOX_VE_TOKEN_SECRET
+ssh gw check
+```
+
+Type `labgate@pve!agent` when it asks for the first, without quotes, and paste the secret for the second.
+
+`check` should print `proxmox-ve ok`. That proves the token is accepted, not that it has its role: any valid token can
+read the version, which is what `check` asks for. The next step tests the role.
+
+### 4. First reads
+
+```sh
+ssh gw proxmox-ve GET /version
+ssh gw "proxmox-ve GET /cluster/resources --jq '.[]|{id,status}'"
+ssh gw "proxmox-ve GET /nodes --jq '.[]|{node,status}'"
+```
+
+Paths start after `/api2/json`, which labgate adds, and you get what's inside the answer's `data`. If the second
+doesn't list your guests (virtual machines and containers), one of the two `acl modify` lines is missing.
+
+### 5. Certificate
+
+Every node in `url:` needs a certificate that verifies, for its own name. There is no pin for Proxmox VE. Two ways:
+
+- **A public certificate.** Proxmox VE can get and renew one itself through ACME, the protocol Let's Encrypt uses. It
+  needs [a domain you've registered](names-and-certificates.md#the-registered-domain-approach).
+- **The cluster's own authority.** Each cluster signs its nodes' certificates itself. You can make the gateway trust
+  it: copy `/etc/pve/pve-root-ca.pem` from a node, then follow [a private CA](names-and-certificates.md#a-private-ca).
+  Read the warning there first, because the gateway would then trust that authority for every name.
+
+Both are in Proxmox's [certificate
+management](https://pve.proxmox.com/pve-docs/chapter-sysadmin.html#sysadmin_certificate_management) section.
+
+### 6. Writes
+
+None by default, and with `PVEAuditor` Proxmox VE would refuse them too. To open one, change both sides. This lets the
+agent start guest 101:
+
+```yaml
+  proxmox-ve:
+    url: https://pve-a.home.arpa:8006
+    writes:
+      rules:
+        - POST /nodes/{node}/qemu/101/status/start
+```
+
+and, on a node, gives the user and the token a role that may do it, on that guest only:
+
+```sh
+pveum role add LabgatePower --privs "VM.Audit VM.PowerMgmt"
+pveum acl modify /vms/101 --users labgate@pve --roles LabgatePower
+pveum acl modify /vms/101 --tokens 'labgate@pve!agent' --roles LabgatePower
+```
+
+A role on `/vms/101` replaces the one inherited from `/` there, which is why this one includes `VM.Audit` (seeing the
+guest). `VM.PowerMgmt` also covers stopping it, but labgate's rule allows only the start. Allowed and refused writes
+are posted to Slack [as above](#before-you-start).
+
+### 7. Text other people can influence
+
+Guest names, tags and notes are free text, set by anyone who can edit a guest. Anything reported from inside a guest is
+under the control of whoever runs it. Treat both as data ([threat model](threat-model.md#prompt-injection)).
+
+## Proxmox Backup Server
+
+### 1. Make a read-only user and token
+
+Run these as root on the backup server:
+
+```sh
+proxmox-backup-manager user create labgate@pbs --comment "labgate gateway"
+proxmox-backup-manager acl update / Audit --auth-id labgate@pbs
+proxmox-backup-manager user generate-token labgate@pbs agent
+proxmox-backup-manager acl update / Audit --auth-id 'labgate@pbs!agent'
+```
+
+1. The first line makes a user. It has no password, because only its token is used.
+2. The second gives the user the role `Audit` on `/`, meaning everything. It can see status and configuration but
+   change nothing.
+3. The third makes a token named `agent` and prints its `tokenid` and its secret, `value`. **Copy the secret now: it
+   can't be shown again.**
+4. The fourth gives the token the same role. Keep the single quotes, because of the `!`.
+
+**Both the user and the token need the role.** A new token has no permissions, and it can never do more than its user.
+To see the result: `proxmox-backup-manager user permissions 'labgate@pbs!agent' --path /`. The web interface has the
+same steps under **Configuration → Access Control**. From Proxmox Backup Server's [User
+Management](https://pbs.proxmox.com/docs/user-management.html) page.
+
+This key **is** limited to reads by the backup server itself. It can list backups, but not read the files in them.
+
+### 2. Add the target
+
+```yaml
+targets:
+  proxmox-backup:
+    url: https://pbs.home.arpa:8007
+```
+
+### 3. Save the token and check it
+
+```sh
+ssh -t gw-admin setkey PROXMOX_BACKUP_TOKEN_ID
+ssh -t gw-admin setkey PROXMOX_BACKUP_TOKEN_SECRET
+ssh gw check
+```
+
+Type `labgate@pbs!agent` when it asks for the first, without quotes, and paste the secret (`value`) for the second.
+
+`check` should print `proxmox-backup ok`. As with Proxmox VE, that proves the token is accepted, not that it has its
+role. The next step tests the role.
+
+### 4. First reads
+
+```sh
+ssh gw proxmox-backup GET /version
+ssh gw "proxmox-backup GET /admin/datastore --jq '.[].store'"
+ssh gw proxmox-backup GET /status/datastore-usage
+```
+
+Paths start after `/api2/json`, which labgate adds, and you get what's inside the answer's `data`. A *datastore* is
+where backups are kept. If the second lists none of yours, one of the two `acl update` lines is missing.
+
+### 5. Certificate
+
+The backup server's certificate must verify, for the name in `url:`. There is no pin for it. It can get a public
+certificate itself through ACME ([its certificate
+management](https://pbs.proxmox.com/docs/sysadmin.html#certificate-management)), or you can sign one with [a private
+CA](names-and-certificates.md#a-private-ca).
+
+### 6. Writes
+
+None by default, and with `Audit` the backup server would refuse them too. We suggest leaving it that way: these are
+your backups. If you do want one, change both sides. This rule lets the agent start garbage collection (freeing unused
+space) on the datastore `store1`:
+
+```yaml
+  proxmox-backup:
+    url: https://pbs.home.arpa:8007
+    writes:
+      rules:
+        - POST /admin/datastore/store1/gc
+```
+
+It also needs the role `DatastoreAdmin` on `/datastore/store1`, for both the user and the token. That role can delete
+backups as well, so labgate's rule would then be all that stops the agent. Allowed and refused writes are posted to
+Slack [as above](#before-you-start).
+
+### 7. Text other people can influence
+
+Backup names, notes and comments are free text, set by whoever makes the backups or manages the server. Treat them as
+data ([threat model](threat-model.md#prompt-injection)).

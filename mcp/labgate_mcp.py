@@ -1484,6 +1484,8 @@ class Server:
             self.stop()
             scheduler.join(5)
             self.loader.join(5)
+            if self.ticker is not None:
+                self.ticker.join(5)
 
     def stop(self) -> None:
         """Send no waiting call, kill the running reads, and leave a running write's ssh to end by itself: killing it

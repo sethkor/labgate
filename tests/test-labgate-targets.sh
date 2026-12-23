@@ -127,6 +127,14 @@ with stubhttp.Stub() as h:
           and "no rendered text came within 1 s" in err and "Traceback" not in err and "status=error:TimeoutError" in log,
           (rc, out, err, log))
     h.ws_hold = False
+    def warnings(m):
+        yield {"id": 1, "type": "result", "success": True, "result": None}
+        while True:
+            yield {"id": 1, **event(error="'x' is undefined", level="WARNING")}
+    h.ws(warnings)
+    rc, out, err, _ = gw.run("hass", "ws", '{"type":"render_template","template":"{{ x }}"}', env=bundle(h), stub=h)
+    check("... nor can warnings that never stop keep the call going past it", rc == 1 and out == ""
+          and "no rendered text came within 1 s" in err, (rc, out, err))
 
 # --- proxmox-ve: a list of nodes, the dead first one skipped; PVEAPIToken from the two slots; data unwrapped --------
 with stubhttp.Stub() as p:

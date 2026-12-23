@@ -110,9 +110,12 @@ def hass_ws(base_url, token, msg):
         msg.setdefault("report_errors", True)
     send(msg)
     while True:
-        if deadline is not None:   # for all that's left, so that warnings can't keep the call waiting
-            sock.settimeout(max(deadline - time.monotonic(), 0.001))
         try:
+            if deadline is not None:   # for all that's left, so that warnings can't keep the call waiting
+                left = deadline - time.monotonic()
+                if left <= 0:   # past it, whatever has already come: frames that never stop would go on for ever
+                    raise TimeoutError
+                sock.settimeout(left)
             r = recv()
         except TimeoutError:
             if deadline is None:

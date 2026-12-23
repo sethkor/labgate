@@ -84,7 +84,8 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
 - System log (what the UI's Logs page shows, IPS threats included) is a read-only POST:
   body `{"timestampFrom": <ms>, "timestampTo": <ms>, "pageSize": 500, "pageNumber": 0}` to
   `/proxy/network/v2/api/site/<site>/system-log/all`, then `jq` on `.data[]`. Whether a given POST counts as a read
-  is the gateway's rule, shown in the read tool's description.
+  is the gateway's rule, shown in the read tool's description. It also answers when the internet failed over to a
+  second connection, and for how long, but not why.
 - **Backups:** `<gw>_unifi-network_backups` lists them, newest first. `<gw>_unifi-network_backup` takes an
   on-demand one (about a minute; a reply with a `name` is the proof, `answered` its time). The on-demand file is one
   per Network version and each new one overwrites the last; the automatic daily ones are untouched. Take one before a network or firewall
@@ -122,7 +123,14 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
 - Service calls are writes: `POST /services/<domain>/<service>` with `{"entity_id": "…"}`. Three only return data and are
   reads, each with `?return_response` after the path: `weather/get_forecasts` (add `"type": "daily"`, `hourly` or
   `twice_daily`), `calendar/get_events` (add `"start_date_time"` and `"end_date_time"`) and `todo/get_items`.
-- Automations: `GET|POST /config/automation/config/<id>`, then `POST /services/automation/reload`.
+- Automations: `GET|POST /config/automation/config/<id>`. A saved one loads by itself: don't call
+  `automation/reload`, which is another write and is often refused.
+- What happened, and when: `GET /history/period/<start>?filter_entity_id=<a>,<b>&minimal_response&no_attributes`, a read.
+  - It covers **one day from `<start>`** unless you add `&end_time=<end>`. A search that starts yesterday without it
+    misses today, and can wrongly answer "it didn't open".
+  - Answers are in UTC. Convert them to the user's time zone (`GET /config` has `time_zone`) before you answer.
+  - Write times plainly in the path (`2026-01-31T00:00:00`, or with `Z` for UTC): a `%` there makes the call a write.
+    One without a zone is in Home Assistant's own time zone. After the `?`, write the `+` of an offset as `%2B`.
 - WebSocket (`<gw>_home-assistant_ws`): `{"type": "config/entity_registry/list"}`, `config/device_registry/list`,
   `config/area_registry/list`, `config_entries/get`; `config/entity_registry/update` (`entity_id`, `name`,
   `area_id`, `disabled_by`) is a write. Supervisor: `{"type": "supervisor/api", "endpoint": "/addons", "method": "get"}`.

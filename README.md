@@ -79,10 +79,13 @@ The AWS and GitHub gateways have fixed lists of their own: [docs/aws.md](docs/aw
 - UniFi Network: *"What's using the most bandwidth right now?"*
 - UniFi Network: *"List my port forwards and tell me which ones look risky."*
 - UniFi Network: *"Does any of my UniFi equipment need a firmware update?"*
+- UniFi Network: *"When did the internet last fail over to the backup?"* (for a console with two internet connections)
 - UniFi Protect: *"Are all my cameras connected?"*
 - UniFi Access: *"Who opened the front door today?"* (the token needs `view:system_log`)
 - Home Assistant: *"Which batteries are below 20%?"*
 - Home Assistant: *"Which devices are unavailable, and what do they have in common?"*
+- Home Assistant: *"What time did the garage door last open?"*
+- Home Assistant: *"Was the alarm on when the garage door opened today?"* (the alarm must be in Home Assistant too)
 - Proxmox VE: *"Which virtual machines and containers aren't in any backup job?"*
 - Proxmox VE: *"Which guests use the most memory, and is any node close to full?"*
 - Proxmox Backup Server: *"Did last night's backups work, and how full is the datastore?"*
@@ -166,7 +169,8 @@ sure a mistake can't lock you out of the console.
 ### Example: create an automation
 
 Your agent can write a Home Assistant automation for you, not only flip switches. It looks up your entities, writes the
-automation and saves it, and it then shows up in Home Assistant like one you made yourself. It needs a token made by a
+automation and saves it, and it then shows up in Home Assistant like one you made yourself. There's nothing to reload:
+Home Assistant loads it as it's saved. It needs a token made by a
 Home Assistant administrator, and this in `labgate.yaml`:
 
 ```yaml

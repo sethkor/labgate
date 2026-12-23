@@ -18,8 +18,10 @@ FIELD = r"[A-Za-z_][A-Za-z0-9_.-]{0,63}"
 # What a file may be called: nothing that could end the header it's in, look like a path, or be trimmed by the device
 NAME = r"[A-Za-z0-9_](?:[A-Za-z0-9._+@()\[\] =~-]{0,148}[A-Za-z0-9._+@()\[\]=~-])?"
 TYPE = r"[A-Za-z0-9][A-Za-z0-9.+-]{0,60}/[A-Za-z0-9][A-Za-z0-9.+-]{0,60}"
-# Types a device reads parameters from: JSON and forms. A files: raw rule refuses them (labgate.writes)
-PARAMS = r"(?i:(?:application|text)/json|[^/]+/[^/]+\+json|application/x-www-form-urlencoded|multipart/.+)"
+# Types a device reads parameters from: JSON (its older x- names and one-per-line form too) and forms. A files: raw
+# rule refuses them (labgate.writes)
+PARAMS = (r"(?i:(?:application|text)/(?:x-)?(?:nd)?json|[^/]+/[^/]+\+json|application/x-www-form-urlencoded"
+          r"|multipart/.+)")
 SIZE = r"[0-9]{1,15}"
 DEFAULT_TYPE = "application/octet-stream"
 CHUNK = 64 * 1024

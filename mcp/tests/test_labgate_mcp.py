@@ -262,8 +262,8 @@ class ToolGeneration(FakeSSH):
 
     def test_read_only_offers_reads_only(self):
         out = io.StringIO()
-        s = m.Server([m.Gateway(HOST, "ssh", 10)], out=out, read_only=True)
-        self.assertIn("--read-only: no write tools", s.refresh(s.gws[0]))
+        s = m.Server([m.Gateway(HOST, "ssh", 10, read_only=True)], out=out)
+        self.assertIn("read-only: no write tools", s.refresh(s.gws[0]))
         tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
         full, _ = self.server()
         self.assertEqual(sorted(tools), sorted([n for n, t in full.gws[0].tools.items() if t.read_only]
@@ -278,7 +278,7 @@ class ToolGeneration(FakeSSH):
             r = self.rpc(s, out, "tools/call", {"name": name, "arguments": {"method": "DELETE", "path": "/x"}})
             self.assertEqual(r["error"]["code"], -32602)
         text = self.text(self.call(s, out, "gw_home-assistant_ws", {"message": {"type": "call_service"}}))
-        self.assertIn("runs with --read-only", text)
+        self.assertIn("set to read-only for this gateway", text)
         self.assertEqual(len(self.calls()), before)
 
     def test_read_only_leaves_out_calls_without_read_rules(self):
@@ -1817,9 +1817,9 @@ class SeveralProcess(FakeSSH):
     def gateway(self, host, name):
         (Path(self.tmp.name) / f"{host}.json").write_text(help_from(name).stdout)
 
-    def run_server(self, *hosts, requests=()):
+    def run_server(self, *hosts, requests=(), more=()):
         args = [x for h in hosts for x in ("--host", h)]
-        return subprocess.run([sys.executable, str(MCP_DIR / "labgate_mcp.py"), *args],
+        return subprocess.run([sys.executable, str(MCP_DIR / "labgate_mcp.py"), *args, *more],
                               input="".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests),
                               capture_output=True, text=True, timeout=30, check=False, env=os.environ.copy())
 
@@ -1845,6 +1845,53 @@ class SeveralProcess(FakeSSH):
         p = self.run_server("host-a", "host-b", "host-a")
         self.assertEqual(p.returncode, 2)
         self.assertIn("--host given more than once for host-a", p.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def tools(self, *hosts, more=()):
+        """The tool names the program lists."""
+        p = self.run_server(*hosts, more=more, requests=[
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            {"id": 2, "method": "tools/list"}])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        answers = [json.loads(line) for line in p.stdout.splitlines()]
+        return {t["name"] for a in answers if a.get("id") == 2 for t in a["result"]["tools"]}
+
+    def test_several_hosts_in_one_value(self):
+        # The plugin gives its whole setting as one --host
+        self.gateway("host-b", "two")
+        want = self.tools("host-a", "host-b")
+        self.assertIn("one_pve_call_write", want)
+        self.assertIn("two_pve_call_write", want)
+        for value in ("host-a,host-b", "host-a, host-b", "host-a host-b", " host-a ,host-b, "):
+            with self.subTest(value=value):
+                self.assertEqual(self.tools(value), want)
+
+    def test_read_only_for_one_gateway(self):
+        self.gateway("host-b", "two")
+        full = self.tools("host-a", "host-b")
+        reads = self.tools("host-a", "host-b", more=("--read-only",))
+        self.assertLess(reads, full)
+        want = {n for n in full if n.startswith("one_")} | {n for n in reads if n.startswith("two_")}
+        for hosts in (("host-a,host-b=read-only",), ("host-a", "host-b=read-only")):
+            with self.subTest(hosts=hosts):
+                self.assertEqual(self.tools(*hosts), want)
+        # --read-only false, which the plugin gives by default, doesn't undo it; true covers them all
+        self.assertEqual(self.tools("host-a,host-b=read-only", more=("--read-only", "false")), want)
+        self.assertEqual(self.tools("host-a,host-b=read-only", more=("--read-only", "true")), reads)
+
+    def test_an_unclear_host_value_stops_the_server(self):
+        for value, why in (("", "names no gateway"), (" , ", "names no gateway"),
+                           ("host-a,host-a=read-only", "more than once for host-a"),
+                           ("host-a=readonly", "only =read-only can follow"), ("host-a=", "only =read-only can follow"),
+                           ("host-a=read-only=x", "only =read-only can follow"),
+                           ("host-a= read-only", "only =read-only can follow"),
+                           ("host-a =read-only", "isn't an ssh host alias"), ("=read-only", "isn't an ssh host alias"),
+                           ("host-a,-oProxyCommand", "isn't an ssh host alias"),
+                           ("${user_config.gateway_host}", "isn't an ssh host alias")):
+            with self.subTest(value=value):
+                p = self.run_server(value)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn(why, p.stderr)
         self.assertEqual(self.calls(), [])
 
 

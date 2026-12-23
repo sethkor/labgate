@@ -70,11 +70,11 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
    name and your role, then exits. If ssh failed, it says why.
 4. Add it to your client, below.
 
-Options: `--host` (required: the alias or `user@host`; again for each further
-[gateway](#several-gateways)), `--ssh` (path to ssh, default `ssh` on `PATH`),
+Options: `--host` (required: the alias or `user@host`; [several gateways](#several-gateways) too, each with
+`=read-only` after it or not), `--ssh` (path to ssh, default `ssh` on `PATH`),
 `--timeout` (seconds per call, default 60; a verb with a `timeout_s` of its own, such as a backup, gets at
 least that plus 30), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max`
-cuts at 20,000 characters), `--read-only` (offer no write tools, below).
+cuts at 20,000 characters), `--read-only` (offer no write tools of any gateway, [below](#read-only)).
 Logs go to stderr.
 
 ## Claude Code
@@ -196,9 +196,22 @@ Give `--host` once for each gateway, and one server offers all their tools:
 claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgate_mcp.py --host gw --host gw2
 ```
 
-In a JSON config that's `"args": ["/path/to/labgate_mcp.py", "--host", "gw", "--host", "gw2"]`. The Claude Code plugin
-takes one gateway; add the server like this for more. Each gateway adds its own tool definitions to what your client
-loads.
+In a JSON config that's `"args": ["/path/to/labgate_mcp.py", "--host", "gw", "--host", "gw2"]`. One `--host` can also
+name them all, separated by commas or spaces: `--host gw,gw2`.
+
+The Claude Code plugin takes them that way, in its one "Gateway SSH host" setting (in a release after v0.5.0; up to that
+one it takes a single gateway). A setting with one alias works as before:
+
+```bash
+claude plugin install labgate@labgate --config gateway_host=gw,gw2
+```
+
+With the plugin already installed, change the setting with `/plugin configure labgate@labgate`. If you had added the
+server by hand for the other gateways, remove that one (`claude mcp remove <its name>`), or their tools are there twice;
+permissions you gave its tools need the plugin's tool names ([Permissions](#claude-code)).
+
+To offer only the reads of one of them, put `=read-only` after it: `gw,gw2=read-only` ([Read-only](#read-only)). Each
+gateway adds its own tool definitions to what your client loads.
 
 - **A call goes only to the gateway whose help defined the tool.** Tool names start with the gateway's own name, and
   with several gateways the titles do too.
@@ -225,6 +238,11 @@ loads.
 publish read rules for. It's for trying labgate out, or for a session that should only look, whatever your key's role
 may do. In the plugin it's the "Read-only" setting, off by default (`--config read_only=true` when you install it, or
 `/plugin configure labgate@labgate` later). `--read-only false` is the same as leaving it out.
+
+That covers every gateway. **For one of [several](#several-gateways)**, put `=read-only` after its host instead, with no
+spaces: `--host gw --host gw2=read-only`, or `gateway_host=gw,gw2=read-only` in the plugin. `gw` keeps its write tools
+and `gw2` has only its reads. `--read-only` still makes them all read-only, and `--read-only false` doesn't undo a
+gateway's own `=read-only`. Anything else after the `=` stops the server with an error.
 
 **It's a convenience on your machine, not the enforcement.** Whoever can change the adapter's options, or run `ssh`
 with your key, isn't held by it. What stops a write is the gateway: your key's role, and `writes:` in `labgate.yaml`.

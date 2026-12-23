@@ -20,8 +20,8 @@
   "userConfig": {
     "gateway_host": {
       "type": "string",
-      "title": "Gateway SSH host",
-      "description": "The Host alias in ~/.ssh/config for your labgate gateway (its key, user and address live there), e.g. gw",
+      "title": "Gateway SSH host (or several)",
+      "description": "The Host alias in ~/.ssh/config for your labgate gateway (its key, user and address live there), e.g. gw. For several gateways, separate them with commas; =read-only after one offers only its read tools: gw,gw2=read-only",
       "required": true,
       "default": "gw"
     },
@@ -36,7 +36,7 @@
     "read_only": {
       "type": "boolean",
       "title": "Read-only",
-      "description": "Offer only the read tools, whatever your role may do. A convenience on this machine: what stops a write is the role and the writes: rules on the gateway",
+      "description": "Offer only the read tools, of every gateway, whatever your role may do. For one of several, put =read-only after its host instead. A convenience on this machine: what stops a write is the role and the writes: rules on the gateway",
       "default": false
     }
   }

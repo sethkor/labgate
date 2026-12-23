@@ -1,0 +1,104 @@
+# Upgrading, with examples
+
+How to run an upgrade is in the [README](../README.md#upgrading-and-checking-a-release). This page is about your own
+`labgate.yaml`.
+
+## From 0.6.0 or older to 0.7.0 or later
+
+**Run the new release's `install.sh`, and that's it.** Your agent may do what it could do before, and your keys and
+settings stay. You only need the rest of this page if:
+
+- `install.sh` said it commented something out, and you want that line to work;
+- `install.sh` stopped and named a line to change by hand;
+- you give `install.sh` a file with `--config`: it's installed as it is, and you get a warning about such lines; or
+- you update your gateway some other way, such as with a new Docker image.
+
+### What install.sh may comment out
+
+Two kinds of line did nothing in older versions and would start to matter. `install.sh` puts `# 0.7.0:` in front of
+them, and keeps your old file as `/etc/labgate/labgate.yaml.before-0.7.0`. For example, this:
+
+```text
+    writes:
+      rules:
+        - POST /services/light/turn_on
+        - POST /webhook/{id}
+```
+
+becomes this:
+
+```text
+    writes:
+      rules:
+        - POST /services/light/turn_on
+        # 0.7.0: - POST /webhook/{id}
+```
+
+### To let your agent call a webhook
+
+A webhook's ID decides what happens, so a rule has to name it. A placeholder such as `{id}` isn't allowed there. Replace
+the line that was commented out with one for each webhook:
+
+```yaml
+targets:
+  home-assistant:
+    url: https://homeassistant.home.arpa:8123
+    writes:
+      rules:
+        - POST /webhook/porch-light
+```
+
+### To let your agent change something in UniFi Access
+
+Older versions ignored a `writes:` line here. It works now, and can let your agent unlock doors if the token has an
+`edit:` scope. This rule allows one door and nothing else:
+
+```yaml
+targets:
+  unifi-access:
+    url: https://unifi.home.arpa:12445
+    cert_sha256: <64 hex digits>
+    writes:
+      rules:
+        - PUT /doors/11111111-2222-3333-4444-555555555555/unlock
+```
+
+[What to think about before you allow it](devices.md#6-writes-unlocking-a-door).
+
+### If you don't upgrade with install.sh
+
+A gateway updated another way refuses **every call** if a rule has a placeholder after `webhook`, and the other old lines
+start to work. Prepare the file first, with the script `install.sh` uses. It needs Python's YAML package (`python3-yaml`
+on Debian). In the unpacked new release:
+
+```sh
+HOME=/var/lib/labgate python3 tools/upgrade-to-0.7.py /etc/labgate/labgate.yaml > labgate-new.yaml
+```
+
+It prints what it commented out and never changes your own file. Use `labgate-new.yaml` in its place. Run it once, before
+the upgrade: later it would also comment out lines you added on purpose.
+
+### New options, if you want them
+
+A rule can now list the options a call may have after a `?`. This one lets the agent delete the test guests 900 to 999,
+with `?purge=1` if it likes:
+
+```yaml
+targets:
+  proxmox-ve:
+    url: https://pve-a.home.arpa:8006
+    writes:
+      rules:
+        - method: DELETE
+          path: /nodes/{node}/qemu/{vmid}
+          match: {vmid: '9[0-9]{2}'}
+          query: [purge]
+```
+
+If you set `writes: open` only because a call needed such an option, you can now replace it with a rule. To let your
+agent fetch files, such as a camera's picture, see [`downloads:`](design.md#downloads-which-files-may-be-returned).
+
+### Going back to 0.6.0
+
+First take out what 0.7.0 added, if you used it: `query:` under `writes:`, every `downloads:` line and
+`max_download_mib`. An older version refuses every call when it finds a line it doesn't know.

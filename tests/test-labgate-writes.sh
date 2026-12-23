@@ -450,6 +450,7 @@ for typ, yes, no in (
          ("POST", V1 + "firewall/policies", {"name": "x", "enabled": True})),
         ("home-assistant", ("POST", "/services/light/turn_on", {"entity_id": "light.porch"}),
          ("POST", "/services/light/turn_on", {"entity_id": "light.hall"})),
+        ("home-assistant", ("POST", "/webhook/porch-light", None), ("POST", "/webhook/other", None)),
         ("home-assistant", ("POST", "/config/automation/config/a1", {"alias": "x"}),
          ("DELETE", "/config/automation/config/a1", None)),
         ("proxmox-ve", ("POST", "/nodes/pve-a/qemu/101/status/start", None), ("DELETE", "/nodes/pve-a/qemu/101", None)),

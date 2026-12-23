@@ -72,7 +72,7 @@ class Target:
         self.writes, self.downloads, self.uploads = writes, downloads, uploads
         self.listen = listen
         if listen is not None:
-            self.methods["listen"] = lambda env, arg: listening.call(env, arg, self.name)
+            self.methods["listen"] = lambda env, arg: listening.call(env, arg, listen.target)
         self.title, self.help = title, dict(help or {})
 
     def connect(self, env):

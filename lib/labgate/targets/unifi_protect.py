@@ -42,8 +42,8 @@ def make(t):
         base=lambda env: targets.device_url(t.name),
         auth=auth,
         ctx=lambda env: http.tls(env, t.prefix),
-        listen=listen.Listen(problem=feed_problem, read=lambda msg: True, label=lambda msg: FEED_ROOT + msg["feed"],
-                             open=subscribe, doc=LISTEN),
+        listen=listen.Listen(target=t.name, problem=feed_problem, read=lambda msg: True,
+                             label=lambda msg: FEED_ROOT + msg["feed"], open=subscribe, doc=LISTEN),
         probe=("GET", "/proxy/protect/integration/v1/meta/info"),
         writes=targets.writes_for(t, PRESETS),
         title="UniFi Protect", help={"call": "REST call, e.g. GET /proxy/protect/integration/v1/meta/info"})

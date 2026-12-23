@@ -91,7 +91,7 @@ def make(t):
         base=base,
         auth=auth,
         ctx=ctx,
-        listen=listen.Listen(problem=feed_problem, read=lambda msg: True, label=lambda msg: FEED,
+        listen=listen.Listen(target=t.name, problem=feed_problem, read=lambda msg: True, label=lambda msg: FEED,
                              open=lambda env, msg, deadline: listen.feed(base(env) + FEED, auth(env), ctx(env),
                                                                          deadline), doc=LISTEN),
         probe=("GET", "/doors"),

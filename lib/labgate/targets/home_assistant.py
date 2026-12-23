@@ -209,6 +209,6 @@ def make(t):
         ws_read=hass_ws_read,
         methods={"ws": lambda env, arg: hass_ws_call(env, arg, t)},
         writes=targets.writes_for(t, PRESETS),
-        listen=listen.Listen(problem=listen_problem, read=listen_read, label=listen_label,
+        listen=listen.Listen(target=t.name, problem=listen_problem, read=listen_read, label=listen_label,
                              open=lambda env, msg, deadline: listen_open(env, t, msg, deadline), doc=LISTEN),
         title="Home Assistant", help=HELP)

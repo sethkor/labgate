@@ -35,13 +35,14 @@ class NotOpened(Exception):
 
 
 class Listen:
-    """How a target's events are listened to (Target.listen). problem(msg): why the message, without labgate's options,
-    can't be used, or None; read(msg): whether it only reads (policy.is_read); label(msg): the audit line's path;
+    """How a target's events are listened to (Target.listen). target: its name; problem(msg): why the
+    message, without labgate's options, can't be used, or None; read(msg): whether it only reads (policy.is_read); label(msg): the audit line's path;
     open(env, msg, deadline): (websocket.Socket, event(a received JSON object) -> the event or None), or NotOpened;
     doc: help's words: description, message, and read_when for one that isn't always a read."""
 
-    def __init__(self, problem, read, label, open, doc):
-        self.problem, self.read, self.label, self.open, self.doc = problem, read, label, open, doc
+    def __init__(self, target, problem, read, label, open, doc):
+        self.target, self.problem, self.read, self.label = target, problem, read, label
+        self.open, self.doc = open, doc
 
 
 class Answer(dict):

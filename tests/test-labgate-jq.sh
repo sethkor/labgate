@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# --jq sandboxed and device answers capped: every refused
-# word is bad-jq (exit 2, journal only, nothing sent) and near-misses aren't; jq runs with an empty environment, an
-# empty cwd and -L, killed past its time and memory limits with an answer saying which; an answer over
+# --jq sandboxed and device answers capped: every refused word is bad-jq (exit 2, posted, nothing sent) and
+# near-misses aren't; jq runs with an empty environment, an empty cwd and -L, killed past its time and memory limits
+# with stderr saying which (a failed filter is exit 5); the "truncated" line is on stderr; an answer over
 # gateway.max_response_mib is refused (REST, an error answer, hass ws), one under it isn't; the setting's bounds.
 # hl from an install of its own (tests/stubhttp.py) against a local HTTPS stub. Needs jq, python3-yaml, openssl, Linux
 # (RLIMIT_AS). Run: tests/test-labgate-jq.sh
@@ -51,6 +51,21 @@ with stubhttp.Stub() as p:
               (rc, out, err))
     rc, out, _, _ = gw.run("pve", "GET", "/version", "--jq", ".version", stub=p)
     check("an ordinary filter still filters", out.strip() == '"9.1"', out)
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--jq", ".version.a", stub=p)
+    check("a filter that fails: exit 5, its error on stderr, nothing on stdout", rc == 5 and out == ""
+          and "jq: error" in err and "the answer had come (HTTP 200)" in err, (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--jq", ".version, .version.a", stub=p)
+    check("... after a first output: that on stdout, still exit 5", rc == 5 and out.strip() == '"9.1"'
+          and "jq: error" in err, (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "GET", "/nope", "--jq", ".error.a", stub=p)
+    check("... on an HTTP error: exit 1, as without --jq", rc == 1 and "jq: error" in err
+          and "the answer had come" not in err, (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--max", "5", stub=p)
+    check("--max: stdout has the cut answer alone, the marker is on stderr, exit 0", rc == 0 and out == '{"ver\n'
+          and "…[truncated " in err and "--max 0" in err, (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--max", "0", stub=p)
+    check("--max 0: the whole answer, no marker", rc == 0 and json.loads(out)["version"] == "9.1"
+          and "truncated" not in err, (rc, out, err))
     for words in (("--raw", "--fetch-secrets"), ("help",), ("other", "POST", "/x"), ("vm", "status", "110")):
         rc, out, err, log = gw.run(*words, "--jq", "env", stub=p)
         check(f"bad-jq first, before anything else: {' '.join(words)} --jq env (and it's posted, above)",
@@ -60,7 +75,8 @@ with stubhttp.Stub() as p:
         f.write('def planted: "PLANTED";')
     rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", "planted", stub=p)
     os.unlink(home)
-    check("sandbox: the caller's ~/.jq isn't loaded (real jq)", "PLANTED" not in out and rc == 0, (rc, out, err))
+    check("sandbox: the caller's ~/.jq isn't loaded (real jq)", "PLANTED" not in out and rc == 5
+          and "planted/0 is not defined" in err, (rc, out, err))
 
 # --- run_jq in-process: the sandbox and the limits ----------------------------------------------------------------
 lib = os.path.join(gw.dir, "lib")
@@ -75,7 +91,7 @@ with open(fake, "w") as f:   # prints what jq would see: its environment, cwd, a
 os.chmod(fake, 0o755)
 real_which = cli.shutil.which
 cli.shutil.which = lambda name: fake
-got = cli.run_jq(".", "{}")
+got = cli.run_jq(".", "{}")[0]
 cli.shutil.which = real_which
 envs, cwd, argv, listing = got.split("|")
 check("sandbox: only HOME, the empty directory (PWD is the shell's own)",
@@ -83,20 +99,27 @@ check("sandbox: only HOME, the empty directory (PWD is the shell's own)",
 check("sandbox: cwd an empty temporary directory, and -L that same one", os.path.basename(cwd).startswith("hl-jq-")
       and argv == f"-L {cwd} -c ." and listing == "", got)
 check("sandbox: the directory is gone afterwards", not os.path.exists(cwd))
+for sig, want in (("ABRT", "128 MB memory limit"), ("TERM", "jq was killed by signal 15")):
+    with open(fake, "w") as f:
+        f.write(f"#!/bin/sh\nkill -{sig} $$\n")
+    cli.shutil.which = lambda name: fake
+    got = cli.run_jq(".", "{}")
+    cli.shutil.which = real_which
+    check(f"jq ended by SIG{sig}: {want}", got[0] == "" and want in (got[1] or ""), got)
 jq_timeout, cli.JQ_TIMEOUT = cli.JQ_TIMEOUT, 1
-got = cli.run_jq("last(range(1e15))", "null")
+got = cli.run_jq("last(range(1e15))", "null")[1]
 check("time limit: killed, the answer says so", "time limit" in got and "killed" in got, got)
 cli.JQ_TIMEOUT = jq_timeout   # the memory limit has its own time to be reached (a slow runner takes over 1 s)
-got = cli.run_jq("[range(1e9)] | length", "null")
+got = cli.run_jq("[range(1e9)] | length", "null")[1]
 check("memory limit: stopped, the answer says so", "128 MB memory limit" in got and "narrow the call" in got, got)
 cli.JQ_OUTPUT = 1024 * 1024
-got = cli.run_jq("range(1e9)", "null")
+got = cli.run_jq("range(1e9)", "null")[1]
 check("output limit: a streaming filter is killed once its output passes the cap (hl never holds it)",
       "output passed 1 MB" in got and "killed" in got, got)
 cli.JQ_OUTPUT = 32 * 1024 * 1024
 cli.JQ_TIMEOUT = 10
-check("under the limits jq answers as before", cli.run_jq(".a", '{"a":1}') == "1" and
-      "error" in cli.run_jq(".a.b", '{"a":1}'))
+check("under the limits jq answers as before", cli.run_jq(".a", '{"a":1}') == ("1", None) and
+      "error" in cli.run_jq(".a.b", '{"a":1}')[1])
 
 # --- the response cap: REST, an error answer, hass ws --------------------------------------------------------------
 big = {"data": {"blob": "x" * (1024 * 1024 + 10)}}

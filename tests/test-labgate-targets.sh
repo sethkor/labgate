@@ -67,6 +67,23 @@ with stubhttp.Stub() as h:
     check("hass ws: the stub's reply", rc == 0 and answer(out) == [{"entity_id": "sun.sun"}], (rc, out, err))
     check("hass ws: authenticated with HASS_TOKEN", h.ws_auth == ["tok-hass"], h.ws_auth)
     check("hass ws: the message sent", [m.get("type") for m in h.ws_messages] == ["get_states"], h.ws_messages)
+    h.ws_control = "ping"
+    rc, out, err, _ = gw.run("hass", "ws", '{"type":"get_states"}', env=bundle(h), stub=h)
+    check("hass ws: a ping before the reply is answered, not read as it", rc == 0 and h.ws_pongs == [(0xA, b"{hi")]
+          and answer(out) == [{"entity_id": "sun.sun"}], (rc, out, err, h.ws_pongs))
+    h.ws_control = "close"
+    rc, out, err, _ = gw.run("hass", "ws", '{"type":"get_states"}', env=bundle(h), stub=h)
+    check("hass ws: a close frame is an error naming its code", rc == 1 and "closed by the server (code 1001)" in err
+          and "Traceback" not in err, (rc, out, err))
+    h.ws_control = None
+    h.ws_messages.clear()
+    rc, out, err, _ = gw.run("hass", "ws", '{"type":"backup/info"}', env=bundle(h), stub=h)
+    check("hass ws: backup/info is a read: it goes on a read-only target", rc == 0
+          and [m.get("type") for m in h.ws_messages] == ["backup/info"], (rc, out, err))
+    h.ws_messages.clear()
+    rc, out, err, _ = gw.run("hass", "ws", '{"type":"backup/delete","backup_id":"x"}', env=bundle(h), stub=h)
+    check("hass ws: another backup/ type is a write: refused there, nothing sent", rc == 3 and not h.ws_messages,
+          (rc, out, err))
     check("hass ws: audited as hass, only the message type", any("method=WS" in l and "path=type:get_states" in l
           for l in audit_lines(log, "hass")), log)
 
@@ -94,6 +111,76 @@ with stubhttp.Stub() as b:
           [r["path"] for r in b.requests] == ["/api2/json/version"]
           and auths(b) == ["PBSAPIToken=claude@pbs!t:s-pbs"], b.requests)
     check("pbs: the audit line names pbs", len(audit_lines(log, "pbs")) == 1, log)
+
+# --- proxmox-backup's task paths: a UPID's %5C is a read there and nowhere else; the call, classify and help --json's
+# rules (applied as the MCP adapter applies them) agree on each case -----------------------------------------------
+sys.path.insert(0, os.path.join(os.path.dirname(TESTS), "mcp"))
+import labgate_mcp
+UPID = "UPID:backup1:000003E8:0000A1B2:00000012:675F1A2B:backup:store1%5Cx3avm-120:agent@pbs!t:"
+TASKS = "/nodes/localhost/tasks/"
+TASK = TASKS + UPID
+READS = [("GET", TASK), ("GET", TASK + "/log"), ("HEAD", TASK + "/status"), ("get", TASK + "/log?start=0&limit=50"),
+         ("GET", TASK.replace("%5C", "%5c") + "/log"), ("GET", TASKS + "UPID:x/log"), ("GET", "/version")]
+WRITES = [(m, TASK) for m in ("DELETE", "POST", "PUT", "PATCH")] + [("POST", TASK + "/log")] + [("GET", p) for p in (
+    TASK.replace("%5C", "%2e%2e") + "/log", TASK.replace("%5C", "%2f") + "/log", TASK.replace("%5C", "%255C") + "/log",
+    TASK.replace("%5Cx3a", "%5C%2e") + "/log", TASK.replace("%5Cx3a", "%5C..%5C") + "/log", TASK + "/log/%2e%2e",
+    TASK + "/%2e%2e/log", TASK + "%2flog", TASK + "/other", TASK + "/log/", TASKS + "%2e%2e/log", TASKS + "%5Cx3a/log",
+    "/nodes/local%68ost/tasks/" + UPID, "/nodes/../tasks/" + UPID, "/x" + TASK, "/admin/%5Cx3a", "/%77ebhook/x",
+    TASK + "%0a", "/version%5Cx3a")]
+with stubhttp.Stub() as b:
+    b.answer("GET", r"/api2/json/.*", body={"data": [{"n": 1, "t": "started"}]})
+    b.answer("HEAD", r"/api2/json/.*")
+    keys = {"PBS_TOKEN_ID": "agent@pbs!t", "PBS_TOKEN_SECRET": "s-pbs"}
+    head = f"targets:\n  pbs:\n    type: proxmox-backup\n    url: '{b.url}'\n"
+    ro = gateway(head, keys)
+    env = bundle(b)
+    rc, out, err, _ = ro.run("help", "--json", env=env, stub=b)
+    access = labgate_mcp.parse_help(json.loads(out)).targets[0].access
+    for want, calls in (("read", READS), ("write", WRITES)):
+        for m, path in calls:
+            b.requests.clear()
+            rc, out, err, _ = ro.run("pbs", m, path, env=env, stub=b)
+            went = [(r["method"], r["path"]) for r in b.requests]
+            check(f"pbs {m} {path}: a {want}: " + ("sent as it was given" if want == "read" else
+                  "refused on a read-only target, nothing sent"),
+                  went == [(m.upper(), "/api2/json" + path)] if want == "read" else rc == 3 and not went,
+                  (rc, err, went))
+            rc, out, err, _ = ro.run("classify", "pbs", m, path, env=env, stub=b)
+            got = answer(out)
+            check("... classify and help --json's rules say so too", rc == 0 and got["effect"] == want
+                  and got["allowed"] == (want == "read")
+                  and labgate_mcp.is_read_call(access, m, path) == (want == "read"), (rc, got, err))
+    # With a rule that matches a task: its % is still refused, by the gateway and by the published rule
+    ruled = gateway(head + "    writes: {rules: ['DELETE /nodes/{node}/tasks/{upid}']}\n", keys)
+    rc, out, err, _ = ruled.run("help", "--json", env=env, stub=b)
+    doc = json.loads(out)
+    access = labgate_mcp.parse_help(json.loads(out)).targets[0].access
+    for path, allowed in ((TASKS + "UPID:x:1:", True), (TASK, False), (TASKS + "a%2Fb", False)):
+        rc, out, err, _ = ruled.run("classify", "pbs", "DELETE", path, env=env, stub=b)
+        got = answer(out)
+        check(f"pbs with a rule: DELETE {path}: a write, {'allowed' if allowed else 'refused'}, in classify and help",
+              rc == 0 and (got["effect"], got["allowed"]) == ("write", allowed)
+              and any(labgate_mcp.rule_matches(r, access, "DELETE", path) for r in access.allow) == allowed,
+              (rc, got, err))
+    check("help --json: exit 5 is listed, still version 1", "--jq failed" in doc["invocation"]["exit"].get("5", "")
+          and doc["version"] == 1, doc["invocation"])
+    ve = gateway(f"targets:\n  pve: {{type: proxmox-ve, url: '{b.url}'}}\n", {})
+    rc, out, err, _ = ve.run("help", "--json", env=env, stub=b)
+    check("a target without encoded reads keeps no-percent on every path", rc == 0
+          and "no-percent" in json.loads(out)["targets"][0]["access"]["path_guards"]
+          and json.loads(ve.run("classify", "pve", "GET", TASK + "/log", env=env, stub=b)[1])["effect"] == "write", out)
+
+# --- help and classify's wording with a notifier: true whichever channel a write is posted to (nothing is posted here:
+# neither command posts for the caller role) -------------------------------------------------------------------------
+hook = os.path.join(T, "no-webhook")   # never read
+gw = gateway(f"notify: {{slack: {{webhook_file: {hook}}}}}\ntargets:\n  pve: {{type: proxmox-ve, "
+             "url: 'https://127.0.0.1:1', writes: open}\n", {})
+rc, out, err, _ = gw.run("classify", "pve", "POST", "/x")
+check("classify: an allowed write is posted first, no channel named", rc == 0
+      and "a write the gateway allows, posted first;" in answer(out)["why"], (rc, out, err))
+rc, out, err, _ = gw.run("help")
+check("help: says a plugin may post a read", rc == 0 and "writes are posted first, reads are in the journal only "
+      "unless a plugin posts one" in out.splitlines()[0], (rc, out[:300], err))
 
 # --- two targets of one type: hass and hass-garage, each its own URL, key slot and audit lines ---------------------
 with stubhttp.Stub() as h1, stubhttp.Stub() as h2, stubhttp.Stub() as h3:
@@ -169,6 +256,14 @@ with stubhttp.Stub() as a:
     check("access as door: without DOOR_TOKEN it isn't enabled, nothing sent", rc != 0 and not a.requests
           and "door isn't set up on this gateway: no DOOR_TOKEN in secrets.env" in err,
           (rc, out, err))
+    # switched off as well (HL_TARGETS leaves it out): the token isn't what's missing, so no setkey hint
+    both = text + "  hass: {type: home-assistant, url: 'https://127.0.0.1:1'}\n"
+    rc, out, err, _ = gateway(both, {"HL_TARGETS": "hass"}).run("door", "GET", "/doors", env=bundle(a), stub=a)
+    check("access as door: switched off and no token: says not enabled, no setkey hint", rc == 3 and not a.requests
+          and "door isn't enabled on this gateway" in err and "setkey" not in err, (rc, out, err))
+    rc, out, err, _ = gateway(both, {"HL_TARGETS": "hass door"}).run("door", "GET", "/doors", env=bundle(a), stub=a)
+    check("access as door: named in HL_TARGETS, no token: the setkey hint", rc == 3 and not a.requests
+          and "setkey DOOR_TOKEN" in err, (rc, out, err))
 
 # --- a target named after one of hl's own words: every call refused (bad-config) -----------------------------------
 gw = gateway("targets:\n  check: {type: home-assistant, url: 'https://127.0.0.1:1'}\n", {})

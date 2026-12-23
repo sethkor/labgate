@@ -23,7 +23,8 @@ FORMAT, VERSION = "labgate-help", 1
 # A path word as a client should send it: no space, and no leading - (a gateway older than can't take --)
 PATH_PATTERN = r"(?!-)\S{1,2000}"
 PATH_DESC = "relative to the API root; a leading / is added if missing; may carry a query string"
-GUARDS = ["no-percent", "no-webhook-segment"]   # policy.is_read's (no-percent per rule with read_encoded)
+NO_WEBHOOK = "no-webhook-segment"
+GUARDS = ["no-percent", NO_WEBHOOK]   # policy.is_read's (no-percent per rule with read_encoded)
 DOTDOT = "no-dotdot-or-double-slash"
 EXIT = {"0": "done, HTTP status below 400",
         "1": "HTTP 400 or more (stderr: HTTP <status>), or the device couldn't be reached",
@@ -78,15 +79,20 @@ def writes_doc(w, role):
     """A device target's writes, as the schema's access.writes: announced (open, or role admin: policy.write_refusal
     lets every admin write by, whatever the rules say, and every admin call posts first), allowlist (its REST rules
     this role is in; body_keys only for a rule with body:, absent meaning no body; values aren't listed, the gateway
-    checks them) or none (read-only)."""
+    checks them) or none (read-only). A rule with query: is in allow like any other, and again in allow_query with the
+    query parameters it takes: a key of its own, since a v0.6.0 client refuses a document whose allow rule has a key it
+    doesn't know. A rule that spells out a webhook segment moves that guard onto the others (default_access)."""
     if role == "admin" or (w is not None and w.open):
         return {"mode": "announced"}
     rules = [r for r in (w.rules if w is not None else ()) if role in r.roles]
     if not rules:
         return {"mode": "none"}
-    return {"mode": "allowlist",
-            "allow": [dict({"methods": [r.method], "path": rule_path(r), "guards": [DOTDOT]},
-                           **({} if r.body is None else {"body_keys": sorted(r.body)})) for r in rules]}
+    hooks = any(r.webhook for r in rules)
+    allow = [dict({"methods": [r.method], "path": rule_path(r),
+                   "guards": [NO_WEBHOOK, DOTDOT] if hooks and not r.webhook else [DOTDOT]},
+                  **({} if r.body is None else {"body_keys": sorted(r.body)})) for r in rules]
+    asks = [dict(a, query=sorted(r.query)) for a, r in zip(allow, rules, strict=True) if r.query]
+    return dict({"mode": "allowlist", "allow": allow}, **({"allow_query": asks} if asks else {}))
 
 
 def downloads_doc(t, role):
@@ -122,12 +128,16 @@ def default_access(t, role):
     else:
         w = writes_doc(t.writes, role)
     guards = list(GUARDS)
+    if any(NO_WEBHOOK not in r["guards"] and re.search("(?i)/webhook(/|$)", r["path"]) for r in w.get("allow", ())):
+        guards.remove(NO_WEBHOOK)
+        reads = [dict(r, guards=[NO_WEBHOOK] + r.get("guards", [])) for r in reads]
     if t.read_encoded:
         guards.remove("no-percent")
         reads = [dict(r, guards=["no-percent"] + r.get("guards", [])) for r in reads]
         reads += [{"methods": ["GET", "HEAD"], "path": p} for p in t.read_encoded]
         if w["mode"] == "allowlist":
-            w = dict(w, allow=[dict(r, guards=["no-percent"] + r["guards"]) for r in w["allow"]])
+            w = dict(w, **{k: [dict(r, guards=["no-percent"] + r["guards"]) for r in w[k]]
+                           for k in ("allow", "allow_query") if k in w})
     return {"methods": METHODS, "path_guards": guards, "reads": reads, "writes": w}
 
 
@@ -238,10 +248,13 @@ def text(doc):
                           + (f" (no {'/'.join(r['deny_segments'])} segment)" if r.get("deny_segments") else "")
                           for r in a["reads"])
         lines.append(f"  reads: {reads}")
-        for r in a["writes"].get("allow", ()):
+        asks = a["writes"].get("allow_query", [])   # in allow too, without query: listed once, with it
+        plain = [{k: v for k, v in r.items() if k != "query"} for r in asks]
+        for r in [r for r in a["writes"].get("allow", ()) if r not in plain] + asks:
             sent_as = "sent and posted" if set(r["methods"]) <= {"GET", "HEAD"} else "write allowed"
             lines.append(f"  {sent_as}: {' '.join(r['methods'])} {r['path']}"
-                         + (f" (body keys: {', '.join(r['body_keys'])})" if r.get("body_keys") else ""))
+                         + (f" (body keys: {', '.join(r['body_keys'])})" if r.get("body_keys") else "")
+                         + (f" (query: {', '.join(r['query'])})" if r.get("query") else ""))
         files = a.get("downloads")
         if files and files["mode"] == "open":
             lines.append("  downloads: any call's answer as a file, with --binary")

@@ -2,8 +2,8 @@
 # labgate's device write allowlists (docs/design.md "writes:"): labgate.yaml's per-target writes: end to
 # end through hl installed on its own (tests/stubhttp.py's Gateway) against one stub HTTPS device standing in for pve,
 # hass and udm. Absent refuses every write (REST, hass ws, udm backup) before anything is sent and allows every read;
-# open allows any write; one-line and full-form rules ({name} one segment, match, body, values, roles); .., ., //, %,
-# \ and a query refused first; an unknown preset or role, roles: [admin] and ws: on a type without WebSocket refuse
+# open allows any write; one-line and full-form rules ({name} one segment, match, body, values, roles); .., ., //, %
+# and \ refused first; query: and a webhook segment only where a rule names them, and help --json's words for them; an unknown preset or role, roles: [admin] and ws: on a type without WebSocket refuse
 # every call; a hass ws rule; check's writes line; every writes: example in the docs (UniFi Access end to end is in
 # test-labgate-targets-unifi.sh). Parsing details on labgate.writes directly. No network beyond
 # 127.0.0.1. Needs python3-yaml and openssl. Run: tests/test-labgate-writes.sh
@@ -70,6 +70,7 @@ for m in ("POST", "PUT", "DELETE"):
     stub.answer(m, r"/api2/json/.*", body=ok)
 stub.answer("POST", r"/api/template", body="ok".encode())
 stub.answer("POST", r"/api/services/.*", body=[])
+stub.answer("POST", r"/api/webhook/.*", body={})
 stub.answer("POST", r"/proxy/network/api/s/default/stat/report/.*", body={"data": []})
 stub.answer("POST", r"/proxy/network/api/s/default/cmd/backup", body={"data": []})
 stub.answer("GET", r"/proxy/network/api/s/default/stat/sysinfo", body={"data": [{"version": "9.1.1"}]})
@@ -92,6 +93,18 @@ check("absent: hass POST /template is a read", *sent(ro, "hass", "POST", "/templ
 check("absent: a udm read POST (stat/report) is a read",
       *sent(ro, "udm", "POST", "/proxy/network/api/s/default/stat/report/daily.site", '{"attrs":["time"]}'))
 check("absent: hass ws get_states is a read", *sent(ro, "hass", "ws", '{"type":"get_states"}'))
+for svc in ("weather/get_forecasts", "calendar/get_events", "todo/get_items"):
+    check(f"absent: hass {svc}, which only returns data, is a read",
+          *sent(ro, "hass", "POST", f"/services/{svc}?return_response", '{"entity_id":"x.y"}'))
+for svc in ("weather/get_forecasts/x", "todo/get_items_x", "todo/add_item", "xweather/get_forecasts", "todo/../lock/unlock"):
+    check(f"absent: hass {svc} isn't", *refused(ro, "hass", "POST", f"/services/{svc}?return_response"))
+check("absent: hass check_config can install packages: a write",
+      *refused(ro, "hass", "POST", "/config/core/check_config", want="read-only"))
+for typ in ("extract_from_target", "get_triggers_for_target", "config/entity_registry/list_for_display",
+            "homeassistant/expose_entity/list"):
+    check(f"absent: hass ws {typ} is a read", *sent(ro, "hass", "ws", json.dumps({"type": typ})))
+for typ in ("validate_config", "homeassistant/expose_entity", "config/entity_registry/update"):
+    check(f"absent: hass ws {typ} is a write", *refused(ro, "hass", "ws", json.dumps({"type": typ})))
 check("absent: udm backups is a read", *sent(ro, "udm", "backups"))
 check("absent: role admin isn't limited", *sent(ro, "pve", "POST", "/nodes/pve-1/qemu/101/status/start", role="admin"))
 rc, out, err, audit = ro.run("check", stub=stub)
@@ -184,10 +197,12 @@ check("a flow-mapping rule with a quoted {name} path loads and allows",
       *sent(rules, "pve", "PUT", "/nodes/pve-1/qemu/101/config", '{"description":"x"}'))
 check("role admin isn't limited by rules",
       *sent(rules, "pve", "POST", "/nodes/pve-1/qemu/101/status/stop", role="admin"))
-for name, path in (("a query string", "/nodes/pve-1/qemu/101/status/start?x=1"),
-                   ("%", "/nodes/pve%31/qemu/101/status/start"), ("//", "/nodes//pve-1/qemu/101/status/start"),
+for q in ("?x=1", "?"):
+    check(f"{q}: a rule without query: takes no query string",
+          *refused(rules, "pve", "POST", "/nodes/pve-1/qemu/101/status/start" + q, want="the rule allows no query string"))
+for name, path in (("%", "/nodes/pve%31/qemu/101/status/start"), ("//", "/nodes//pve-1/qemu/101/status/start"),
                    ("\\", "/nodes/pve\\1/qemu/101/status/start")):
-    check(f"{name} refused before any rule", *refused(rules, "pve", "POST", path, want="no query string, %, \\ or //"))
+    check(f"{name} refused before any rule", *refused(rules, "pve", "POST", path, want="no %, \\ or //"))
 for name, path in (("..", "/nodes/pve-1/qemu/101/status/../status/start"), (".", "/nodes/pve-1/./qemu/101/status/start")):
     check(f"{name} refused before any rule", *refused(rules, "pve", "POST", path, want="no . or .. in a write's path"))
 check("hass: its REST rule allows", *sent(rules, "hass", "POST", "/services/light/turn_on"))
@@ -204,6 +219,59 @@ check("hass ws rule: another type refused", *refused(rules, "hass", "ws", '{"typ
 check("hass ws: a read still goes", *sent(rules, "hass", "ws", '{"type":"get_states"}'))
 rc, out, err, audit = rules.run("check", stub=stub)
 check("rules: check has no writes line", rc == 0 and not any(l.startswith("writes ") for l in out.splitlines()), out)
+
+# --- query: and a webhook segment ------------------------------------------------------------------------------------
+asks = gateway(f"""  pve:
+    type: proxmox-ve
+    url: ['{URL}']
+    writes:
+      rules:
+        - {{method: DELETE, path: '/nodes/{{node}}/qemu/{{vmid}}', match: {{vmid: '9[0-9]{{2}}'}}, query: [purge, skiplock]}}
+        - {{method: PUT, path: '/nodes/{{node}}/qemu/{{vmid}}/config', query: [digest], body: [description]}}
+  hass:
+    type: home-assistant
+    url: '{URL}'
+    writes:
+      rules:
+        - POST /webhook/porch-light
+        - POST /{{a}}/{{b}}
+""")
+D = "/nodes/pve-1/qemu/901"
+check("query: a parameter the rule names goes", *sent(asks, "pve", "DELETE", D + "?purge=1"))
+check("query: it's sent as it was", stub.requests[-1]["path"].endswith("/901?purge=1"), stub.requests[-1])
+check("query: more than one, and an encoded value", *sent(asks, "pve", "DELETE", D + "?purge=%31&skiplock=0"))
+check("query: none is fine too", *sent(asks, "pve", "DELETE", D))
+for q, want in (("?destroy=1", "query parameter destroy"), ("?purge=1&destroy=1", "query parameter destroy"),
+                ("?%70urge=1", "query parameter %70urge"), ("?Purge=1", "query parameter Purge"),
+                ("?purge=1;destroy=1", "nor ; in its query string"), ("?=1", "query parameter "),
+                ("?purge=1?destroy=1&x", "query parameter x")):
+    check(f"query: {q} refused", *refused(asks, "pve", "DELETE", D + q, want=want))
+check("query: match: still holds", *refused(asks, "pve", "DELETE", "/nodes/pve-1/qemu/101?purge=1", want="{vmid}"))
+check("query: another path isn't opened", *refused(asks, "pve", "DELETE", "/nodes/pve-1/lxc/901?purge=1", want="no rule"))
+check("query: body: still holds",
+      *refused(asks, "pve", "PUT", D + "/config?digest=a", '{"cores":1}', want="body key cores"))
+check("webhook: the one a rule spells out goes", *sent(asks, "hass", "POST", "/webhook/porch-light"))
+for p in ("/webhook/other", "/WEBHOOK/porch-light"):
+    check(f"webhook: {p} refused, though the {{a}}/{{b}} rule would take it", *refused(asks, "hass", "POST", p))
+def access(gw, target):
+    rc, out, err, _ = gw.run("help", "--json", stub=stub)
+    return next(t for t in json.loads(out)["targets"] if t["name"] == target)["access"]
+a = access(asks, "pve")["writes"]
+check("help --json: a query: rule is in allow without query (a v0.6.0 client reads it), and in allow_query with it",
+      len(a["allow"]) == 2 and not any("query" in r for r in a["allow"])
+      and a["allow_query"] == [dict(a["allow"][0], query=["purge", "skiplock"]), dict(a["allow"][1], query=["digest"])], a)
+check("help --json: no query: rule, no allow_query key", "allow_query" not in access(rules, "pve")["writes"])
+a = access(asks, "hass")
+check("help --json: a webhook rule moves its guard onto every read and the other rules",
+      "no-webhook-segment" not in a["path_guards"] and all("no-webhook-segment" in r["guards"] for r in a["reads"])
+      and ["no-webhook-segment" in r["guards"] for r in a["writes"]["allow"]] == [False, True], a)
+check("... and without one it stays on the target", "no-webhook-segment" in access(rules, "hass")["path_guards"])
+rc, out, err, _ = asks.run("help", stub=stub)
+check("help: a rule's query parameters", "(query: purge, skiplock)" in out, out)
+rc, out, err, _ = asks.run("classify", "pve", "DELETE", D + "?purge=1", stub=stub)
+check("classify: a named parameter", json.loads(out)["allowed"] is True, out)
+rc, out, err, _ = asks.run("classify", "pve", "DELETE", D + "?destroy=1", stub=stub)
+check("classify: one that isn't", json.loads(out)["allowed"] is False and "destroy" in json.loads(out)["why"], out)
 
 # --- refused at load: every call, a read too --------------------------------------------------------------------------
 pv = f"  pve:\n    type: proxmox-ve\n    url: ['{URL}']\n"
@@ -313,6 +381,10 @@ bad("match: a pattern Python can't read", "      rules:\n        - {method: POST
 bad("values: without body:", "      rules:\n        - {method: POST, path: /x, values: {a: b}}\n", "f.yaml:5")
 bad("values: a key body: doesn't list", "      rules:\n        - {method: POST, path: /x, body: [a], values: {b: c}}\n",
     "f.yaml:5")
+bad("query: not a list", "      rules:\n        - {method: POST, path: /x, query: a}\n", "f.yaml:5")
+bad("query: a key body: has too (Proxmox VE takes the query's value over the body's)",
+    "      rules:\n        - {method: PUT, path: /x, query: [a], body: [a], values: {a: b}}\n", "f.yaml:5")
+bad("a {name} after a webhook segment", "      rules: ['POST /webhook/{id}']\n", RULES)
 bad("an unknown key in the full form", "      rules:\n        - {method: POST, path: /x, when: always}\n", "f.yaml:5")
 bad("an unknown key under writes:", "      rules: [POST /x]\n      allow: [x]\n",
     "f.yaml:5: unknown key targets.proxmox-ve.writes.allow")
@@ -350,6 +422,11 @@ for typ, yes, no in (
         ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", DOOR + "lock_rule", None)),
         ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", DOOR + "unlock", {"actor_id": "x", "actor_name": "y"})),
         ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", "/doors/settings/emergency", {"evacuation": True})),
+        ("unifi-access", ("DELETE", "/visitors/v1?is_force=true", None), ("DELETE", "/visitors/v1?x=true", None)),
+        ("unifi-protect", ("POST", "/proxy/protect/integration/v1/alarm-manager/webhook/porch-alarm", None),
+         ("POST", "/proxy/protect/integration/v1/alarm-manager/webhook/other", None)),
+        ("proxmox-ve", ("DELETE", "/nodes/pve-a/qemu/901?purge=1", None),
+         ("DELETE", "/nodes/pve-a/qemu/901?skiplock=1", None)),
         ("unifi-protect", ("PATCH", "/proxy/protect/integration/v1/cameras/c1", {"name": "Driveway"}),
          ("PATCH", "/proxy/protect/integration/v1/cameras/c1", {"micVolume": 0})),
         ("unifi-network", ("POST", AP, {"action": "RESTART"}), ("POST", AP, {"action": "OTHER"})),

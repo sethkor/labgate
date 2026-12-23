@@ -161,6 +161,19 @@ None by default. This lets the agent rename a camera and change nothing else abo
           body: [name]
 ```
 
+To let the agent set off one of Protect's alarm rules, name that rule's webhook in full, here `porch-alarm`:
+
+```yaml
+  unifi-protect:
+    url: https://unifi.home.arpa
+    writes:
+      rules:
+        - POST /proxy/protect/integration/v1/alarm-manager/webhook/porch-alarm
+```
+
+A `{name}` never stands in for a webhook's ID, because the ID decides what happens. Slack and the
+gateway's log leave the ID out, so they say only that a webhook was called, not which one.
+
 Allowed and refused writes are posted to Slack [as above](#before-you-start).
 
 ### 7. Text other people can influence
@@ -337,8 +350,21 @@ Think about these before you allow it:
 - **Your admin key isn't limited by `writes:`**, as for every device. With an `edit:` scope on the token, it can unlock
   doors without a rule.
 
-A rule takes no query string, so a call that needs one (deleting a visitor for good, with `?is_force=true`) works only
-with `open`. Files can't be sent yet, such as a person's picture
+Some calls take options after a `?`. A rule allows only the ones it lists in `query:`. This one lets the agent delete a
+visitor, for good if it adds `?is_force=true`, and needs `edit:visitor` on the token:
+
+```yaml
+  unifi-access:
+    url: https://unifi.home.arpa:12445
+    cert_sha256: <64 hex digits>
+    writes:
+      rules:
+        - method: DELETE
+          path: /visitors/{id}
+          query: [is_force]
+```
+
+Files can't be sent yet, such as a person's picture
 ([planned](https://github.com/sethkor/labgate/issues/107)). Allowed and refused writes are posted to Slack [as
 above](#before-you-start). (Sections 1.1 and 7.9 to 7.12 of Ubiquiti's reference.)
 
@@ -614,6 +640,21 @@ pveum acl modify /vms/101 --tokens 'labgate@pve!agent' --roles LabgatePower
 A role on `/vms/101` replaces the one inherited from `/` there, which is why this one includes `VM.Audit` (seeing the
 guest). `VM.PowerMgmt` also covers stopping it, but labgate's rule allows only the start. Allowed and refused writes
 are posted to Slack [as above](#before-you-start).
+
+Proxmox VE takes a delete's options after a `?`, and refuses a delete with a JSON body. List the options a rule may have
+in `query:`. This one lets the agent delete the test guests 900 to 999, and take them out of backup jobs and the like if it
+adds `?purge=1` (the role needs `VM.Allocate` on them):
+
+```yaml
+  proxmox-ve:
+    url: https://pve-a.home.arpa:8006
+    writes:
+      rules:
+        - method: DELETE
+          path: /nodes/{node}/qemu/{vmid}
+          match: {vmid: '9[0-9]{2}'}
+          query: [purge]
+```
 
 ### 7. Text other people can influence
 

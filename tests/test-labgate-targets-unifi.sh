@@ -179,7 +179,7 @@ targets:
                 labgate_mcp.rule_matches(r, access, m, p) for r in access.allow)
             check("... classify and help --json agree", (v["effect"], v["allowed"]) == (effect, ok)
                   and labgate_mcp.is_read_call(access, m, p) == (effect == "read")
-                  # a path's query string isn't in help's rules: the gateway refuses it (BY_QUERY isn't in a rule here)
+                  # rule_matches ignores a query string, which allow_query lists (BY_QUERY isn't in a rule here)
                   and (mode == "announced" or listed == ok), (v, listed))
     rc, out, err, audit = GWS["a rule"].run("door", *UNLOCK, '{"actor_id": "x", "actor_name": "Someone"}', stub=stub)
     check("access writes: a rule without body: takes no body, so no name for the door log",

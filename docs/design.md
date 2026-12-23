@@ -146,7 +146,8 @@ its own rules, and a role nothing defines is refused. It never falls back to the
 
 `GET` and `HEAD` are reads, with exceptions per target. For example, a UniFi Network `GET` with a `dl` path segment
 is a write, because such a download can be a backup that contains the console's secrets. A few `POST`s that only
-query are reads (Home Assistant's template render, some UniFi report queries, UniFi Access's log fetch and log export),
+query are reads (Home Assistant's template render and three of its services that only return data, some UniFi report
+queries, UniFi Access's log fetch and log export),
 and so is a short list of Home Assistant WebSocket message types. Everything else is a write, including:
 
 - any path with `%`, because encoding could hide the checks below. The one exception is a `GET` or `HEAD` of a Proxmox
@@ -160,7 +161,9 @@ and so is a short list of Home Assistant WebSocket message types. Everything els
 UniFi Access is stricter about paths: one with `%`, `..`, `//` or `\` is refused outright, a read's too, for every role
 and whatever `writes:` says. Its API has no such paths.
 
-A new read is added with a test, never inferred.
+A new read is added with a test, never inferred, and only when it's certain to change nothing. Home Assistant's two
+configuration checks (`POST /config/core/check_config` and the WebSocket message `validate_config`) stay writes for that
+reason: either can install the packages an integration needs. A rule can allow them.
 
 ### `writes:`, the write allowlist
 
@@ -170,7 +173,7 @@ Each device target in `labgate.yaml` says what may be written:
 |---|---|
 | (absent) | **Read-only, the default.** Every write is refused, and the refusal posts |
 | `open` | Any write goes, posted first when Slack is set up |
-| rules | Only what a rule allows goes: a method and a path pattern, optionally the body's allowed top-level keys, required values, and the roles the rule applies to |
+| rules | Only what a rule allows goes: a method and a path pattern, optionally the query parameters and the body's top-level keys it may have, required values, and the roles the rule applies to |
 
 ```yaml
 targets:
@@ -182,11 +185,22 @@ targets:
         - method: POST
           path: /nodes/{node}/qemu/{vmid}/status/shutdown
           match: {vmid: "1[0-9][0-9]"}
+        - method: DELETE
+          path: /nodes/{node}/qemu/{vmid}
+          match: {vmid: "9[0-9][0-9]"}
+          query: [purge]
 ```
 
 - `{name}` is one whole path segment, and `match:` narrows it with a pattern that must match in full.
-- With rules, a path with `..`, `.`, `//`, `%`, `\`, a `webhook` segment or a query string is refused before any rule
-  is looked at.
+- With rules, a path with `..`, `.`, `//`, `%` or `\` is refused before any rule is looked at.
+- No `query:` means the call may have no query string. `query:` lists the parameters it may have, by name. Their values
+  aren't checked, so list only those you'd accept any value for. A `;` in a query string is refused. A name can't be in
+  both `query:` and `body:`: Proxmox VE, for one, takes the query's value over the body's, which would get round
+  `values:`.
+- A path with a `webhook` segment needs a rule that spells out that segment and everything after it, with no `{name}`:
+  the webhook's id decides what the call sets off. The agent can see the id in `help`.
+  A `{name}` there is a bad rule (see below). labgate 0.6.0 and older loaded any webhook rule but never allowed the
+  call, so check yours before you upgrade.
 - No `body:` means the call may have no body. `body:` lists the keys allowed, and `values:` pins a key's value.
 - `roles:` defaults to the caller role. The admin role isn't limited, so naming it in a rule is an error.
 - A bad rule, or a role the gateway doesn't have, refuses every call and names the file and line.
@@ -312,7 +326,9 @@ It promises:
   refuses any version but 1. One exception: a target with a `downloads:` line has a `downloads` key in its `access`
   (`flag`, the option that asks for a file; `mode`, `open` or `allowlist`; and the rules, as for writes, with `query`).
   It's there only once you set `downloads:`, and a client that doesn't know it, such as the v0.6.0 adapter, loses
-  nothing by ignoring it.
+  nothing by ignoring it. In the same way, `writes` has an `allow_query` key once a rule has `query:`. It repeats those
+  rules with their `query`. In `allow` they look like any other rule, and a client that doesn't know the key leaves the
+  query string for the gateway to check.
 
 `help` alone prints the same as text. `classify <target> <METHOD> <path>` returns the gateway's own verdict,
 `{"effect": "read"|"write", "allowed": true|false, "why": "…"}`, from the same code a real call runs. It sends

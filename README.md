@@ -207,9 +207,10 @@ Four limits that are easy to trip over:
   refuses it. [Why, and the one exception](docs/design.md#the-read-allowlist).
 - **What the device's API leaves out:** UniFi Protect's has no list of past events or recordings, so *"What did the
   cameras see last night?"* has no call behind it, with labgate or without.
-- **Some questions count as changes:** Home Assistant answers a few of them, such as *"What's the weather forecast?"*
-  and *"What's on my to-do list?"*, through a service call, and labgate treats every service call as a write. Without a
-  `writes:` line that allows it, it's refused ([planned change](https://github.com/sethkor/labgate/issues/111)).
+- **Some questions count as changes:** Home Assistant answers a few questions through a service call. Asking for the
+  weather forecast, a calendar's events or a to-do list counts as looking. Every other service call counts as a change,
+  and so does checking Home Assistant's configuration, which can install software. Without a `writes:` line that allows
+  it, it's refused.
 
 ## Why
 

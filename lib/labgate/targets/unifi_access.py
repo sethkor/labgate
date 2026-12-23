@@ -46,7 +46,8 @@ PRESETS = {}
 def access_doc(w, role):
     """help --json's access entry for a target whose writes: is w (a labgate.writes.Writes): help.default_access's, but
     access_allowed's path checks hold for every call (no-percent and no-dotdot-or-double-slash in path_guards; the read
-    rule's path refuses \\, a write rule's never takes one)."""
+    rule's path refuses \\, a write rule's never takes one). no-webhook-segment stays for every rule: Access's
+    reference has no such path (its own are webhooks)."""
     return {"methods": helpdoc.METHODS,
             "path_guards": [*helpdoc.GUARDS, helpdoc.DOTDOT],
             "reads": [{"methods": ["GET", "HEAD"], "path": r"/[^\\]*"}]

@@ -388,6 +388,40 @@ class Validation(FakeSSH):
                                                   "body": {"template": "{{ 1 }}"}})
         self.assertFalse(r["isError"], r)
 
+    def test_write_query_rules(self):
+        """writes.allow_query: the query parameters an allowed write may have, checked before anything is sent."""
+        rule = {"methods": ["DELETE"], "path": "/x/[0-9]+", "guards": ["no-dotdot-or-double-slash"]}
+        purge = [dict(rule, query=["purge"])]
+        for asks, path, want in ((purge, "/x/1?purge=1", None), (purge, "/x/1", None),
+                                 (purge, "/x/1?purge=1&y=2", "allowed here: purge"),
+                                 ([dict(rule, path="/y", query=["purge"])], "/x/1?purge=1", "allowed here: none"),
+                                 (None, "/x/1?y=2", None)):  # a gateway that doesn't say decides itself
+            with self.subTest(asks=asks, path=path):
+                doc = json.loads(FIXTURE.read_text())
+                writes = {"mode": "allowlist", "allow": [rule]}
+                next(t for t in doc["targets"] if t["name"] == "pve")["access"]["writes"] = (
+                    writes if asks is None else dict(writes, allow_query=asks))
+                parsed = m.parse_help(doc)
+                tool = next(t for t in m.build_tools(parsed) if t.name.endswith("pve_call_write"))
+                self.assertEqual("Query parameters allowed" in m.tool_description(tool), asks is not None)
+                args = {"method": "DELETE", "path": path}
+                if want is None:
+                    self.assertIn(path, m.build_call(parsed, tool, args, 60).words)
+                else:
+                    with self.assertRaisesRegex(m.ArgError, want):
+                        m.build_call(parsed, tool, args, 60)
+
+    def test_a_write_needs_one_rule_that_takes_its_body(self):
+        rule = {"methods": ["PUT"], "path": "/x", "guards": []}
+        doc = json.loads(FIXTURE.read_text())
+        next(t for t in doc["targets"] if t["name"] == "pve")["access"]["writes"] = {
+            "mode": "allowlist", "allow": [dict(rule, body_keys=["a"]), dict(rule, body_keys=["b"])]}
+        parsed = m.parse_help(doc)
+        tool = next(t for t in m.build_tools(parsed) if t.name.endswith("pve_call_write"))
+        m.build_call(parsed, tool, {"method": "PUT", "path": "/x", "body": {"b": 1}}, 60)
+        with self.assertRaisesRegex(m.ArgError, "body fields not allowed here: b"):
+            m.build_call(parsed, tool, {"method": "PUT", "path": "/x", "body": {"a": 1, "b": 1}}, 60)
+
     def test_ws_read_rules(self):
         s, out = self.server()
         for msg in ({"type": "get_states"}, {"type": "config/area_registry/list"},

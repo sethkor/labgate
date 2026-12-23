@@ -5,19 +5,22 @@ A device target's writes: is one of
 - open: any write (audited, and posted first with a notifier);
 - a list of presets, or a mapping of presets:, rules: and (a target with a WebSocket method, home-assistant) ws:.
 A preset is a named rule set its target module ships (PRESETS). A rule is one line, "METHOD /path/{name}/…", or the
-full form {method, path, match, body, values, roles, note}; a ws rule is a message type, or {type, values, roles,
+full form {method, path, match, query, body, values, roles, note}; a ws rule is a message type, or {type, values, roles,
 note}. Reads never come here (policy.is_read decides them); admin isn't limited (policy.check_write).
 
 - {name} is one whole path segment of [A-Za-z0-9._:-], narrowed by match: {name: <pattern>} (an anchored full match).
-- With rules, a path with .., ., //, %, \\, a webhook segment or a query string is refused before any rule is looked
-  at. A match: pattern has no inline flags, lookarounds, inner anchors, backreferences, named groups or conditionals
-  (help lists the path as one regex); a leading ^ or trailing $ is dropped.
+- With rules, a path with .., ., //, % or \\, or a query string with ;, is refused before any rule is looked at. A
+  webhook segment is allowed only by a rule that spells it out, and everything after it (a webhook's id says what it
+  sets off, so no {name} takes one). A match: pattern has no inline flags, lookarounds, inner anchors, backreferences,
+  named groups or conditionals (help lists the path as one regex); a leading ^ or trailing $ is dropped.
+- query: the query parameters a call may have, by name (absent: no query string at all); their values aren't checked.
+  None may be a body: key too: Proxmox VE takes the query's value over the body's, which would get round values:.
 - body: the top-level JSON keys a body may have (absent: no body at all). values: {key: <pattern>}, a key that must
   be there and whose value (a string, number or true/false, as JSON writes it) fully matches.
 - roles: the roles a rule allows (absent: the gateway's caller role).
 
-downloads: (which files --binary may return) is here too: absent, open, or rules: of the same shape, with query: (the
-query parameters a call may have) in place of body: and values: (DownloadRule, Downloads).
+downloads: (which files --binary may return) is here too: absent, open, or rules: of the same shape, without body: and
+values: (DownloadRule, Downloads).
 
 Stdlib only, nothing from labgate: config.py parses with it, the target modules resolve with it. Every import at the
 top (install.sh swaps lib/ under running calls).
@@ -33,7 +36,7 @@ WS_TYPE = re.compile(r"[a-z_][a-z0-9_/]{0,63}")
 ROLE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 PRESET = re.compile(r"[a-z][a-z0-9_-]{0,31}")   # a preset's name (vm-power)
 PATTERN_MAX = 200
-FULL_KEYS = {"method", "path", "match", "body", "values", "roles", "note"}
+FULL_KEYS = {"method", "path", "match", "query", "body", "values", "roles", "note"}
 # classify's body (labgate.help): a call whose body isn't known yet. Rule.refusal and
 # Writes.refusal then check the method, path and role only; the body and values: are checked when it's sent.
 UNKNOWN_BODY = object()
@@ -159,11 +162,11 @@ def _match_problem(v):
 
 
 class Rule:
-    """One REST rule: method, segs (each a literal string, or (name,) for a {name}), match {name: pattern}, body
-    (None: no body; else the keys a body may have), values {key: pattern}, roles (None until resolve() fills in the
-    caller role), note, line."""
+    """One REST rule: method, segs (each a literal string, or (name,) for a {name}), match {name: pattern}, query (the
+    query parameters a call may have; empty: no query string), body (None: no body; else the keys a body may have),
+    values {key: pattern}, roles (None until resolve() fills in the caller role), note, line."""
 
-    def __init__(self, method, path, match=None, body=None, values=None, roles=None, note=None, line=None,
+    def __init__(self, method, path, match=None, query=None, body=None, values=None, roles=None, note=None, line=None,
                  where="rule"):
         self.line = line
         if not isinstance(method, str) or method not in METHODS:
@@ -182,7 +185,7 @@ class Rule:
                 segs.append(s)
             else:
                 raise RuleError(f"{where}: path segment {s[:40]!r}: letters, digits and ._:~@+=,- or one whole "
-                                "{name} (no query string, //, .., % or a trailing /)", line)
+                                "{name} (no //, .., % or a trailing /; query: is for a query string)", line)
         self.method, self.path, self.segs = method, path, tuple(segs)
         try:
             if match is not None and not isinstance(match, dict):
@@ -202,10 +205,18 @@ class Rule:
                 if why:
                     raise RuleError(f"{where}.match.{k}: no {why} (the pattern is matched against the whole "
                                     "segment as it is)")
+            if query is not None and (not isinstance(query, list) or
+                                      not all(isinstance(k, str) and KEY.fullmatch(k) for k in query)):
+                raise RuleError(f"{where}.query: a list of the query parameters a call may have")
+            self.query = frozenset(query or ())
             if body is not None and (not isinstance(body, list) or
                                      not all(isinstance(k, str) and KEY.fullmatch(k) for k in body)):
                 raise RuleError(f"{where}.body: a list of the top-level keys a body may have")
             self.body = None if body is None else frozenset(body)
+            both = sorted(self.query & (self.body or frozenset()))
+            if both:
+                raise RuleError(f"{where}.query: {both[0]} is in body: too (a device may take the query's value over "
+                                "the body's, which values: doesn't check): name it in one of them")
             if values is not None and body is None:
                 raise RuleError(f"{where}.values: needs a body: list (without one the call has no body)")
             self.values = _values(values, self.body, where)
@@ -213,6 +224,16 @@ class Rule:
             self.note = _note(note, where)
         except RuleError as e:
             raise RuleError(str(e), line) from None
+
+    @property
+    def webhook(self):
+        """Whether the path has a webhook segment, spelled out."""
+        return any(isinstance(s, str) and s.casefold() == "webhook" for s in self.segs)
+
+    def query_refusal(self, names):
+        """None when a call may have these query parameters, else why not."""
+        extra = sorted(set(names) - self.query)
+        return f"query parameter {extra[0][:40]} isn't one the rule allows (query:)" if extra else None
 
     def refusal(self, method, segs, body, role):
         """None when this rule allows the call (segs: the request path's segments, already checked), else why not."""
@@ -242,26 +263,17 @@ class Rule:
 
 
 class DownloadRule(Rule):
-    """One downloads: rule: a Rule's method, path, match, roles and note, and query, the query parameters a call may have
-    (names, as they're sent; absent: no query string). It never looks at a body: whether a POST may be sent at all is
-    the read allowlist's and writes:'s to say, before this."""
+    """One downloads: rule: a Rule's method, path, match, query, roles and note. It never looks at a body: whether a POST
+    may be sent at all is the read allowlist's and writes:'s to say, before this."""
 
     def __init__(self, method, path, match=None, query=None, roles=None, note=None, line=None, where="rule"):
-        super().__init__(method, path, match=match, roles=roles, note=note, line=line, where=where)
+        super().__init__(method, path, match=match, query=query, roles=roles, note=note, line=line, where=where)
         if method == "HEAD":
             raise RuleError(f"{where}: a HEAD's answer has no file to download", line)
-        if query is not None and (not isinstance(query, list) or
-                                  not all(isinstance(k, str) and KEY.fullmatch(k) for k in query)):
-            raise RuleError(f"{where}.query: a list of the query parameters a call may have", line)
-        self.query = frozenset(query or ())
 
     def download_refusal(self, method, segs, names, role):
         """None when this rule allows the download (names: the call's query parameters), else why not."""
-        why = self.refusal(method, segs, UNKNOWN_BODY, role)
-        if why:
-            return why
-        extra = sorted(set(names) - self.query)
-        return f"query parameter {extra[0][:40]} isn't one the rule allows (query:)" if extra else None
+        return self.refusal(method, segs, UNKNOWN_BODY, role) or self.query_refusal(names)
 
 
 class WsRule:
@@ -290,6 +302,16 @@ class WsRule:
 
 def rule(spec, line=None, where="rule"):
     """A Rule from a one-line string ("POST /path/{name}") or a full-form dict."""
+    r = _write_rule(spec, line, where)
+    if r.webhook:
+        after = r.segs[next(i for i, s in enumerate(r.segs) if isinstance(s, str) and s.casefold() == "webhook"):]
+        if not all(isinstance(s, str) for s in after):
+            raise RuleError(f"{where}: no {{name}} after a webhook segment: spell the webhook's id out (it says what "
+                            "the call sets off)", line)
+    return r
+
+
+def _write_rule(spec, line, where):
     if isinstance(spec, str):
         parts = spec.split()
         if len(parts) != 2:
@@ -342,6 +364,11 @@ class Spec:
         self.presets, self.rules, self.ws, self.line = list(presets), list(rules), list(ws), line
 
 
+def _query_names(query):
+    """A query string's parameter names, as they're sent (an encoded name is one no rule lists)."""
+    return {p.split("=", 1)[0] for p in query.split("&") if p}
+
+
 class Writes:
     """A target's resolved allowlist: open (any write), or rules and ws rules, each with its roles filled in."""
 
@@ -355,14 +382,23 @@ class Writes:
             return None
         if not self.rules and not self.ws:
             return EMPTY if self.empty else "the target is read-only (no writes: line)"
-        if "?" in path or "%" in path or "\\" in path or "//" in path:
-            return "no query string, %, \\ or // in a write's path"
+        asks = "?" in path
+        path, _, query = path.partition("?")
+        if "%" in path or "\\" in path or "//" in path or ";" in query:   # some servers split a query at ; too
+            return "no %, \\ or // in a write's path, nor ; in its query string"
         segs = path.split("/")[1:] if path.startswith("/") else None
         if segs is None or any(s in (".", "..") for s in segs):
             return "no . or .. in a write's path"
-        if any(s.casefold() == "webhook" for s in segs):   # help's no-webhook-segment guard holds for rules
-            return "no webhook segment in a write's path"
-        why = [r.refusal(method, segs, body, role) for r in self.rules]
+        rules = self.rules
+        hooks = [i for i, s in enumerate(segs) if s.casefold() == "webhook"]
+        if hooks:   # only a rule that spells the segment out: a {name} never takes one
+            rules = [r for r in rules if len(r.segs) == len(segs) and all(r.segs[i] == segs[i] for i in hooks)]
+            if not rules:
+                return "a webhook's path needs a rule that spells it out"
+        names = _query_names(query)
+        why = [r.refusal(method, segs, body, role) or
+               ("the rule allows no query string (query:)" if asks and not r.query else r.query_refusal(names))
+               for r in rules]
         return None if None in why else next((w for w in why if w != "no rule"), "no rule in writes: allows it")
 
     def ws_refusal(self, msg, role):
@@ -397,7 +433,7 @@ class Downloads:
         segs = path.split("/")[1:] if path.startswith("/") else None
         if segs is None or any(s in (".", "..") for s in segs):
             return "no . or .. in a download's path"
-        names = {p.split("=", 1)[0] for p in query.split("&") if p}
+        names = _query_names(query)
         why = [r.download_refusal(method, segs, names, role) for r in self.rules]
         return None if None in why else next((w for w in why if w != "no rule"), "no rule in downloads: allows it")
 

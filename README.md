@@ -70,7 +70,15 @@ flowchart LR
 - **One Python file**, standard library only (Python 3.11 or later).
 
 For Claude Code there's also a [plugin](plugin/), which adds a skill that teaches Claude how to use the gateway.
-Once your gateway is [installed](#install), set up either one with [mcp/README.md](mcp/README.md).
+Once your gateway is [installed](#install), and `ssh gw help` works from your machine, two commands install the plugin
+(use your own `Host` alias from `~/.ssh/config` in place of `gw`):
+
+```sh
+claude plugin marketplace add sethkor/labgate
+claude plugin install labgate@labgate --config gateway_host=gw
+```
+
+Updates, pinning a release, permissions, Claude Desktop and other clients: [mcp/README.md](mcp/README.md).
 
 ## Install
 

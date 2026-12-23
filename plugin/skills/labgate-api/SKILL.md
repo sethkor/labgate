@@ -28,9 +28,10 @@ gateway's own name (its `gateway.name`), not the SSH host alias, and `<target>` 
 | `<gw>_refresh_tools` | Re-read the gateway's help after it was upgraded or your role changed |
 
 Only the tools your key's role may run exist. A tool refused **before sending** failed the adapter's own check
-(wrong method for a read tool, a bad path): fix the arguments or use the `_write` tool. A **gateway exit 1** is
+(wrong method for a read tool, a bad path): fix the arguments or use the `_write` tool, if there is one. A **gateway exit 1** is
 the device's HTTP error; **refused by the gateway (exit 3)** means this role may not make that call. The gateway's
-decision is final, so don't look for a way round it.
+decision is final, so don't look for a way round it. **Exit 5** means the call was made but its `jq` filter failed:
+fix the filter, and don't repeat a write.
 
 **Shell fallback** (a client with Bash but no MCP): `ssh <gateway> <target> <METHOD> <path> [@-] [--jq FILTER] [--max N]`.
 No shell runs on the gateway, so `;`, `|` and `$()` do nothing there. Quote for your local shell: the whole remote
@@ -113,6 +114,8 @@ command in double quotes, jq filters in single quotes inside, e.g.
 
 ## If it fails
 
+- The only tool is `labgate_refresh_tools`: the gateway hasn't answered yet. The server keeps trying by itself; call
+  that tool to try now, and it says what went wrong.
 - `ssh … failed (exit 255)`: no route, a wrong host alias, or the key isn't loaded (the adapter runs ssh in batch
   mode, so a key with a passphrase needs ssh-agent). Tell the user; don't fall back to the web UI without asking.
 - A 401 from a device: its key on the gateway is wrong or expired; `<gw>_check` shows which. Report it.

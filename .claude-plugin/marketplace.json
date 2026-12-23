@@ -1,0 +1,17 @@
+{
+  "name": "labgate",
+  "description": "The labgate plugin for Claude Code, from labgate's own repository",
+  "owner": {"name": "labgate contributors"},
+  "plugins": [
+    {
+      "name": "labgate",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/sethkor/labgate.git",
+        "path": "plugin",
+        "ref": "v0.4.0"
+      },
+      "description": "MCP tools for a labgate API gateway over SSH with your own key, plus the labgate-api skill"
+    }
+  ]
+}

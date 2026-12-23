@@ -24,7 +24,7 @@ November 2026. Slack moves its UI now and then, so follow their page if a label 
 | ⛔ security refusal | Alerts | `setkey`/`delkey` from a non-admin key, a reserved key name, an unknown role, a client trying the Slack flush or the secrets fetch, setup run over SSH, a credential a secret source couldn't give, a write outside a target's `writes:`, a write past the caller's write budget (`write-budget`), a `--jq` filter naming a module, file or environment word (`bad-jq`) | Spooled |
 | 🔒 certificates, credential and plugin warnings | Alerts | Certificates daily while there's a problem, then once when it's fixed; the others when they happen | Spooled |
 
-Reads, typos and usage errors other than `bad-jq` stay in the journal only. Every post ends with the id of its journal line.
+Reads (unless a plugin posts one), typos and usage errors other than `bad-jq` stay in the journal only. Every post ends with the id of its journal line.
 
 - **Routine posts fail loud, never quiet.** The routine channel is used only when `notify.slack.routine_webhook_file`
   is set and the file exists. Without it, writes and admin calls post to the alerts channel. A routine post the

@@ -3,7 +3,8 @@
 
 Expects: ssh -T -o BatchMode=yes -- <host> <remote command>. It splits the remote
 command with shlex, as the gateway's forced command does, and then:
-  * `help --json`: prints $FAKE_SSH_HELP (a file) and exits $FAKE_SSH_HELP_EXIT (default 0);
+  * `help --json`: prints $FAKE_SSH_HELP (a file) and exits $FAKE_SSH_HELP_EXIT (default 0),
+    with $FAKE_SSH_HELP_STDERR on stderr;
   * anything else: prints {"argv", "words", "stdin"} as JSON, writes $FAKE_SSH_STDERR to
     stderr and exits $FAKE_SSH_EXIT (default 0); $FAKE_SSH_STDOUT replaces the JSON.
 Every call is appended to $FAKE_SSH_LOG as one JSON line.
@@ -30,6 +31,7 @@ if os.environ.get("FAKE_SSH_SLEEP"):
 if words == ["help", "--json"]:
     with open(os.environ["FAKE_SSH_HELP"]) as f:
         sys.stdout.write(f.read())
+    sys.stderr.write(os.environ.get("FAKE_SSH_HELP_STDERR", ""))
     sys.exit(int(os.environ.get("FAKE_SSH_HELP_EXIT", "0")))
 if "FAKE_SSH_STDOUT" in os.environ:
     sys.stdout.write(os.environ["FAKE_SSH_STDOUT"])

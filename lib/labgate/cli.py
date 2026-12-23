@@ -4,6 +4,9 @@ Proxmox VE, Proxmox Backup Server), run on the gateway that holds their keys.
 Usage:
   labgate-api <target> <METHOD> <path> [body] [--jq FILTER] [--max N] [--raw] [--]
   labgate-api <target> <METHOD> <path> [body] --binary   # the answer's bytes as they come: a picture, any file
+  labgate-api <target> <METHOD> <path> --form-file <field>=<name>:<bytes>[:<type>] [--form-field <name>=<value>]
+                                                     # send a file in a form, its bytes on stdin (each option repeats)
+  labgate-api <target> <METHOD> <path> --upload <bytes> [--upload-type <type>]   # the same, the file as the whole body
   labgate-api <home-assistant target> ws '<json message>' [--jq FILTER]  # Home Assistant WebSocket API
   labgate-api check                                  # test every credential and every certificate
   labgate-api help [--json]                          # what this role may run here (--json: labgate-help version 1)
@@ -28,6 +31,9 @@ body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgat
 --max:   truncate output to N chars (default 20000, 0 = no limit); the "…[truncated" line goes to stderr
 --binary: the answer as a file's bytes on stdout, for the calls labgate.yaml's downloads: allows (off without one);
          its type and size, or the device's error, go to stderr. Not with --jq or --max
+--form-file, --upload: a POST, PUT or PATCH that sends files from stdin, each of exactly the size given; several come
+         one after another, in the options' order. labgate.yaml's writes: must allow it (files:). Never a file on the
+         gateway. Not with a body or --binary
 --:      ends the options: every word after it is a path, body or argument, even one starting with -
 exit:    0 done, 1 HTTP 400 or more or the device couldn't be reached, 2 usage, 3 refused (nothing sent),
          5 the call was made but --jq failed on its answer
@@ -48,7 +54,7 @@ Paths are relative to each target's API root, e.g.
 # (install.sh swaps lib/ under running calls).
 import contextlib, fcntl, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, time
 
-from labgate import certs, config, gateway, http, keys, plugins, policy, secrets, setup, targets, writes
+from labgate import certs, config, gateway, http, keys, plugins, policy, secrets, setup, targets, uploads, writes
 from labgate import help as helpdoc   # not the builtin help
 from labgate.targets import typemap
 
@@ -345,6 +351,7 @@ for _name, _t in gateway.CFG.targets.items():
     try:
         policy.TARGETS[_name] = TYPE_MODULES[_t.type].make(_t)
         policy.TARGETS[_name].downloads = targets.downloads_for(_t)   # the same for every type
+        policy.TARGETS[_name].uploads = True
     except writes.RuleError as e:   # writes: names a preset its module hasn't, or a role (downloads: too) this
         # gateway hasn't
         gateway.CONFIG_ERROR = gateway.CONFIG_ERROR or f"{gateway.CONFIG_FILE}:{e.line}: {e}"
@@ -423,16 +430,20 @@ def _main(argv):
         policy.plugins_report()
     target_opts = {o: (n, fn) for n, t in policy.TARGETS.items() for o, fn in t.options.items()}   # a plugin target's --box, say
     opts = {"--jq": None, "--max": str(gateway.DEFAULT_MAX), **{o: None for o in target_opts}}
-    raw, binary, args, i, given = False, False, [], 0, set()
+    raw, binary, args, i, given, sends = False, False, [], 0, set(), []
     ended = len(argv)   # where the options ended: at a -- the loop took as one (not an option's value), else the end
     while i < len(argv):
         a = argv[i]
-        if a in opts:
+        if a in opts or a in uploads.OPTIONS:
             if i + 1 >= len(argv) or (a == "--max" and not argv[i + 1].isdigit()):
                 policy.audit("refused", target=a, reason="usage")
                 print(f"{gateway.PROG}: {a} needs a value" + (" (a number)" if a == "--max" else ""), file=sys.stderr)
                 print(usage(), file=sys.stderr); return 2
-            opts[a] = argv[i + 1]; given.add(a); i += 2; continue
+            if a in uploads.OPTIONS:   # in order, and more than once
+                sends.append((a, argv[i + 1]))
+            else:
+                opts[a] = argv[i + 1]; given.add(a)
+            i += 2; continue
         if a == "--":   # the end of the options: what follows is words, so a path may start with - (--jq)
             args += argv[i + 1:]
             ended = i
@@ -449,6 +460,7 @@ def _main(argv):
     refuse_bad_jq(opts["--jq"])   # before anything is read or sent; posted, so it never hides a later refusal
     if binary:   # only for a REST call: nothing else answers with a file; posted, as bad-jq is
         refuse_bad_binary(args, given)
+    upload = upload_of(args, sends, binary) if sends else None   # posted when it can't be used, as those are
     # The plugins' roles, before anything reads secrets.env: a role with a prefix runs its commands and nothing else;
     # then another role's prefix is that role's alone (`vm …` from the caller role: vm-role); then a role without one
     # runs its commands or a REST call to its plugin's own targets, nothing else
@@ -540,7 +552,7 @@ def _main(argv):
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {policy._clean(method)[:20]} isn't a method "
                                      f"{gateway.PROG} sends, only {', '.join(writes.METHODS)} (refused, nothing sent)",
                       target)
-    body = None
+    body = upload   # None without one; writes: and the gates see what's sent, not the bytes
     if len(args) > 3:
         src = args[3]
         try:
@@ -571,6 +583,10 @@ def _main(argv):
             pass
     if binary:   # labgate.yaml's downloads:, after writes: (a download that counts as a write needs both)
         policy.check_download(target, method, sent)
+    if upload and gateway.MAX_UPLOAD and upload.size > gateway.MAX_UPLOAD:
+        policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {upload.size} bytes is over "
+                                     f"{gateway.MAX_UPLOAD // (1024 * 1024)} MiB (gateway.max_upload_mib; refused, "
+                                     "nothing sent)", target)
     # its credentials first (the boot fetch's copy for a secret-refs key): a failure refuses before anything is sent
     conn = targets.connect(ts, target)
     owner = policy.TARGETS[target].owner
@@ -587,13 +603,20 @@ def _main(argv):
         policy.announce_call(*logged)
         if binary:
             return download(conn, method, path, body, logged, raw)
+        # an upload's audit line has the files' names and size, never what's in them
+        sent_files = {"fname": upload.names, "size": upload.size} if upload else {}
         with policy.no_hangup():
             try:
-                status, out = http.rest(*ts[target], method, path, body)
+                if upload:
+                    status, out = http.upload(*conn, method, path, uploads.Stream(upload))
+                else:
+                    status, out = http.rest(*ts[target], method, path, body)
             except Exception as e:
-                policy.audit("call", *logged, status=f"error:{type(e).__name__}")
+                if isinstance(e, uploads.UploadStopped):
+                    sent_files["size"] = e.size   # what was passed on
+                policy.audit("call", *logged, status=f"error:{type(e).__name__}", **sent_files)
                 sys.exit(f"{gateway.PROG}: {type(e).__name__}: {e}")
-            policy.audit("call", *logged, status=status)
+            policy.audit("call", *logged, status=status, **sent_files)
     return emit(status, out, opts["--jq"], int(opts["--max"]), raw)
 
 
@@ -610,6 +633,29 @@ def refuse_bad_binary(args, given):
     if t is None or t.words or args[1].upper() not in set(writes.METHODS) - {"HEAD"}:
         policy.refuse("bad-binary", f"{gateway.PROG}: --binary is for a REST call that can return a file: "
                                     "<target> <METHOD> <path> --binary (any method but HEAD; refused, nothing sent)")
+
+
+def upload_of(args, sends, binary):
+    """The uploads.Upload that sends (the upload options as given) describes, or bad-upload: options that can't be used,
+    a call that can't take a file, or one on the read allowlist, since an upload is always a write (announced first,
+    refused on a read-only target). Before anything is read or sent; exit 2 but posted, for refuse_bad_binary's
+    reason."""
+    def bad(why):
+        policy.refuse("bad-upload", f"{gateway.PROG}: {why} (refused, nothing sent)")
+    t = policy.TARGETS.get(args[0]) if len(args) == 3 else None
+    if t is None or t.words or args[1].upper() not in uploads.METHODS:
+        bad(f"{', '.join(uploads.OPTIONS)} are for a REST call without another body: <target> "
+            f"<{'|'.join(uploads.METHODS)}> <path>")
+    if binary:
+        bad("a call that sends a file can't ask for one: not with --binary")
+    if not t.uploads:
+        bad("this target takes no files")
+    if policy.is_read(args[0], args[1], args[2] if args[2].startswith("/") else "/" + args[2]):
+        bad("this call only reads, so it takes no file")
+    try:
+        return uploads.parse(sends)
+    except uploads.BadUpload as e:
+        bad(e)
 
 
 def _to_stdout(data):

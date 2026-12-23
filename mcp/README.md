@@ -43,6 +43,8 @@ flowchart LR
   anything else private once you're done. A download that fails part-way leaves no file. A
   big one can take up to an hour, and until it ends, changes to that device wait their turn. While a `_fetch_write`
   runs, other changes on the same gateway wait too.
+- **It can't send files.** An upload tool would let the model name any file on your machine. Where `writes:` allows an
+  upload, the agent can use [SSH](../docs/design.md#uploads-sending-a-file).
 - **No credentials, no HTTP, no shell.** It holds nothing but the host alias. ssh gets an argv list; the call's words
   are joined with shlex quoting into ssh's one remote-command argument, which the gateway splits again (it runs no
   shell either). Options come first, then `--` (the gateway parses no option after it), then the positionals, so a

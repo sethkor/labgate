@@ -13,17 +13,21 @@ version since yours, oldest first, so you can skip versions. For each one it doe
 It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
 `--config` is never changed: you only get the warnings.
 
-## From 0.7.0 or older to 0.8.0 or later
+## From 0.7.0 to 0.8.0
 
-`writes: open` allows any change, and from 0.8.0 that includes sending files to the device. If you have it,
-`install.sh` names the targets:
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
 
-```text
-note: `writes: open` now also allows sending files: proxmox-ve (docs/upgrading.md)
-```
+- **`writes: open` now also allows sending files** to that device, from your agent and from your admin key. Rules allow
+  none until you add one with `files:`. If you'd rather your agent didn't send files, replace `open` with rules
+  ([uploads](design.md#uploads-sending-a-file)).
+  `install.sh` names the targets this affects:
+  ``note: `writes: open` now also allows sending files: proxmox-ve``.
+- **If you wrote a plugin:** `--upload`, `--upload-type`, `--form-file` and `--form-field` are labgate's own options now,
+  so a plugin that adds one of those names is left out. On a target that takes its own words, such as an AWS gateway's,
+  put a word like that after `--`.
 
-If that's fine, there's nothing to do. If not, replace `open` with
-[rules](design.md#writes-the-write-allowlist) for the changes you want: a rule doesn't allow a file unless it says so.
+**Going back to 0.7.0:** first take out every rule with `files:`, and `max_upload_mib`, if you used them. An older version
+refuses every call when it finds a line it doesn't know.
 
 ## From 0.6.0 or older to 0.7.0 or later
 

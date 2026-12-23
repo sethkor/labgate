@@ -46,6 +46,10 @@ class Target:
     downloads: which calls may return a file (--binary; labgate.writes.Downloads, from labgate.yaml's downloads: by
     downloads_for, set by labgate.cli), checked by policy.check_download. None: none may (a plugin's target, unless it
     sets one).
+    uploads: whether a call may send a file (labgate.uploads): True for labgate.yaml's targets (labgate.cli), whose
+    writes: then decides. False for a plugin's unless it sets it, since its allowed and owner then get an
+    uploads.Upload as the body, which a check written for JSON wouldn't know. help lists them only where writes: is
+    labgate's (Target.writes); another target says so in its own help.
     title and help: what help --json says of it (labgate.help): title, a few words (its
     type's, never a URL or host); help, {"call": the REST call's description (absent: no REST call),
     "verbs": [the schema's verb entries for its commands and methods, argv after the target's name], "hidden":
@@ -54,7 +58,7 @@ class Target:
     def __init__(self, base, auth, ctx, probe, unwrap=False, get_denied=(), read_posts=(), ws_read=None,
                  commands=None, methods=None, allowed=None, opt_in=False, owner=None, probe_fn=None, reads=False,
                  pin=None, needs=None, options=None, precheck=None, writes=None, title="", help=None, words=None,
-                 read_encoded=(), downloads=None):
+                 read_encoded=(), downloads=None, uploads=False):
         self.base, self.auth, self.ctx, self.probe, self.unwrap, self.pin = base, auth, ctx, probe, unwrap, pin
         self.needs = needs
         self.probe_fn, self.reads = probe_fn, reads
@@ -63,7 +67,7 @@ class Target:
         self.commands, self.methods = dict(commands or {}), dict(methods or {})
         self.allowed, self.opt_in, self.owner = allowed, opt_in, owner
         self.options, self.precheck, self.words = dict(options or {}), precheck, words
-        self.writes, self.downloads = writes, downloads
+        self.writes, self.downloads, self.uploads = writes, downloads, uploads
         self.title, self.help = title, dict(help or {})
 
     def connect(self, env):

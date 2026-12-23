@@ -18,7 +18,7 @@ TESTS, LIB, T = sys.argv[1:4]
 sys.path.insert(0, TESTS)
 sys.path.insert(0, LIB)
 import stubhttp
-from labgate import config, writes
+from labgate import config, uploads, writes
 fails = 0
 def check(name, cond, got=None):
     global fails
@@ -381,6 +381,12 @@ bad("match: a pattern Python can't read", "      rules:\n        - {method: POST
 bad("values: without body:", "      rules:\n        - {method: POST, path: /x, values: {a: b}}\n", "f.yaml:5")
 bad("values: a key body: doesn't list", "      rules:\n        - {method: POST, path: /x, body: [a], values: {b: c}}\n",
     "f.yaml:5")
+bad("files: neither raw nor a list", "      rules:\n        - {method: POST, path: /x, files: a}\n", "f.yaml:5")
+bad("files: on a method without a body", "      rules:\n        - {method: DELETE, path: /x, files: [a]}\n", "f.yaml:5")
+bad("files: raw with body:", "      rules:\n        - {method: POST, path: /x, files: raw, body: [a]}\n", "f.yaml:5")
+bad("files: a field body: has too", "      rules:\n        - {method: POST, path: /x, files: [a], body: [a]}\n", "f.yaml:5")
+bad("files: a field query: has too", "      rules:\n        - {method: POST, path: /x, files: [a], query: [a]}\n", "f.yaml:5")
+bad("files: raw with values:", "      rules:\n        - {method: POST, path: /x, files: raw, values: {a: b}}\n", "f.yaml:5")
 bad("query: not a list", "      rules:\n        - {method: POST, path: /x, query: a}\n", "f.yaml:5")
 bad("query: a key body: has too (Proxmox VE takes the query's value over the body's)",
     "      rules:\n        - {method: PUT, path: /x, query: [a], body: [a], values: {a: b}}\n", "f.yaml:5")
@@ -417,7 +423,17 @@ for f in [os.path.join(REPO, "README.md"), *sorted(glob.glob(os.path.join(REPO, 
 DOOR = "/doors/11111111-2222-3333-4444-555555555555/"
 V1 = "/proxy/network/integration/v1/sites/s1/"
 AP = V1 + "devices/11111111-2222-3333-4444-555555555555/actions"
+def form(*sends):
+    return uploads.parse([("--form-file" if ":" in s else "--form-field", s) for s in sends])
+ISO = "/nodes/pve-a/storage/local/upload"
 for typ, yes, no in (
+        ("proxmox-ve", ("POST", ISO, form("content=iso", "filename=a.iso:5")),
+         ("POST", ISO, form("content=vztmpl", "filename=a.iso:5"))),
+        ("proxmox-ve", ("POST", ISO, form("content=iso", "filename=a.iso:5")),
+         ("POST", ISO, form("content=iso", "filename=a.img:5"))),
+        ("proxmox-ve", ("POST", ISO, form("content=iso", "filename=a.iso:5")), ("POST", ISO, {"content": "iso"})),
+        ("unifi-access", ("POST", "/users/u1/avatar", form("file=a.jpg:5:image/jpeg")),
+         ("POST", "/api_server/certificates", form("key=k.pem:5", "cert=c.pem:5"))),
         ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", "/doors/d2/unlock", None)),
         ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", DOOR + "lock_rule", None)),
         ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", DOOR + "unlock", {"actor_id": "x", "actor_name": "y"})),

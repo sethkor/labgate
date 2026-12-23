@@ -129,6 +129,7 @@ SECRETS = CFG.secrets_file
 DEFAULT_MAX = 20000
 MAX_RESPONSE = CFG.max_response_mib * 1024 * 1024   # gateway.max_response_mib: a device answer past it is refused
 MAX_DOWNLOAD = CFG.max_download_mib * 1024 * 1024   # gateway.max_download_mib: a --binary answer's own cap, 0 none
+MAX_UPLOAD = CFG.max_upload_mib * 1024 * 1024   # gateway.max_upload_mib: the files one call may send, 0 no limit
 STATE_DIR = CFG.state_dir if not CONFIG_ERROR else "/dev/null/no-state"   # nowhere: every call is refused anyway
 SEQ_FILE = os.path.join(STATE_DIR, "seq")
 ACTIONS_STATE = os.path.join(STATE_DIR, "actions-last.json")   # labgate-api --actions: each row's last run (labgate.cli)

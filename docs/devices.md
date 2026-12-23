@@ -364,9 +364,31 @@ visitor, for good if it adds `?is_force=true`, and needs `edit:visitor` on the t
           query: [is_force]
 ```
 
-Files can't be sent yet, such as a person's picture
-([planned](https://github.com/sethkor/labgate/issues/107)). Allowed and refused writes are posted to Slack [as
-above](#before-you-start). (Sections 1.1 and 7.9 to 7.12 of Ubiquiti's reference.)
+Sending a file needs a rule with `files:`. This one lets the agent set a person's picture, and needs `edit:user` on the
+token, which also allows much more than that:
+
+```yaml
+  unifi-access:
+    url: https://unifi.home.arpa:12445
+    cert_sha256: <64 hex digits>
+    writes:
+      rules:
+        - method: POST
+          path: /users/{id}/avatar
+          files: [file]
+```
+
+```sh
+size=$(($(wc -c < person.jpg)))
+ssh gw "unifi-access POST /users/<id>/avatar --form-file file=person.jpg:$size:image/jpeg" < person.jpg
+```
+
+A new certificate for the console (`/api_server/certificates`) is two files in one form, `key` and `cert`. Better to do
+that one by hand: the private key would pass through the agent, and every call fails until you set the new
+certificate's `cert_sha256`. How uploads work: [design](design.md#uploads-sending-a-file).
+
+Allowed and refused writes are posted to Slack [as
+above](#before-you-start). (Sections 1.1, 3.30, 7.9 to 7.12 and 12.1 of Ubiquiti's reference.)
 
 **Upgrading from labgate 0.6.0 or older?** Those versions ignored `writes:` for UniFi Access and held the admin key to
 reads. If your target already has a `writes:` line, it takes effect when you upgrade.
@@ -655,6 +677,32 @@ adds `?purge=1` (the role needs `VM.Allocate` on them):
           match: {vmid: '9[0-9]{2}'}
           query: [purge]
 ```
+
+This one lets the agent send ISO images from its machine to the storage named `local` (the role needs
+`Datastore.AllocateTemplate` on `/storage/local`):
+
+```yaml
+  proxmox-ve:
+    url: https://pve-a.home.arpa:8006
+    writes:
+      rules:
+        - method: POST
+          path: /nodes/{node}/storage/local/upload
+          files: [filename]
+          body: [content, checksum-algorithm, checksum]
+          values: {content: iso, filename: '[A-Za-z0-9_.-]+[.]iso'}
+```
+
+```sh
+size=$(($(wc -c < debian.iso)))
+ssh gw "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=iso --form-file filename=debian.iso:$size" < debian.iso
+```
+
+Give the text fields in the order `content`, `checksum-algorithm`, `checksum`: Proxmox VE reads them in that order. An
+image over 1 GiB needs a higher `gateway.max_upload_mib`. **An image of the same name is replaced**, so narrow
+`filename` if that matters. Keep spaces and other characters out of its pattern, as above: Proxmox VE turns them into
+`_`, so `my disk.iso` would replace `my_disk.iso`. The answer is a task's ID: check that the task ended well. How uploads work:
+[design](design.md#uploads-sending-a-file).
 
 ### 7. Text other people can influence
 

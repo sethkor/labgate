@@ -22,11 +22,12 @@ import types
 
 from labgate import PLUGIN_API, config
 from labgate.targets import Target
+from labgate.uploads import OPTIONS as UPLOAD_OPTIONS
 
 NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")   # lib/plugins/<name>.py; install.sh pushes only a-z, 0-9 and _ names
 OPTION = re.compile(r"--[a-z][a-z-]{0,30}")   # a target's own option (--box, say)
 CORE_OPTIONS = {"--jq", "--max", "--raw", "--binary", "--help", "--slack-flush", "--fetch-secrets", "--actions",
-                "--import-keys"}
+                "--import-keys", *UPLOAD_OPTIONS}
 SOURCE_MAX = 1024 * 1024                    # bytes: a plugin is a few hundred lines
 WHY_MAX = 200                               # characters of a left-out plugin's reason
 ONLY_MAX = 300                              # characters of a role's refusal message

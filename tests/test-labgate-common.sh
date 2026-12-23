@@ -14,9 +14,9 @@ sys.path.insert(0, sys.argv[1])
 from labgate import common
 T = sys.argv[3]
 fails = 0
-def check(name, cond):
+def check(name, cond, got=""):
     global fails
-    print(("ok   " if cond else "FAIL ") + name); fails += 0 if cond else 1
+    print(("ok   " if cond else "FAIL ") + name + ("" if cond or got == "" else f" (got {got!r})")); fails += 0 if cond else 1
 
 # clean
 check("clean: spaces, quotes, =, backslash and controls become _", common.clean('a b"c\'d=e\\f\x01g') == "a_b_c_d_e_f_g")

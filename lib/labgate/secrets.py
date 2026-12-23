@@ -658,8 +658,17 @@ def fetch_secrets():
             os.unlink(CACHE_FILE)
         print(f"{gateway.PROG}: no references in the secret-refs file: nothing to fetch")
         return 0
-    # Before the try: a stop while it waits (Stopped) leaves the copy as it was, as no read has run
-    wait_for_dns(sorted({s.wait_for for s, _ in map(parse_reference, refs.values()) if s.wait_for}))
+    hosts = sorted({s.wait_for for s, _ in map(parse_reference, refs.values()) if s.wait_for})
+    if hosts:
+        try:
+            wait_for_dns(hosts)
+        except Stopped as s:   # no read has run: the copy stays as it was. Posted every time, as one in the reads is
+            policy.post_or_spool(
+                f":warning: {gateway.GW}: the secrets fetch was stopped ({s.signame}) while waiting for "
+                f"{policy.slack_text(', '.join(hosts))} to resolve, before any read, so any copy there was is left as it "
+                f"was. Is {UNIT}'s TimeoutStartSec long enough for the wait (up to about {DNS_WAIT_S} s) and its sources? "
+                f"`{gateway.hint('log_unit', unit=UNIT)}`")
+            sys.exit(f"{s.code} while waiting for DNS, any copy left as it was")
     keep, expired = None, False
     try:   # any way out before the new copy is in place removes the old one (but a stop's, above): no older value
         env = load_env()

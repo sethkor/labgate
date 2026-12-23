@@ -21,6 +21,8 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   names ([configuration](design.md#configuration)), and `wait_for` on a secret source
   ([secret sources](design.md#secret-sources)). Without them everything is where it was.
 - **With Slack:** `--actions` tried with a key that may not run it is now posted. Before, only the log had it.
+- **`allow suggest` on a machine with no `labgate` user** now reads the log lines of a user called `hl`, the older name, if
+  there is one. Before, it asked for `--uid`, which still works.
 - **If a script reads errors:** a failed `--jq`'s error is now cut at `--max` (20,000 characters unless you set it, and never
   under 1,000). `--max 0` gives all of it. A secrets file that can't be opened gives one plain line.
 

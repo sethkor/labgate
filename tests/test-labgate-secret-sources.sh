@@ -929,7 +929,8 @@ for s in secrets.STOP_SIGNALS:
     signal.signal(s, signal.SIG_DFL)
 signal.pthread_sigmask(signal.SIG_UNBLOCK, secrets.STOP_SIGNALS)
 check("wait_for: stopped while waiting: the copy as it was, no read run", rc not in (0, 1) and cache() == kept and srclog() == []
-      and "stopped (SIGTERM)" in str(out), (rc, out))
+      and "stopped (SIGTERM) while waiting for DNS" in str(out), (rc, out))
+check("wait_for: ... and posted, naming the host", len(posts) == 1 and "stopped (SIGTERM) while waiting for vault.example.com" in posts[0], posts)
 refs(None)
 secrets._resolves = fake_resolves
 waits()

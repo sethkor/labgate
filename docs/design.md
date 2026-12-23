@@ -524,8 +524,8 @@ gateway:
 ```
 
 After changing `refs_file` or `run_dir`, move the file, change your units to match (and a path unit that watches the
-file) and run the fetch. Until then the calls that need a fetched key are refused, or, while the file isn't under its new
-name, the keys are taken as not set.
+file) and run the fetch. With a new `run_dir`, calls that need a fetched key are refused until it has run. While the file
+isn't under its new name, its keys are taken as not set.
 
 ## Secrets backends
 
@@ -568,7 +568,7 @@ Then a `secret-refs` line `UNIFI_NETWORK_API_KEY=1password:op://Gateway/unifi/cr
 make a reference. A secrets-file value that looks like one (`op://…`, or `<source>:…` for a defined source)
 refuses every call, saying to move it, so a reference is never sent to a device as a key. A key in both the secrets
 file and `secret-refs` refuses every call too (delkey the secrets-file one), so a stale literal can't come back if
-`secret-refs` goes missing. While a file named `hl-keys` (the old name of `secret-refs`) sits beside
+`secret-refs` goes missing. While a file named `hl-keys` (the old name of `secret-refs`, unless `refs_file` names it) sits beside
 `labgate.yaml`, every call is refused.
 
 **The environment is an allowlist.** The command gets `PATH=/usr/bin:/bin` (not `/usr/local/bin`: a wrapper script
@@ -640,11 +640,11 @@ Sources are read by the boot fetch only. A call never runs one: it reads the cop
 - **Waiting for DNS.** A container or VM can start the unit before its DNS answers, and then every read fails until the
   unit's next try. With `wait_for: <host name>` on a source, the fetch first looks that name up every 2 seconds until it
   resolves, for about 60 seconds at most (all sources together), then reads anyway. Only sources the `secret-refs` file
-  uses count. Without the line nothing waits. If it's stopped while waiting, the copy stays as it was. Allow for the wait
-  in `TimeoutStartSec`.
+  uses count. Without the line nothing waits. If it's stopped while waiting, the copy stays as it was. Slack gets
+  a post, so a `TimeoutStartSec` too short for the wait shows.
 - The unit must use `KillMode=control-group` (systemd's default), so that stopping it kills every process a source
   started, even one that left its process group, and a `TimeoutStartSec` longer than all its reads can take
-  (the references times each source's `timeout`, plus a margin):
+  (the references times each source's `timeout`, plus 60 seconds if a source has `wait_for`, plus a margin):
 
   ```ini
   [Unit]
@@ -666,7 +666,8 @@ Sources are read by the boot fetch only. A call never runs one: it reads the cop
   the reads that finished are written as any run's and the ones not reached as errors, and the stop is posted. So a
   fetch that keeps being stopped (a `TimeoutStartSec` too short) shows, rather than leaving an old copy looking
   current. A stop during the reads with none of them finished leaves a working copy as it was; a stop before the reads
-  begin (while the fetch reads its files) removes the copy, failing closed. `SIGKILL` can't be caught; then the unit's
+  begin (while the fetch reads its files) removes the copy, failing closed, but one during a `wait_for` wait leaves it
+  as it was. `SIGKILL` can't be caught; then the unit's
   control group is what stops the sources. A tool that puts a process in a process group of its own (`setpgid`, a
   shell's job control) escapes the group kill but not the control group; one that also leaves the control group
   can't be contained by either.

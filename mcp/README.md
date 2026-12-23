@@ -73,7 +73,7 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
 Options: `--host` (required: the alias or `user@host`), `--ssh` (path to ssh, default `ssh` on `PATH`),
 `--timeout` (seconds per call, default 60; a verb with a `timeout_s` of its own, such as a backup, gets at
 least that plus 30), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max`
-cuts at 20,000 characters).
+cuts at 20,000 characters), `--read-only` (offer no write tools, below).
 Logs go to stderr.
 
 ## Claude Code
@@ -152,6 +152,16 @@ Desktop starts servers without your shell's `PATH`, so give full paths: `which p
 Python's (3.11 or later), and add `"--ssh", "/path/to/ssh"` to `args` if it can't find `ssh`.
 Restart Desktop; the tools appear under the server's name and Desktop asks before each call unless you
 allow it.
+
+## Read-only
+
+`--read-only` leaves out every tool that isn't a read: the `_write` tools, a backup, and any call the gateway doesn't
+publish read rules for. It's for trying labgate out, or for a session that should only look, whatever your key's role
+may do. In the plugin it's the "Read-only" setting (off by default). `--read-only false` is the same as leaving it out.
+
+**It's a convenience on your machine, not the enforcement.** Whoever can change the adapter's options, or run `ssh`
+with your key, isn't held by it. What stops a write is the gateway: your key's role, and `writes:` in `labgate.yaml`.
+For an agent that must never write, give its key a role that can't.
 
 ## Several calls at once
 

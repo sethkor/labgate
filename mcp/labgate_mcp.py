@@ -929,7 +929,13 @@ class Gateway:
             return Result(None, "", "", f"can't run {self.ssh}: {e.strerror or e}")
         with proc:  # closes the pipes and reaps ssh on every way out
             try:
-                got = self._communicate(proc, stdin if stdin is not None else b"", timeout, ctl)
+                # One call with the whole timeout: on older Pythons (3.12, say) a second communicate() after a timeout
+                # never sends what's left of a big body.
+                # A cancel's kill ends it, unless something ssh started (a ProxyCommand) keeps the pipes open.
+                got = proc.communicate(stdin if stdin is not None else b"", timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                got = None
             except BaseException:
                 proc.kill()
                 raise
@@ -947,23 +953,6 @@ class Gateway:
             out += f"\n[labgate-mcp: output cut at {self.max_output} bytes]"
         err = stderr[:20000].decode("utf-8", "replace")
         return Result(proc.returncode, out, err)
-
-    @staticmethod
-    def _communicate(proc: subprocess.Popen, data: bytes | None, timeout: float,
-                     ctl: Control) -> tuple[bytes, bytes] | None:
-        """ssh's output, or None when it was killed: out of time or cancelled. It looks up once a second because
-        something ssh started (a ProxyCommand) can hold the pipes open after ssh itself was killed."""
-        end = time.monotonic() + timeout
-        while True:
-            try:
-                return proc.communicate(data, timeout=min(1.0, max(0.0, end - time.monotonic())))
-            except subprocess.TimeoutExpired:
-                data = None  # communicate keeps what it hasn't sent yet, and refuses it a second time
-                if ctl.cancelled:
-                    return None
-                if time.monotonic() >= end:
-                    proc.kill()
-                    return None
 
     def cancel(self, ctl: Control) -> bool:
         """Kill this call's ssh, or keep it from starting. True: it had started, so the call may have been made."""

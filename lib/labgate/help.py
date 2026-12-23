@@ -97,8 +97,8 @@ def writes_doc(w, role):
 
 
 def downloads_doc(t, role):
-    """A target's downloads for this role, as access.downloads, or None when it has none (then the key is left out, so
-    a gateway whose labgate.yaml has no downloads: answers as before): mode open, or allowlist with the rules this role
+    """A target's downloads for this role, as access.downloads, or None when it has none (downloads: none, or a
+    plugin's target without them: then the key is left out): mode open, or allowlist with the rules this role
     is in (query: the query parameters a call may have). flag: the option that asks for a file."""
     d = t.downloads
     if d is None or d.off:

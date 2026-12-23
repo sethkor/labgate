@@ -112,6 +112,13 @@ def open_sends_files(targets):
     return [f"`writes: open` now also allows sending files: {', '.join(names)}"] if names else []
 
 
+def files_are_returned(targets):
+    """0.11.0, tell. A target without a downloads: line returned no files; now it's as with open."""
+    names = [name for name, t in targets.items() if t.downloads is None]
+    said = "your agent can now fetch files, such as camera pictures (`downloads: none` on a target turns it off): "
+    return [said + ", ".join(names)] if names else []
+
+
 def raw_targets(targets):
     """The targets with a files: raw rule."""
     return [name for name, t in targets.items()
@@ -138,6 +145,7 @@ STEPS = (
     ("0.8.0", "tell", open_sends_files),
     ("0.9.0", "tell", raw_refuses_parameters),
     ("0.10.0", "tell", raw_refuses_older_json),
+    ("0.11.0", "tell", files_are_returned),
 )
 
 

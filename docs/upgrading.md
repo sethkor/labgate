@@ -13,6 +13,21 @@ what changed in every version since yours, so you can skip versions. For each on
 It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
 `--config` is never changed: you only get the warnings.
 
+## From 0.10.0 to 0.11.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
+
+- **New, and on: your agent can fetch pictures and files.** Ask it *"Show me the driveway camera"*. Until now that
+  needed a `downloads:` line. `install.sh` names the targets this changes.
+  - It can fetch any file the device's key can read: camera pictures, UniFi Access's door videos, and files from backups
+    if the key may read those. These are reads, so they're only in the log. A target with no `writes:` line stays
+    read-only.
+  - **`writes: open` on UniFi Network now also allows its backup files**, which hold the console's secrets.
+  - **To turn it off** for a target, add `downloads: none` to it. To allow only some files, give it
+    [rules](design.md#downloads-which-files-may-be-returned). A `downloads:` line you already have works as before.
+- **Going back to 0.10.0:** first take out every `downloads: none`. An older version refuses every call when it finds a
+  line it doesn't know, and without the line it returns no files anyway.
+
 ## From 0.9.0 to 0.10.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml` unless your agent uploads JSON under a
@@ -156,7 +171,8 @@ targets:
 ```
 
 If you set `writes: open` only because a call needed such an option, you can now replace it with a rule. To let your
-agent fetch files, such as a camera's picture, see [`downloads:`](design.md#downloads-which-files-may-be-returned).
+agent fetch files, such as a camera's picture, which is on without a line from 0.11.0, see
+[`downloads:`](design.md#downloads-which-files-may-be-returned).
 
 ### Going back to 0.6.0
 

@@ -131,7 +131,7 @@ class Steps(Case):
 
     def test_only_later_steps_run(self):
         for old, new, files in (("0.7.0", "0.8.0", True), ("0.7.3", "0.10.0", True), ("0.7.0", "0.7.1", False),
-                                ("0.8.0", "0.8.0", False), ("0.8.0", "0.9.0", False), ("0.10.0", "0.11.0", False),
+                                ("0.8.0", "0.8.0", False), ("0.8.0", "0.9.0", False), ("0.10.0", "0.10.1", False),
                                 ("0.9.0", "0.7.0", False)):
             with self.subTest(old=old, new=new):
                 rc, out, err = self.run_on(self.BOTH, old, new)
@@ -145,7 +145,7 @@ class Steps(Case):
         more = ("note: rules with `files: raw` now also refuse x-json and ndjson content types: home-assistant "
                 "(docs/upgrading.md)\n")
         for old, new, want in (("0.8.0", "0.9.0", note), ("0.8.0", "0.8.1", ""), ("0.9.0", "0.10.0", more),
-                               ("0.8.0", "0.10.0", note + more), ("0.9.0", "0.9.1", ""), ("0.10.0", "0.11.0", "")):
+                               ("0.8.0", "0.10.0", note + more), ("0.9.0", "0.9.1", ""), ("0.10.0", "0.10.1", "")):
             with self.subTest(old=old, new=new):
                 self.assertEqual(self.run_on(text, old, new), (0, text, want))
 
@@ -165,6 +165,22 @@ class Steps(Case):
         self.assertEqual((rc, out), (0, ""))
         self.assertIn("could now unlock doors", err)
         self.assertIn(self.FILES + "unifi-access (", err)
+
+    def test_files_are_told_from_0_11(self):
+        said = "your agent can now fetch files, such as camera pictures (`downloads: none` on a target turns it off): "
+        set_ = "".join(f"  {name}:\n    type: proxmox-ve\n    url: https://pve.home.arpa:8006\n    downloads: {line}\n"
+                       for name, line in (("a", "open"), ("b", "none"), ("c", "{rules: [GET /x]}")))
+        for text, old, new, names in ((HASS + set_, "0.10.0", "0.11.0", "home-assistant"),
+                                      (self.BOTH, "0.10.0", "0.11.0", "door, proxmox-ve, home-assistant"),
+                                      ("targets:\n" + set_, "0.10.0", "0.11.0", None),
+                                      (HASS, "0.10.0", "0.10.1", None), (HASS, "0.11.0", "0.12.0", None)):
+            with self.subTest(old=old, new=new, names=names):
+                rc, out, err = self.run_on(text, old, new)
+                self.assertEqual((rc, out), (0, text), err)
+                if names:
+                    self.assertIn(f"note: {said}{names} (docs/upgrading.md)\n", err)
+                else:
+                    self.assertNotIn(said, err)
 
     def test_bad_versions_are_usage(self):
         for old in ("0.6", "x", "0.6.0-rc1", ""):

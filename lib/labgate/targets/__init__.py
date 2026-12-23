@@ -82,8 +82,8 @@ def _known_roles():
 
 
 def downloads_for(t):
-    """The Downloads for labgate.yaml's entry t (a config.Target): absent is off, open any file. writes.RuleError and
-    the roles as writes_for's."""
+    """The Downloads for labgate.yaml's entry t (a config.Target): absent is open, any file; none is off.
+    writes.RuleError and the roles as writes_for's."""
     known, blind = _known_roles()
     d = writes.resolve_downloads(t.downloads, None if blind else known, gateway.CALLER_ROLE,
                                  f"targets.{t.name}.downloads")

@@ -337,12 +337,18 @@ jobs:
             asgw rm "$h/.config"; asgw mv "$h/.config.real" "$h/.config"
           done
           # 3. The race itself: a gateway-user process swaps ~/.config and a link to /etc atomically (renameat2,
-          # RENAME_EXCHANGE: never missing), 0.5 s a directory, 0.2 s a link, while install.sh runs again and again.
-          # Each run must install or refuse (saying so), at least one of each, and nothing outside the home change.
+          # RENAME_EXCHANGE: never missing) while install.sh runs again and again. Each run must install or refuse
+          # (saying so), at least one of each, and nothing outside the home change. The swaps are timed from a plain
+          # run just before, so a slow runner can reach both: 2.5 runs a directory (the run in progress when the
+          # directory comes back may refuse, then a whole one fits), 1 run a link.
+          t0=$(date +%s%N)
+          ./install.sh "${args[@]}"
+          run_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
           outside > /tmp/outside-before
           rm -f /tmp/stop-flip
           asgw python3 -I -c '
-          import ctypes, os, time
+          import ctypes, os, sys, time
+          run = int(sys.argv[1]) / 1000  # seconds
           libc = ctypes.CDLL(None, use_errno=True)
           os.chdir("/var/lib/labgate")
           os.symlink("/etc", ".config.lnk")
@@ -353,12 +359,12 @@ jobs:
           while not os.path.exists("/tmp/stop-flip"):
               swap()
               linked, n = not linked, n + 1
-              time.sleep(0.2 if linked else 0.5)
+              time.sleep(run if linked else 2.5 * run)
           if linked:
               swap()
           os.unlink(".config.lnk")
-          print(f"flipper: {n} swaps")
-          ' > /tmp/flipper.out 2>&1 &
+          print(f"flipper: {n} swaps, a plain run took {run} s")
+          ' "$run_ms" > /tmp/flipper.out 2>&1 &
           flip=$!
           sleep 1
           installed=0 refused=0

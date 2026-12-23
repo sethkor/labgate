@@ -111,6 +111,7 @@ targets:
       rules:
         - method: POST
           path: /config/automation/config/{id}
+          body: [alias, description, triggers, conditions, actions, mode]
 ```
 
 Then ask: *"Create an automation that turns off the garage light if it's been on for 30 minutes. Show it to me before

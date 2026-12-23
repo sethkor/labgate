@@ -292,6 +292,17 @@ def _logged_as(path):
     return None
 
 
+def _logged_query(path):
+    """(a logged path without its query string, the parameter names policy.logged_path left in it, sorted). It logs
+    ?purge=…&force=…, whose = the audit line has as _. Anything else after a ? stays in the path, with no names
+    (seen_writes makes no rule of it)."""
+    base, _, query = path.partition("?")
+    parts = query.split("&")
+    if not all(p.endswith("_…") and writes.KEY.fullmatch(p[:-2]) for p in parts):
+        return path, []
+    return base, sorted({p[:-2] for p in parts})
+
+
 def seen_writes(lines, t):
     """The device writes the journal shows sent to t (a config.Target), as a Seen. A sent call's last line is
     event=call with a numeric status (start lines say status=start, errors error:…; refusals are event=refused and
@@ -346,6 +357,12 @@ def seen_writes(lines, t):
         if why:
             seen.notes[f"{method} {path[:120]}"] = why
             continue
+        base, names = _logged_query(path)
+        if names:   # as a request path again, in one order, so suggest() can check its rule with it
+            path = policy.path_only(base, names)
+        elif "?" in path:
+            seen.notes[f"{method} {path[:120]}"] = "not a query string as this gateway logs one, so no rule"
+            continue
         key = (method, path, None if body is None else json.dumps(body, sort_keys=True))
         e = seen.rest.setdefault(key, {"roles": set(), "ok": 0, "failed": 0, "body": body})
         Seen._count(e, role, f["status"])
@@ -357,6 +374,8 @@ def _rule_text(spec):
     if isinstance(spec, str):
         return _q(spec)
     parts = [f"method: {spec['method']}", f"path: {_q(spec['path'])}"]
+    if "query" in spec:
+        parts.append(_query_part(spec["query"]))
     if "body" in spec:
         parts.append(f"body: [{', '.join(spec['body'])}]")
     if spec.get("values"):
@@ -364,6 +383,10 @@ def _rule_text(spec):
     if "roles" in spec:
         parts.append(f"roles: [{', '.join(spec['roles'])}]")
     return "{" + ", ".join(parts) + "}"
+
+
+def _query_part(names):
+    return f"query: [{', '.join(_q(n) for n in names)}]"   # quoted: YAML reads a bare on or no as true or false
 
 
 def _roles_part(roles):
@@ -380,7 +403,9 @@ def suggest(t, seen, since, source):
     for (method, path, _), s in sorted(seen.rest.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")):
         what, body = f"{method} {path}", s["body"]
         roles = sorted(s["roles"])
-        segs = path.split("/")[1:]
+        base, _, query = path.partition("?")
+        names = [p.split("=", 1)[0] for p in query.split("&") if p]
+        segs = base.split("/")[1:]
         if not s["ok"]:
             notes[what] = "every one failed (status 400 or more), so no rule"
             continue
@@ -390,7 +415,9 @@ def suggest(t, seen, since, source):
         if any("{" in g or "}" in g for g in segs):   # a literal {x} would be read as a {name}: any value
             notes[what] = "not a rule (a { or } in the path would be read as a {name}, which takes any value)"
             continue
-        spec = {"method": method, "path": path}
+        spec = {"method": method, "path": base}
+        if names:
+            spec["query"] = names
         if body is not None:   # a command's call (udm backup): exactly its body
             spec["body"] = sorted(body)
             spec["values"] = {k: re.escape(writes._value_text(v) or "") for k, v in sorted(body.items())}
@@ -401,10 +428,12 @@ def suggest(t, seen, since, source):
         except writes.RuleError as e:
             notes[what] = f"not a rule ({e})"
             continue
-        rewritten = ("   # a _ may be a space, quote, = or \\ the audit log rewrote: check the path" if "_" in path
+        rewritten = ("   # a _ may be a space, quote, = or \\ the audit log rewrote: check the path" if "_" in base
                      else "")
         if body is None and method in BODY_METHODS:
-            needs_body.append(f"#   - {{method: {method}, path: {_q(path)}, body: [<key>, …]{_roles_part(roles)}}}"
+            needs_body.append(f"#   - {{method: {method}, path: {_q(base)}, "
+                              + (_query_part(names) + ", " if names else "")
+                              + f"body: [<key>, …]{_roles_part(roles)}}}"
                               + rewritten)
             continue
         rules.append(f"    - {_rule_text(what if set(spec) == {'method', 'path'} else spec)}" + rewritten)
@@ -416,6 +445,8 @@ def suggest(t, seen, since, source):
             "# rule before you use it. Paste under targets." + t.name + ": in place of its writes: line. Each rule",
             "# allows exactly the call seen (a DELETE without a body, a command's call with its body), with an exact",
             "# path (no {name}): widen one by hand only where you mean to."]
+    if any("?" in path for _, path, _, _ in checks):
+        head.append("# A rule with query: takes any value for those parameters: the journal has only their names.")
     if seen.admin:
         head.append(f"# {seen.admin} admin call(s) left out: admin isn't limited by writes:")
     for role, n in sorted(seen.roles.items()):

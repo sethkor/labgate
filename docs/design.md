@@ -210,7 +210,8 @@ The check runs before anything is sent, and before any secret-source read. To wr
 actually does, run with `open` for a while, then run `labgate-api allow suggest <target> --since <when>` on the
 gateway. It reads the journal and prints rules that allow exactly the writes it saw. Calls with a body (`POST`,
 `PUT`, `PATCH`) and Home Assistant WebSocket writes are printed commented out, because the journal doesn't record
-bodies, so a person has to finish them.
+bodies, so a person has to finish them. With `open` the journal doesn't name a call's query parameters either, so a
+write that had some is only listed in a comment, for you to write its rule with `query:`.
 
 ### Uploads: sending a file
 
@@ -436,8 +437,13 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
 - An upload's result line has the files' names, `file=` (none for `--upload`), and their total `size=`, never their
   content. One that failed part-way has the bytes that were passed on.
 - Values are single tokens: spaces, quotes, `=`, `\` and control characters become `_`, at most 200 characters.
-- **Never logged:** bodies, `--jq` filters, responses, query strings (replaced by `?…`) and key values. Home
+- **Never logged:** bodies, `--jq` filters, responses, the values in a query string, and key values. Home
   Assistant webhook ids in a path are redacted, because they work as credentials.
+- **A query string is logged as `?…`**, with one exception: when a `writes:` rule allows the call, the log and the Slack
+  post name its parameters, so you can tell a delete with `purge` from one without. You listed those names in `query:`,
+  so they give nothing away. The post says `DELETE /nodes/pve-a/qemu/901?purge=…`, and the journal `?purge_…`, as `=`
+  becomes `_` there. With `writes: open`, for the admin key, for reads and for refused calls the names are the caller's
+  own text, so they stay out.
 - Writes and admin calls log a `status=start` line before acting and a result line after. Hang-up and Ctrl-C are
   ignored while a request is in flight, so the result line is written. With `notify: none` the start line
   carries `reason=unnotified`.

@@ -198,6 +198,10 @@ J = [
     line(14, "root", "pve", "DELETE", "/nodes/pve-1/qemu/108", "200"),               # not a role here (forged)
     line(15, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/101/snapshot/" + "x" * 170 + "…", "200"),   # cut
     line(16, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/109?…", "200"),             # its query string redacted
+    line(18, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/110?purge_…&destroy_x_…", "200"),   # names a rule listed
+    line(19, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/110?destroy_x_…&purge_…", "200"),   # the same, one rule
+    line(26, "agent", "pve", "PUT", "/nodes/pve-1/qemu/111/config?digest_…", "200"),
+    line(27, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/112?purge", "200"),       # not as labgate logs one
     line(17, "agent", "other", "DELETE", "/x", "200"),
     line(20, "agent", "hass", "WS", "type:call_service", "200"),
     line(21, "agent", "hass", "WS", "type:get_states", "200"),                      # a read
@@ -220,7 +224,12 @@ def active(out):
 rc, out, err, audit = sg.run("allow", "suggest", "pve", "--since", "2026-11-01", "--journal-file", fixture, env=LOCAL)
 check("suggest pve: the DELETEs seen, one rule each, sorted; another role's with roles:", rc == 0 and active(out) == [
     '- "DELETE /nodes/pve-1/qemu/105/snapshot/old"',
-    '- {method: DELETE, path: "/nodes/pve-1/qemu/106/snapshot/x", roles: [scoped]}'], (rc, out, err))
+    '- {method: DELETE, path: "/nodes/pve-1/qemu/106/snapshot/x", roles: [scoped]}',
+    '- {method: DELETE, path: "/nodes/pve-1/qemu/110", query: ["destroy_x", "purge"]}'], (rc, out, err))
+check("suggest pve: query: names in a rule still to finish, and said to take any value",
+      '#   - {method: PUT, path: "/nodes/pve-1/qemu/111/config", query: ["digest"], body: [<key>, …]}' in out
+      and "takes any value for those parameters" in out, out)
+check("suggest pve: another ? in a path is no rule", "/nodes/pve-1/qemu/112?purge: not a query string" in out, out)
 check("suggest pve: a POST is commented out, needing body: keys (the journal has no bodies)",
       '#   - {method: POST, path: "/nodes/pve-1/qemu/101/status/start", body: [<key>, …]}' in out
       and "may send a body" in out, out)
@@ -258,6 +267,8 @@ pg = install(out, "pve", "proxmox-ve")
 rc, o2, err2, _ = pg.run("pve", "GET", "/version", stub=stub)
 check("the block loads back as labgate.yaml (a read goes)", rc == 0, (rc, err2))
 check("installed: the write seen goes", *sent(pg, "pve", "DELETE", "/nodes/pve-1/qemu/105/snapshot/old"))
+check("installed: the query: names seen go", *sent(pg, "pve", "DELETE", "/nodes/pve-1/qemu/110?purge=1&destroy_x=0"))
+check("installed: another name doesn't", *refused(pg, "pve", "DELETE", "/nodes/pve-1/qemu/110?force=1"))
 check("installed: the other role's rule isn't role agent's",
       *refused(pg, "pve", "DELETE", "/nodes/pve-1/qemu/106/snapshot/x"))
 for args in (("POST", "/nodes/pve-1/qemu/101/status/start"), ("POST", "/nodes/pve-1/qemu/101/status/start", "{}"),

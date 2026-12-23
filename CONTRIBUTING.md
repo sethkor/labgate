@@ -72,8 +72,8 @@ goes beyond what such a file allowed before, and a download that is a read is on
 - files from Proxmox backups, if the token's role can read them;
 - UniFi Network's backup file, which holds the console's secrets, but only where `writes:` allows that call.
 
-Up to 0.10.0, a target without the line returns no files, as
-[the design](docs/design.md#downloads-which-files-may-be-returned) says until the change is in.
+Up to 0.10.0, a target without the line returned no files. How it works now is in
+[the design](docs/design.md#downloads-which-files-may-be-returned).
 
 Before you change what an existing line does:
 

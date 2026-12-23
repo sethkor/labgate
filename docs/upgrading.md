@@ -50,7 +50,11 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   none until you add one with `files:`. If you'd rather your agent didn't send files, replace `open` with rules
   ([uploads](design.md#uploads-sending-a-file)).
   If you skip 0.8.0 for a later release, `install.sh` names the targets this affects:
-  ``note: `writes: open` now also allows sending files: proxmox-ve``.
+
+  ```text
+  labgate-install: note: `writes: open` now also allows sending files: proxmox-ve (docs/upgrading.md)
+  ```
+
 - **If you wrote a plugin:** `--upload`, `--upload-type`, `--form-file` and `--form-field` are labgate's own options now,
   so a plugin that adds one of those names is left out. On a target that takes its own words, such as an AWS gateway's,
   put a word like that after `--`.

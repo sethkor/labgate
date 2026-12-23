@@ -28,6 +28,10 @@ differs.
    showing it.
 4. Run `check`, then make a first read.
 
+**Two lists that some gateways have.** The standard install has neither. If yours lists its targets (in
+`/etc/labgate/targets`, or `HL_TARGETS` in `secrets.env`), add the new one there too, or it's refused as "isn't enabled
+on this gateway". If it has `/etc/labgate/setkey-keys`, add the new key names there before you run `setkey`.
+
 **Names in the examples.** `gw` is the agent's SSH alias for the gateway and `gw-admin` is yours, as the installer
 prints them. Device names such as `pve-a.home.arpa` are examples: use your own. An IP address works too
 (`https://192.0.2.10:8006`), but a device's certificate usually doesn't name its address, so the certificate check
@@ -228,6 +232,7 @@ A *long-lived access token* lets a program act as the user who made it. So make 
 
 1. As an administrator, go to **Settings → People** and open the **Users** tab. Add a user, such as `labgate`, with a
    strong password. Leave **Administrator** off. Turn **Local access only** on if the gateway is on your home network.
+   If you don't see a Users tab, add a person instead, turn on **Allow login** and leave **Administrator** off.
 2. Sign in to Home Assistant as that user (a private browser window is handy).
 3. Select the user's name at the bottom of the sidebar, open **Security**, and create a long-lived access token. Copy
    it now: it can't be shown again.

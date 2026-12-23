@@ -233,7 +233,8 @@ ssh gw "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=i
 | `--form-field <name>=<value>` | A text field of the same form. Repeat it for more |
 | `--upload <bytes>` | One file as the whole body, with no form. `--upload-type <type>` gives its content type |
 
-**`writes:` decides, as for any write**, and `writes: open` allows any upload. A rule allows one only if it has `files:`:
+**`writes:` decides, as for any write.** `writes: open` allows any upload, on purpose: `open` means any write, and
+sending a file is one, so it has no setting of its own. A rule allows one only if it has `files:`:
 
 ```yaml
 targets:
@@ -250,6 +251,9 @@ targets:
 
 - `files:` lists the form fields that may hold a file. The call must send at least one, and no other. `files: raw`
   allows `--upload` instead.
+- **`files: raw` doesn't check the body.** It refuses the content types that carry parameters, JSON and forms, but the
+  agent says what the type is, and some devices read parameters from a body whatever its type. Home Assistant reads JSON
+  that way. So use it only for a path that takes a file and nothing else.
 - `body:` lists the form's text fields, and `values:` pins them, as for JSON. For a field in `files:`, `values:` checks
   the **file's name**, which is often what decides what gets replaced.
 - A rule with `files:` allows only uploads, never the same call with JSON. A rule without it never allows an upload.

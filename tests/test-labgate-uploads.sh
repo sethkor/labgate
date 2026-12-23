@@ -122,6 +122,16 @@ with stubhttp.Stub() as stub:
     check("a file's name", *refused(gw, "pve", "POST", P, "--form-field", "content=iso", "--form-file", "filename=a.img:5",
                                     want="filename isn't a value"))
     check("a raw body where a form is allowed", *refused(gw, "pve", "POST", P, "--upload", "5", want="not a raw body"))
+    for ctype in ("application/json", "text/json", "application/vnd.api+json", "Application/JSON",
+                  "application/x-www-form-urlencoded", "multipart/form-data", "MULTIPART/mixed"):
+        raw = ("pve", "POST", "/raw", "--upload", str(len(ISO)), "--upload-type", ctype)
+        check(f"files: raw refuses {ctype}, which the rule can't check", *refused(gw, *raw, want="is for parameters"))
+        for who, g, role in (("writes: open", opened, "agent"), ("admin", gw, "admin")):
+            r = run(g, *raw, role=role)
+            check(f"... {who} may send it", r[0] == 0 and r[4][0]["headers"]["content-type"] == ctype, r[:4])
+    for ctype in ("application/octet-stream", "image/svg+xml", "application/jsonx"):
+        check(f"files: raw takes {ctype}", run(gw, "pve", "POST", "/raw", "--upload", str(len(ISO)), "--upload-type",
+                                               ctype)[0] == 0)
     check("a form where a raw body is allowed", *refused(gw, "pve", "POST", "/raw", "--form-file", "a=b:5", want="not a form"))
     asks = gateway("writes: {rules: [{method: POST, path: /raw, files: raw, query: [name]}]}", U)
     r = run(asks, "pve", "POST", "/raw?name=s3cret", "--upload", str(len(ISO)))

@@ -80,8 +80,8 @@ claude plugin install labgate@labgate --config gateway_host=gw
 
 Restart Claude Code, and `/mcp` lists the server. It runs `python3` from your `PATH`, which must be 3.11 or later.
 Without `--config` the alias is `gw`; `--config timeout=120` sets the call timeout too. To change either later, run
-`/plugin configure labgate@labgate` in Claude Code. To remove it all: `claude plugin uninstall labgate@labgate`, then
-`claude plugin marketplace remove labgate`.
+`/plugin configure labgate@labgate` in Claude Code. `claude plugin marketplace remove labgate` removes it all: the
+marketplace, the plugin and its settings.
 
 **What you get, and updates.** The marketplace file on `main` (`.claude-plugin/marketplace.json`) names a release tag,
 and Claude Code installs the plugin from that tag, so changes merged but not yet released never reach you. Claude Code
@@ -100,10 +100,13 @@ instead (a release after v0.4.0: older ones have no marketplace file):
 claude plugin marketplace add sethkor/labgate#vX.Y.Z
 ```
 
-Updates then stay on that release. To move to another, run the same command with its tag, then
-`claude plugin update labgate@labgate`. Claude Code doesn't check the tag's signature. To check it yourself first,
-follow [docs/verify-release.md](../docs/verify-release.md), then load the plugin from the unpacked release, one session
-at a time:
+then install as above. Updates stay on that release. Claude Code refuses to add the same marketplace at a second tag,
+so to move to another release run `claude plugin marketplace remove labgate` (it uninstalls the plugin and forgets its
+settings too), then add the new tag and install again.
+
+Claude Code doesn't check the tag's signature. To check it yourself first, follow
+[docs/verify-release.md](../docs/verify-release.md), then load the plugin from the unpacked release, one session at a
+time:
 
 ```bash
 claude --plugin-dir ./plugin      # from a checkout or an unpacked release; uses the alias gw

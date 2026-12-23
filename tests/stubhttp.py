@@ -278,7 +278,9 @@ class Gateway:
             f.writelines(f"{k}={v}\n" for k, v in secrets.items())
         os.chmod(self.secrets_file, 0o600)
 
-    def run(self, *args, role="agent", env=None, stub=None):
+    def run(self, *args, role="agent", env=None, stub=None, binary=False, stdin=None):
+        """(exit code, stdout, stderr, the audit lines) of hl run with args. binary: stdout as bytes (a --binary call's).
+        stdin: text for @-."""
         if os.path.exists(self.audit_file):
             os.unlink(self.audit_file)
         e = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.home, "HL_RESTRICTED": "1",
@@ -289,9 +291,11 @@ class Gateway:
         e.update(env or {})
         e = {k: v for k, v in e.items() if v is not None}   # env's None: left out (HL_ROLE=None, no role at all)
         p = subprocess.run([sys.executable, "-I", os.path.join(self.dir, "labgate-api"), *args], env=e,
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=not binary, timeout=60,
+                           input=stdin.encode() if binary and stdin is not None else stdin)
+        err = p.stderr.decode() if binary else p.stderr
         audit = open(self.audit_file).read() if os.path.exists(self.audit_file) else ""
-        return p.returncode, p.stdout, p.stderr, audit
+        return p.returncode, p.stdout, err, audit
 
 
 if __name__ == "__main__":   # install <dst> <name>=<url>…: install(); yaml <name>=<url>…: with_urls() on stdout

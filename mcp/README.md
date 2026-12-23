@@ -25,7 +25,7 @@ flowchart LR
   first label of its host name, or `labgate` when that isn't 2 to 16 letters and digits starting with a
   letter), as `help --json` reports it. It isn't the SSH alias you pass to `--host`. The target part is the target's
   name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
-  Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_call_write`, 11): some clients and model
+  Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_fetch_write`, 12): some clients and model
   APIs cap a tool name at 64 characters including the client's prefix, which is 29 for this plugin in Claude Code
   (`mcp__plugin_labgate_labgate__`). The adapter warns on stderr about any name over 35, and still offers it.
 - **Reads and writes are separate tools.** A REST `call` becomes `<gw>_<target>_call` (only what the gateway
@@ -34,6 +34,13 @@ flowchart LR
   the second. A target your role may not write to (the default, until its `writes:` in `labgate.yaml` allows some) has
   no `_write` tool. Unsure which a call is? `<gw>_classify` asks the gateway, which runs its own check and sends
   nothing.
+- **Files have tools of their own**, only for a target whose `labgate.yaml` entry has a [`downloads:`
+  line](../docs/design.md#downloads-which-files-may-be-returned): `<gw>_<target>_fetch` for calls that are reads, and
+  `<gw>_<target>_fetch_write` for the rest, where there can be any. A JPEG, PNG, GIF or WebP picture up to 3.75 MB comes
+  back as a picture the agent can see, and isn't kept. **Any other file is saved on your machine**, readable by you
+  only, and the agent gets its path. It goes in a new private directory in the system's temporary one, or in
+  `--download-dir`, under a name the adapter makes. Nothing deletes it for you there and then, so delete a backup or
+  anything else private once you're done. A download that fails part-way leaves no file.
 - **No credentials, no HTTP, no shell.** It holds nothing but the host alias. ssh gets an argv list; the call's words
   are joined with shlex quoting into ssh's one remote-command argument, which the gateway splits again (it runs no
   shell either). Options come first, then `--` (the gateway parses no option after it), then the positionals, so a
@@ -73,8 +80,8 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
 Options: `--host` (required: the alias or `user@host`; [several gateways](#several-gateways) too, each with
 `=read-only` after it or not), `--ssh` (path to ssh, default `ssh` on `PATH`),
 `--timeout` (seconds per call, default 60; a verb with a `timeout_s` of its own, such as a backup, gets at
-least that plus 30), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max`
-cuts at 20,000 characters), `--read-only` (offer no write tools of any gateway, [below](#read-only)).
+least that plus 30, and a file an hour), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max`
+cuts at 20,000 characters), `--download-dir` (where files are saved), `--read-only` (offer no write tools of any gateway, [below](#read-only)).
 Logs go to stderr.
 
 ## Claude Code

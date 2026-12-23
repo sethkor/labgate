@@ -1,13 +1,13 @@
-"""labgate.http: TLS contexts (verified, pinned, the emergency override), redirects that keep credentials home, and
-rest(), the one REST call every target makes.
+"""labgate.http: TLS contexts (verified, pinned, the emergency override), redirects that keep credentials home,
+rest(), the one REST call every target makes, and download(), the same call with its answer passed on as bytes.
 
 A name's patch point (tests) is this module's attribute, read at each
 call. Every import at the top: install.sh swaps lib/ under running calls.
 """
-import hashlib, hmac, ipaddress, json, ssl, sys, urllib.error, urllib.request
+import hashlib, hmac, http.client, ipaddress, json, socket, ssl, sys, urllib.error, urllib.request
 from urllib.parse import urlparse
 
-from labgate import gateway
+from labgate import common, gateway
 
 # Every device's certificate is verified, chain and name, but Access's port
 # 12445, whose own certificate is pinned instead (labgate.yaml's targets.<name>.cert_sha256; no pin, no connection).
@@ -146,41 +146,76 @@ def read_capped(r, cap=None):
     data = r.read(cap + 1)
     if len(data) > cap:
         raise ResponseTooLarge(f"the answer is over {cap // (1024 * 1024)} MiB (gateway.max_response_mib); refused "
-                               "unread: the call was sent, narrow it (a filter or page in the path)")
+                               "unread: the call was sent, narrow it (a filter or page in the path; a file: --binary)")
     return data
 
 
-def rest(base, headers, unwrap, ctx, method, path, body, timeout=None):
-    """base is a URL, or a list of URLs to try in order when one can't be reached (PVE nodes).
-    timeout overrides the usual 30 s (8 s when another node can answer) for one slow call. An answer over
-    gateway.max_response_mib raises ResponseTooLarge (read_capped), an error answer's body too."""
+class NotText(ValueError):
+    """An answer that isn't text (UTF-8), to a call without --binary. A ValueError, as UnicodeDecodeError is."""
+
+
+class DownloadStopped(Exception):
+    """A download that ended before the whole file was passed on. size: the bytes passed on; ctype: its content type."""
+
+    def __init__(self, text, size, ctype):
+        super().__init__(text)
+        self.size, self.ctype = size, ctype
+
+
+def content_type(r):
+    """A response's content type as one clean word (image/jpeg), its parameters dropped; "none" without one."""
+    return common.clean((r.headers.get("Content-Type") or "none").split(";")[0].strip().lower(), 80)
+
+
+def _text(r):
+    data = read_capped(r)
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        raise NotText(f"HTTP {r.status}: the answer isn't text ({content_type(r)}, {len(data)} bytes): use --binary to "
+                      "get the file (labgate.yaml's downloads: decides which). The call was sent, so don't repeat a "
+                      "write without checking") from None
+
+
+def _send(base, headers, ctx, method, path, body, read, timeout=None, probe=False):
+    """One request to base (a URL, or a list of URLs to try in order when one can't be reached: PVE nodes):
+    (status, read(response), True), or (status, the error answer's text, False) for one urllib calls an error.
+    timeout: for each wait on the device, in place of 30 s (8 s when another node can answer). probe: try the other
+    nodes' port first, for 8 s, so a long timeout isn't spent on a node that's down."""
     data = None
-    hdrs = dict(headers, Accept="application/json")
     if body is not None:
         data = json.dumps(body).encode()
-        hdrs["Content-Type"] = "application/json"
+        headers = dict(headers, **{"Content-Type": "application/json"})
     bases = base if isinstance(base, list) else [base]
     for i, b in enumerate(bases):
+        last = i == len(bases) - 1
         # Target URLs are https:// only (config.URL)
-        req = urllib.request.Request(b + path, data=data, headers=hdrs, method=method.upper())  # noqa: S310
+        req = urllib.request.Request(b + path, data=data, headers=headers, method=method.upper())  # noqa: S310
         try:
+            if probe and not last:
+                u = urlparse(b)
+                socket.create_connection((u.hostname, u.port or 443), timeout=8).close()
             # Short timeout when there's another node to fall back to.
-            t = timeout or (30 if i == len(bases) - 1 else 8)
-            with open_url(req, ctx, t) as r:
-                raw = read_capped(r).decode()
-                status = r.status
-            break
+            with open_url(req, ctx, timeout or (30 if last else 8)) as r:
+                return r.status, read(r), True
         except urllib.error.HTTPError as e:
-            raw, status = read_capped(e).decode(errors="replace"), e.code
-            break
+            return e.code, read_capped(e).decode(errors="replace"), False
         except (urllib.error.URLError, OSError) as e:
             bad = not_verified(b, ctx, e)
-            if i == len(bases) - 1:
+            if last:
                 if bad:
                     raise CertNotVerified(bad) from None
                 raise
             why = bad or f"{urlparse(b).hostname} unreachable ({getattr(e, 'reason', e)})"
             print(f"{gateway.PROG}: {why}, trying next", file=sys.stderr)
+
+
+def rest(base, headers, unwrap, ctx, method, path, body, timeout=None):
+    """base is a URL, or a list of URLs to try in order when one can't be reached (PVE nodes).
+    timeout overrides the usual 30 s (8 s when another node can answer) for one slow call. An answer over
+    gateway.max_response_mib raises ResponseTooLarge (read_capped), an error answer's body too; one that isn't text
+    raises NotText."""
+    status, raw, _ = _send(base, dict(headers, Accept="application/json"), ctx, method, path, body, _text, timeout)
     try:
         out = json.loads(raw) if raw else None
         if unwrap and isinstance(out, dict) and "data" in out and status < 400:
@@ -188,3 +223,40 @@ def rest(base, headers, unwrap, ctx, method, path, body, timeout=None):
     except json.JSONDecodeError:
         out = raw
     return status, out
+
+
+DOWNLOAD_TIMEOUT = 120   # s, each wait on the device, not the whole file: Proxmox VE can take a while to open a backup
+DOWNLOAD_CHUNK = 64 * 1024
+
+
+def download(base, headers, ctx, method, path, body, sink):
+    """rest()'s call with the answer passed to sink(bytes) as it comes, never held whole: (status, size, content type,
+    None), or (status, 0, "", the device's error text). DownloadStopped when it ends early: over
+    gateway.max_download_mib (before the first byte when the device says the size), the device's connection lost or
+    ended short of its Content-Length, or sink failing (the client went away)."""
+    def copy(r):
+        size, ctype, cap, length = 0, content_type(r), gateway.MAX_DOWNLOAD, r.length
+        over = f"over {cap // (1024 * 1024)} MiB (gateway.max_download_mib)"
+        if cap and length is not None and length > cap:
+            raise DownloadStopped(f"the file is {over}: the call was sent, but none of the file is passed on", 0, ctype)
+        while True:
+            try:
+                data = r.read(DOWNLOAD_CHUNK)
+            except (OSError, http.client.HTTPException) as e:
+                raise DownloadStopped(f"the device's answer broke off ({type(e).__name__}): incomplete, only the first "
+                                      f"{size} bytes came", size, ctype) from None
+            if not data:
+                break
+            if cap and size + len(data) > cap:
+                raise DownloadStopped(f"the file is {over}: stopped, incomplete after {size} bytes", size, ctype)
+            try:
+                sink(data)
+            except OSError as e:
+                raise DownloadStopped(f"the client stopped reading ({type(e).__name__})", size, ctype) from None
+            size += len(data)
+        if length is not None and size != length:
+            raise DownloadStopped(f"the device's answer broke off: incomplete, {size} of {length} bytes", size, ctype)
+        return size, ctype
+
+    status, got, ok = _send(base, dict(headers, Accept="*/*"), ctx, method, path, body, copy, DOWNLOAD_TIMEOUT, True)
+    return (status, *got, None) if ok else (status, 0, "", got)

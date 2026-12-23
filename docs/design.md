@@ -194,6 +194,65 @@ gateway. It reads the journal and prints rules that allow exactly the writes it 
 `PUT`, `PATCH`) and Home Assistant WebSocket writes are printed commented out, because the journal doesn't record
 bodies, so a person has to finish them.
 
+### `downloads:`, which files may be returned
+
+An answer is text unless the call asks for a file with `--binary`. Then the bytes go to standard output exactly as the
+device sent them, so a camera's picture, an export or a backup can be saved:
+
+```sh
+ssh gw "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/snapshot --binary" > front-door.jpg
+```
+
+Each target says which calls may do that:
+
+| `downloads:` | Effect |
+|---|---|
+| (absent) | **None, the default.** A call with `--binary` is refused before anything is sent, from the admin key too, so an upgrade never opens it |
+| `open` | Any call the agent may make can return a file. [Read the warnings first](threat-model.md#residual-risks) |
+| rules | Only what a rule names: a method and a path pattern, and optionally the query parameters and the roles |
+
+```yaml
+targets:
+  proxmox-ve:
+    url: https://pve.home.arpa:8006
+    downloads:
+      rules:
+        - method: GET
+          path: /nodes/{node}/storage/backups/file-restore/download
+          query: [volume, filepath]
+```
+
+- `{name}`, `match:` and `roles:` work as in `writes:`, and one line (`GET /camera_proxy/camera.driveway`) is enough for
+  a rule with no options. The admin role isn't limited by the rules.
+- `query:` lists the query parameters a call may have, by name. Without it the call may have no query string. The values
+  aren't checked, so the example above allows any file in any backup on that storage.
+- **It adds to the other checks and never replaces them.** The call must also be a read or be allowed by `writes:`. A
+  UniFi Network backup file (a path with a `dl` segment) counts as a write, so it needs a rule in both, and is posted
+  as a write. It holds the console's secrets, so think twice:
+
+  ```yaml
+  unifi-network:
+    url: https://unifi.home.arpa
+    writes:
+      rules:
+        - GET /proxy/network/dl/backup/{file}
+    downloads:
+      rules:
+        - GET /proxy/network/dl/backup/{file}
+  ```
+
+- **It governs `--binary` only.** A call without it still returns whatever is text, a text file included.
+- `--binary` works with any method but `HEAD`, and a body. It can't be used with `--jq` or `--max`.
+- The file is passed on as it arrives and never held whole or kept on the gateway. `gateway.max_download_mib` (default
+  1024, 0 for no limit) caps its size; `max_response_mib` doesn't apply. labgate waits up to 2 minutes at a time for
+  the device, however long the whole file takes.
+- **Check the exit code: only 0 means the whole file came.** If the device's connection drops or the cap is reached
+  part-way, the exit code is 1, stderr says `incomplete`, and what was saved is only the first part. A device's error
+  goes to stderr, never into the file.
+- The file's type and size go to stderr (`--raw` leaves them out) and into the audit line.
+
+Without `--binary`, an answer that isn't text is an error that says so (`NotText`). The call was sent all the same.
+
 ## Targets
 
 Each device type is one module: how it authenticates, its TLS context, a `check` probe, its part of the read
@@ -216,7 +275,8 @@ with a worked example, in [extending.md](extending.md).
   sandboxed (no modules, files or environment; 10 s, 128 MB, 32 MB of output: see [residual
   risks](threat-model.md#residual-risks)). `--max` caps the size (default 20,000 characters, `0` for none). A
   failed filter's error, and the line saying an answer was cut, go to stderr, never into the answer. A
-  device's answer over `gateway.max_response_mib` (default 32) is refused unread (`ResponseTooLarge`).
+  device's answer over `gateway.max_response_mib` (default 32) is refused unread (`ResponseTooLarge`). A file asked for
+  with `--binary` goes through as it is, [where `downloads:` allows it](#downloads-which-files-may-be-returned).
 - **Certificates:** once a day the gateway's timer verifies every endpoint it can reach. It posts while any has fewer
   than 14 days left or doesn't verify, and posts once more when they're all OK again. An endpoint it can't reach
   is skipped that day, without a post. Getting devices certificates that verify: [names and
@@ -243,12 +303,16 @@ It promises:
   don't repeat a write (255 is ssh's own).
 - **What it never contains:** URLs, host names, key names or values. It sends nothing to any device and uses no credential.
 - **Stability:** a gateway adds fields a version-1 client doesn't know only by raising `version`, and a client
-  refuses any version but 1.
+  refuses any version but 1. One exception: a target with a `downloads:` line has a `downloads` key in its `access`
+  (`flag`, the option that asks for a file; `mode`, `open` or `allowlist`; and the rules, as for writes, with `query`).
+  It's there only once you set `downloads:`, and a client that doesn't know it, such as the v0.6.0 adapter, loses
+  nothing by ignoring it.
 
 `help` alone prints the same as text. `classify <target> <METHOD> <path>` returns the gateway's own verdict,
 `{"effect": "read"|"write", "allowed": true|false, "why": "…"}`, from the same code a real call runs. It sends
 nothing, uses no credential and exits 0 even when `allowed` is false. The body isn't known, so `allowed` means
-"these words may go, if the body fits". The body is checked when the call is made.
+"these words may go, if the body fits". The body is checked when the call is made. With `--binary` after the path, the
+verdict takes `downloads:` into account too.
 
 The MCP adapter ([mcp/](../mcp/README.md)) makes one tool per verb from `help --json`, labelled read-only only
 where the effect is `read`. **The labels are hints. The gateway decides every call itself.** A client that labels a call wrongly gets
@@ -283,6 +347,8 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
   a lost or deleted line.** Each Slack post carries the id of its journal line.
 - Events: `call`, `refused`, `setkey`, `delkey`, and `unreported` (a post that should have gone out didn't, and
   couldn't even be spooled).
+- A download's line also has the file's `size=` in bytes and its `type=`, never its content. One that ended early has
+  the bytes that were passed on.
 - Values are single tokens: spaces, quotes, `=`, `\` and control characters become `_`, at most 200 characters.
 - **Never logged:** bodies, `--jq` filters, responses, query strings (replaced by `?…`) and key values. Home
   Assistant webhook ids in a path are redacted, because they work as credentials.
@@ -320,7 +386,8 @@ What posts, how bursts are grouped, what happens when Slack is down, and the man
 
 `labgate.yaml` holds the site settings: the gateway's name, the caller role, where the secrets and state live, the
 time zone, the certificate check's hour and days, the write budget (`max_writes_per_window`, default 30 writes per
-caller in 5 minutes) and the device answer cap (`max_response_mib`), the notifier, and each target. It holds no
+caller in 5 minutes), the caps on a device's answer (`max_response_mib`) and on a file (`max_download_mib`), the
+notifier, and each target. It holds no
 secrets. A root-owned `max-writes-per-window` file beside it, one number from 0 to 999, sets one gateway's own
 budget over the file's value (a bad file is ignored).
 

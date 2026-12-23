@@ -383,7 +383,7 @@ def run(text, *args, mode=0o644, role="agent"):
     return p.returncode, p.stderr.strip(), open(audit).read() if os.path.exists(audit) else ""
 rc, err, log = run("gateway:\n  name: gw\n  colour: blue\n", "check")
 check("hl: an unknown key refuses the call, naming the file and line", rc == 3 and err == f"hl: {cfgf}:3: unknown key gateway.colour "
-      "(known: caller_role, certs, hints, max_response_mib, max_writes_per_window, name, secrets_file, state_dir, timezone)", err)
+      "(known: caller_role, certs, hints, max_download_mib, max_response_mib, max_writes_per_window, name, secrets_file, state_dir, timezone)", err)
 check("hl: the refusal is in the audit log (reason bad-config), nothing else ran", "event=refused" in log and "reason=bad-config" in log
       and log.count("\n") == 1, log)
 check("hl: nothing written under the state directory's default", not os.path.exists(os.path.join(home, ".local")))

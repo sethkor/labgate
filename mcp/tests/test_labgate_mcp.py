@@ -3,6 +3,7 @@
 Run from mcp/: python3 -m unittest
 """
 
+import base64
 import contextlib
 import copy
 import io
@@ -48,9 +49,10 @@ class FakeSSH(unittest.TestCase):
         }
         self.saved = {k: os.environ.get(k) for k in list(self.env) + [
             "FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT",
-            "FAKE_SSH_HELP_STDERR", "FAKE_SSH_GATE", "FAKE_SSH_STDIN_SLEEP"]}
+            "FAKE_SSH_STDOUT_FILE", "FAKE_SSH_HELP_STDERR", "FAKE_SSH_GATE", "FAKE_SSH_STDIN_SLEEP"]}
         os.environ.update(self.env)
         for k in ("FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT",
+                  "FAKE_SSH_STDOUT_FILE",
                   "FAKE_SSH_HELP_STDERR", "FAKE_SSH_GATE", "FAKE_SSH_STDIN_SLEEP"):
             os.environ.pop(k, None)
         self.addCleanup(self.restore_env)
@@ -532,6 +534,153 @@ class Body(FakeSSH):
         s, out = self.server()
         self.call(s, out, "gw_home-assistant_call_write", {"method": "DELETE", "path": "/x"})
         self.assertEqual(self.calls()[-1]["words"], ["home-assistant", "--", "DELETE", "/x"])
+
+
+class Download(FakeSSH):
+    """access.downloads: the fetch tools, and what becomes of the bytes."""
+
+    SNAP = "/proxy/protect/integration/v1/cameras/abc/snapshot"
+    RULE = {"methods": ["GET"], "path": r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9]+/snapshot",
+            "guards": ["no-dotdot-or-double-slash"], "query": ["highQuality"]}
+
+    def setUp(self):
+        super().setUp()
+        self.dir = Path(self.tmp.name) / "files"
+
+    def with_downloads(self, target="unvr", **downloads):
+        doc = json.loads(FIXTURE.read_text())
+        t = next(t for t in doc["targets"] if t["name"] == target)
+        t["access"]["downloads"] = {"flag": "--binary", **downloads}
+        self.help.write_text(json.dumps(doc))
+        s, out = self.server()
+        s.gws[0].download_dir = str(self.dir)
+        return s, out
+
+    def answer(self, data, stderr="image/jpeg, 9 bytes\n"):
+        f = Path(self.tmp.name) / "answer"
+        f.write_bytes(data)
+        os.environ["FAKE_SSH_STDOUT_FILE"], os.environ["FAKE_SSH_STDERR"] = str(f), stderr
+
+    def fetch(self, s, out, path=SNAP, **args):
+        return self.call(s, out, "gw_unvr_fetch", {"method": "GET", "path": path, **args})
+
+    def names(self, s):
+        return [n for n in s.gws[0].tools if "_fetch" in n]
+
+    def test_only_a_target_with_downloads_has_the_tools(self):
+        s, _ = self.server()
+        self.assertEqual(self.names(s), [])
+        s, _ = self.with_downloads(mode="open")
+        self.assertEqual(self.names(s), ["gw_unvr_fetch", "gw_unvr_fetch_write"])
+        self.assertTrue(s.gws[0].tools["gw_unvr_fetch"].read_only)
+        self.assertFalse(s.gws[0].tools["gw_unvr_fetch_write"].read_only)
+
+    def test_get_rules_need_no_second_tool_unless_a_get_can_be_a_write(self):
+        s, _ = self.with_downloads(mode="allowlist", allow=[self.RULE])
+        self.assertEqual(self.names(s), ["gw_unvr_fetch"])
+        self.assertEqual(s.gws[0].tools["gw_unvr_fetch"].write_tool, None)
+        s, _ = self.with_downloads("udm", mode="allowlist", allow=[self.RULE])  # its reads deny a dl segment
+        self.assertEqual(self.names(s), ["gw_udm_fetch", "gw_udm_fetch_write"])
+
+    def test_the_words_sent(self):
+        s, out = self.with_downloads(mode="open")
+        self.answer(b"\xff\xd8\xffjpeg!!")
+        self.fetch(s, out)
+        self.assertEqual(self.calls()[-1]["words"], ["unvr", "--binary", "--", "GET", self.SNAP])
+
+    def test_no_output_options(self):
+        s, out = self.with_downloads(mode="open")
+        self.assertEqual([p.name for p in s.gws[0].tools["gw_unvr_fetch"].params], ["method", "path", "body"])
+        r = self.fetch(s, out, jq=".")
+        self.assertTrue(r["isError"])
+        self.assertIn("unknown arguments: jq", self.text(r))
+
+    def test_a_small_image_comes_back_as_one_and_leaves_no_file(self):
+        for data, kind in ((b"\xff\xd8\xff\x00\xfe", "image/jpeg"), (b"\x89PNG\r\n\x1a\n\x00", "image/png"),
+                           (b"GIF89a\x00", "image/gif"), (b"RIFF\x01\x02\x03\x04WEBPVP8 ", "image/webp")):
+            s, out = self.with_downloads(mode="open")
+            self.answer(data)
+            r = self.fetch(s, out)
+            self.assertFalse(r["isError"])
+            self.assertEqual(r["content"][0]["mimeType"], kind)
+            self.assertEqual(base64.b64decode(r["content"][0]["data"]), data)
+            self.assertEqual(list(self.dir.iterdir()), [])
+
+    def saved(self, r):
+        self.assertFalse(r["isError"], r)
+        self.assertEqual([c["type"] for c in r["content"]], ["text"])
+        files = list(self.dir.iterdir())
+        self.assertEqual(len(files), 1)
+        self.assertIn(f"saved as {files[0]} ", r["content"][0]["text"])
+        return files[0]
+
+    def test_any_other_file_is_saved_privately(self):
+        s, out = self.with_downloads(mode="open")
+        data = bytes(range(256)) * 5000  # past --max-output, which is for text
+        self.answer(data, "application/octet-stream, 1280000 bytes\n")
+        f = self.saved(self.fetch(s, out, "/files/a~b.unf?x=/etc/y"))
+        self.assertEqual(f.read_bytes(), data)
+        self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.dir.stat().st_mode & 0o777, 0o700)
+        self.assertRegex(f.name, r"^labgate-\w+-a_b\.unf$")
+
+    def test_a_big_image_is_saved(self):
+        s, out = self.with_downloads(mode="open")
+        self.answer(b"\xff\xd8\xff" + b"\0" * m.IMAGE_MAX)
+        self.saved(self.fetch(s, out))
+
+    def test_a_type_that_lies_is_saved_not_shown(self):
+        s, out = self.with_downloads(mode="open")
+        self.answer(b"<svg>", "image/jpeg, 5 bytes\n")
+        self.saved(self.fetch(s, out))
+
+    def test_a_failed_download_leaves_no_file(self):
+        s, out = self.with_downloads(mode="open")
+        self.answer(b"\xff\xd8\xffpart", "labgate-api: DownloadStopped: incomplete\n")
+        os.environ["FAKE_SSH_EXIT"] = "1"
+        r = self.fetch(s, out)
+        self.assertTrue(r["isError"])
+        self.assertIn("incomplete", self.text(r))
+        self.assertEqual(list(self.dir.iterdir()), [])
+
+    def test_nowhere_to_save_sends_nothing(self):
+        s, out = self.with_downloads(mode="open")
+        self.dir.write_text("a file, not a directory")
+        before = len(self.calls())
+        r = self.fetch(s, out)
+        self.assertTrue(r["isError"])
+        self.assertIn("nothing sent", self.text(r))
+        self.assertEqual(len(self.calls()), before)
+
+    def test_the_default_directory_is_private(self):
+        s, _ = self.with_downloads(mode="open")
+        gw = s.gws[0]
+        gw.download_dir = None
+        with unittest.mock.patch.object(tempfile, "tempdir", self.tmp.name):
+            fd, path = gw.new_file("x")
+        os.close(fd)
+        self.assertEqual(os.stat(gw.download_dir).st_mode & 0o777, 0o700)
+        self.assertEqual(os.path.dirname(path), gw.download_dir)
+
+    def test_rules_are_checked_first(self):
+        s, out = self.with_downloads(mode="allowlist", allow=[self.RULE])
+        self.answer(b"\xff\xd8\xff")
+        for path, want in ((self.SNAP + "s", "isn't one of unvr's downloads"),
+                           (self.SNAP + "?width=1", "only these query parameters are allowed here: highQuality")):
+            before = len(self.calls())
+            r = self.fetch(s, out, path)
+            self.assertTrue(r["isError"])
+            self.assertIn(want, self.text(r))
+            self.assertEqual(len(self.calls()), before)
+        self.assertFalse(self.fetch(s, out, self.SNAP + "?highQuality=true")["isError"])
+        self.assertIn("with query highQuality", m.tool_description(s.gws[0].tools["gw_unvr_fetch"]))
+
+    def test_bad_downloads_are_refused(self):
+        for bad in ({"mode": "some"}, {"mode": "allowlist"}, {"mode": "open", "flag": "-x"},
+                    {"mode": "allowlist", "allow": [dict(self.RULE, colour="blue")]},
+                    {"mode": "allowlist", "allow": ["GET /x"]}):
+            with self.assertRaises(m.HelpError, msg=bad):
+                self.with_downloads(**bad)
 
 
 class Errors(FakeSSH):

@@ -16,6 +16,7 @@ PLUGINS = None
 # {target: role names}: roles a writes: rule names that nothing has, loaded only while a plugin that may add them is
 # left out (labgate.targets.writes_for); check warns about them
 UNKNOWN_RULE_ROLES = {}
+UNKNOWN_DOWNLOAD_ROLES = {}   # the same for downloads: (labgate.targets.downloads_for)
 
 POST_TIMEOUT = 4                             # s, DNS included: a WAN outage must not hang a call
 GROUP_FILE = os.path.join(gateway.STATE_DIR, "slack-group.json")   # grouping windows, flocked
@@ -60,7 +61,7 @@ ROLES = {gateway.CALLER_ROLE, "admin"}
 # Audit log: through labgate-ssh (gateway.restricted(): it sets HL_ and LABGATE_RESTRICTED) every call
 # and refusal is one journal line, identifier the instance's name (GW), facility auth:
 #   event=call|refused|setkey|delkey|unreported id=<gateway>-<boot>-<seq> from=<client> role=<role> [target= method=
-# path=] [reason=] [status=] (unreported: a Slack post that should have gone out didn't; the id in a Slack post is its
+# path=] [reason=] [status=] [size= type=, a download's] (unreported: a Slack post that should have gone out didn't; the id in a Slack post is its
 # journal line's id.) Never bodies, --jq filters, responses, query strings or key values. The id's sequence numbers show
 # gaps.
 def _clean(v):
@@ -75,7 +76,7 @@ def _next_id():
 _LOGGED = False   # set once this run has written an audit line (see labgate.cli.run)
 
 
-def audit(event, target="", method="", path="", status="", reason=""):
+def audit(event, target="", method="", path="", status="", reason="", size="", ctype=""):
     """Log one audit line through labgate-ssh; a no-op elsewhere. Returns the line's id ("" if none). Never raises."""
     global _LOGGED
     conn = os.environ.get("SSH_CONNECTION", "").split()
@@ -83,7 +84,8 @@ def audit(event, target="", method="", path="", status="", reason=""):
                      client=conn[0] if conn else "local",
                      enabled=bool(gateway.restricted()),
                      sink=gateway.audit_file())   # tests only; labgate-ssh removes it from the environment
-    line_id = a(event, target=target, method=method, path=path, reason=reason, status=status)
+    line_id = a(event, target=target, method=method, path=path, reason=reason, status=status,
+                size=size, ctype=ctype)
     _LOGGED = _LOGGED or a.logged
     return line_id
 
@@ -292,6 +294,28 @@ def write_refusal(target, method, path, body=None, msg=None):
     if str(method).upper() == "WS":
         return t.writes.ws_refusal(msg, role)
     return t.writes.refusal(str(method).upper(), str(path), body, role)
+
+
+def check_download(target, method, path):
+    """Refuse a --binary call its target's downloads: doesn't allow, as check_write does a write: after it (a download that
+    counts as a write needs both), before credentials are read or anything sent; posted not-allowed."""
+    why = download_refusal(target, method, path)
+    if why:
+        refuse("not-allowed", f"{gateway.PROG}: {target}: {str(method).upper()} {path_only(str(path))}: {why} (refused, "
+                              f"nothing sent; {gateway.CONFIG_FILE}'s targets.{target}.downloads)", target)
+
+
+def download_refusal(target, method, path):
+    """check_download's verdict without refusing (labgate.help's classify too): None when the call may return a file,
+    else why not. With downloads off nobody can, role admin included, so an upgrade opens nothing; otherwise admin isn't
+    limited, as by writes:."""
+    t = TARGETS.get(target)
+    if t is None or t.downloads is None:
+        return "this target has no downloads"
+    if gateway.restricted() and gateway.role() == "admin" and not t.downloads.off:
+        return None
+    role = gateway.role("") if gateway.restricted() else gateway.CALLER_ROLE
+    return t.downloads.refusal(str(method).upper(), str(path), role)
 
 
 def announce_call(target, method="", path="", msg=None):

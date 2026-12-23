@@ -7,7 +7,8 @@ command with shlex, as the gateway's forced command does, and then:
     with $FAKE_SSH_HELP_STDERR on stderr. A {host} in the file's name is the host it was asked for, and a host
     with no such file is one that can't be reached;
   * anything else: prints {"argv", "words", "stdin"} as JSON, writes $FAKE_SSH_STDERR to
-    stderr and exits $FAKE_SSH_EXIT (default 0); $FAKE_SSH_STDOUT replaces the JSON.
+    stderr and exits $FAKE_SSH_EXIT (default 0); $FAKE_SSH_STDOUT replaces the JSON,
+    and so do the bytes of the file $FAKE_SSH_STDOUT_FILE.
 $FAKE_SSH_STDIN_SLEEP: seconds before it starts reading stdin, like an ssh that is slow to connect.
 With $FAKE_SSH_GATE (a file's path), anything but help waits for that file to exist, a minute at most, and then
 logs {"done": <pid>}.
@@ -48,7 +49,10 @@ if words == ["help", "--json"]:
         sys.stdout.write(f.read())
     sys.stderr.write(os.environ.get("FAKE_SSH_HELP_STDERR", ""))
     sys.exit(int(os.environ.get("FAKE_SSH_HELP_EXIT", "0")))
-if "FAKE_SSH_STDOUT" in os.environ:
+if "FAKE_SSH_STDOUT_FILE" in os.environ:
+    with open(os.environ["FAKE_SSH_STDOUT_FILE"], "rb") as f:
+        sys.stdout.buffer.write(f.read())
+elif "FAKE_SSH_STDOUT" in os.environ:
     sys.stdout.write(os.environ["FAKE_SSH_STDOUT"])
 else:
     print(json.dumps({"argv": argv, "words": words, "stdin": stdin}))

@@ -9,6 +9,7 @@ import sys
 from collections.abc import Mapping
 
 from labgate import config, gateway, policy, secrets, writes
+from labgate import listen as listening   # Target's own word is listen
 
 
 class Target:
@@ -50,6 +51,7 @@ class Target:
     writes: then decides. False for a plugin's unless it sets it, since its allowed and owner then get an
     uploads.Upload as the body, which a check written for JSON wouldn't know. help lists them only where writes: is
     labgate's (Target.writes); another target says so in its own help.
+    listen: how its events are listened to (a labgate.listen.Listen), which adds its method listen; None: it has none.
     title and help: what help --json says of it (labgate.help): title, a few words (its
     type's, never a URL or host); help, {"call": the REST call's description (absent: no REST call),
     "verbs": [the schema's verb entries for its commands and methods, argv after the target's name], "hidden":
@@ -58,7 +60,7 @@ class Target:
     def __init__(self, base, auth, ctx, probe, unwrap=False, get_denied=(), read_posts=(), ws_read=None,
                  commands=None, methods=None, allowed=None, opt_in=False, owner=None, probe_fn=None, reads=False,
                  pin=None, needs=None, options=None, precheck=None, writes=None, title="", help=None, words=None,
-                 read_encoded=(), downloads=None, uploads=False):
+                 read_encoded=(), downloads=None, uploads=False, listen=None):
         self.base, self.auth, self.ctx, self.probe, self.unwrap, self.pin = base, auth, ctx, probe, unwrap, pin
         self.needs = needs
         self.probe_fn, self.reads = probe_fn, reads
@@ -68,6 +70,9 @@ class Target:
         self.allowed, self.opt_in, self.owner = allowed, opt_in, owner
         self.options, self.precheck, self.words = dict(options or {}), precheck, words
         self.writes, self.downloads, self.uploads = writes, downloads, uploads
+        self.listen = listen
+        if listen is not None:
+            self.methods["listen"] = lambda env, arg: listening.call(env, arg, self.name)
         self.title, self.help = title, dict(help or {})
 
     def connect(self, env):

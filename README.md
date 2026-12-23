@@ -115,6 +115,12 @@ first](docs/threat-model.md#residual-risks)) and a key with the permission:
 - Proxmox VE: *"Get this file out of last night's backup of the web server."*
   ([how](docs/devices.md#8-files-from-a-backup))
 
+**These wait for something to happen,** for up to 5 minutes, so each needs `max_listeners` set in `labgate.yaml` ([how
+listening works](docs/design.md#listen-a-devices-events-for-a-while)):
+
+- Home Assistant: *"I'm about to open the garage door. Tell me if its sensor notices."*
+- UniFi Protect: *"Watch the doorbell for the next two minutes and tell me if someone rings."*
+
 If something is refused, ask the agent why: labgate's answer says whether it was the gateway or the device.
 
 ### Example: restart one access point
@@ -199,7 +205,7 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 
 | You might ask | What happens today | Plan |
 |---|---|---|
-| *"Tell me the moment someone rings the doorbell"* or *"when the washing machine stops"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works where the device keeps a history: UniFi Access and Home Assistant do | [Live events](https://github.com/sethkor/labgate/issues/108) |
+| *"Message me whenever the washing machine stops, from now on"* | Not possible: labgate makes one call and returns one answer, and nothing runs between calls. The agent can [listen for a few minutes](docs/design.md#listen-a-devices-events-for-a-while) if you turn that on, and Home Assistant can send such alerts itself | None yet |
 | *"Open a console on this virtual machine"* (Proxmox VE or Backup Server) | Not possible: a console is a live connection | None yet |
 
 Four limits that are easy to trip over:

@@ -142,6 +142,12 @@ ssh gw "unifi-protect GET /proxy/protect/integration/v1/nvrs --jq '.name'"
 
 The first gives Protect's version, the second each camera and whether it's connected, the third the recorder's name.
 
+To let the agent wait for a ring or a detection, set `max_listeners` ([listening](design.md#listen-a-devices-events-for-a-while)):
+
+```sh
+ssh gw "unifi-protect listen '{\"feed\": \"events\", \"seconds\": 60, \"match\": {\"item.type\": \"ring\"}}'"
+```
+
 ### 5. Certificate
 
 The console's certificate must verify: signed by an authority the gateway trusts, for the name in `url:`. There is no
@@ -300,6 +306,13 @@ echo '{"topic":"door_openings","since":1767225600,"until":1769817600,"timezone":
 
 `since` and `until` are times in seconds since 1970 (`date +%s` prints the time now), at most a month apart. `--max 0`
 stops labgate cutting a long answer short. (Section 9.3 of Ubiquiti's reference.)
+
+To let the agent wait for Access's notifications, such as a doorbell call, set `max_listeners`
+([listening](design.md#listen-a-devices-events-for-a-while)). The token needs `view:device`:
+
+```sh
+ssh gw "unifi-access listen '{\"seconds\": 60}'"
+```
 
 ### 5. Certificate
 
@@ -482,6 +495,10 @@ ssh gw "home-assistant GET /states --jq '.[]|{entity_id,state}'"
 
 Paths start after `/api`, which labgate adds. The first answers "API running.", the second is one entity, the third is
 all of them.
+
+To let the agent wait for something to change, set `max_listeners`
+([listening, with an example](design.md#listen-a-devices-events-for-a-while)). Home Assistant lets a user who isn't an
+administrator listen to only some event types; `state_changed` is one of them.
 
 ### 5. Certificate
 

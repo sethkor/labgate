@@ -326,9 +326,13 @@ def seen_writes(lines, t):
         if len(method) > 200 or len(role) > 200:
             seen.notes[f"{method[:40]} {path[:80]}"] = "a logged field was cut at 200 characters"
             continue
-        if method == "WS":
-            typ = path[5:] if path.startswith("type:") else path
-            if policy.is_read(t.name, "WS", "", {"type": typ}):
+        if method == "LISTEN" and not path.startswith("type:"):   # a UniFi feed: always a read
+            continue
+        if method in ("WS", "LISTEN"):   # a listen's message is a WebSocket one, to the ws: rules
+            typ, event = path[5:] if path.startswith("type:") else path, ""
+            if method == "LISTEN":   # type:<type>, and for a read its event type
+                typ, _, event = typ.partition(":")
+            if policy.is_read(t.name, method, "", {"type": typ, "event_type": event}):
                 continue
             if role == "admin":
                 seen.admin += 1

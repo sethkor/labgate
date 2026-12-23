@@ -284,6 +284,12 @@ credentials. The second is up to the agent platform, not the gateway.
   refused unread past that size (`ResponseTooLarge`), Home Assistant's WebSocket (`hass ws`) included. The request
   was sent, so a write it carried still happened. An answer under the cap is read whole before `--jq` and `--max`.
   A file asked for with `--binary` is the exception: it's streamed, up to `gateway.max_download_mib`.
+- **Listening shows the agent things as they happen.** It's off unless you set `gateway.max_listeners`. A
+  [`listen`](design.md#listen-a-devices-events-for-a-while) that counts as a read is in the journal only, like any
+  read, and tells the agent who is at the door or which light just went on. Events are also text other people can
+  influence, so treat them as data. Each holds a connection to the device open, for at most
+  `gateway.max_listen_seconds`, and no more than `max_listeners` run at once, whoever asks. An agent that uses every
+  place keeps others from listening, not from making calls.
 - **`downloads:` hands over files, and nobody is told.** It's off unless you set it. What it allows goes to whoever
   holds the agent's key, or controls the agent, and a download that counts as a read is in the journal only (its path,
   size and type), never posted. Think about what the files hold:

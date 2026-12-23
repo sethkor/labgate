@@ -113,14 +113,19 @@ class KeepCredentialsHome(urllib.request.HTTPRedirectHandler):
         return new
 
 
+def warn_insecure(ctx, host):
+    """Say on stderr, once per run per host, that ctx's override is on."""
+    if getattr(ctx, "hl_insecure", False) and host not in _INSECURE_WARNED:
+        _INSECURE_WARNED.add(host)
+        print(f"{gateway.PROG}: WARNING: {ctx.hl_override}=1 in secrets.env: {host}'s certificate is NOT verified "
+              f"(encrypted only). Once it's fixed: {gateway.hint('admin_ssh')} delkey {ctx.hl_override}",
+              file=sys.stderr)
+
+
 def open_url(req, ctx, timeout):
     """urlopen with ctx, warning once per run per host when the override is on; a redirect to another host goes
     without the credentials (KeepCredentialsHome)."""
-    if getattr(ctx, "hl_insecure", False) and req.host not in _INSECURE_WARNED:
-        _INSECURE_WARNED.add(req.host)
-        print(f"{gateway.PROG}: WARNING: {ctx.hl_override}=1 in secrets.env: {req.host}'s certificate is NOT verified "
-              f"(encrypted only). Once it's fixed: {gateway.hint('admin_ssh')} delkey {ctx.hl_override}",
-              file=sys.stderr)
+    warn_insecure(ctx, req.host)
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), KeepCredentialsHome)
     return opener.open(req, timeout=timeout)
 

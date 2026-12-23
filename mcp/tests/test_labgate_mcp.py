@@ -1525,6 +1525,7 @@ class Cancel(Serving):
         self.read(11, "pve")
         call = self.gw.wait_call(0)
         self.cancel(10)
+        self.ping()                     # the cancel is dealt with, its log line included
         self.gw.wait_call(1).end()      # its turn came: the cancelled one is over
         self.out.answer(11)
         self.assertTrue(call.ctl.cancelled)

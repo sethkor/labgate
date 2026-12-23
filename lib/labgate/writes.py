@@ -417,8 +417,8 @@ class Spec:
 
 
 def _query_names(query):
-    """A query string's parameter names, as they're sent (an encoded name is one no rule lists)."""
-    return {p.split("=", 1)[0] for p in query.split("&") if p}
+    """A query string's parameter names, each once, in the order they're sent (an encoded name is one no rule lists)."""
+    return list(dict.fromkeys(p.split("=", 1)[0] for p in query.split("&") if p))
 
 
 class Writes:
@@ -453,6 +453,14 @@ class Writes:
                ("the rule allows no query string (query:)" if asks and not r.query else r.query_refusal(names))
                for r in rules]
         return None if None in why else next((w for w in why if w != "no rule"), "no rule in writes: allows it")
+
+    def named_query(self, method, path, body, role):
+        """The query parameter names an allowed write's audit line and post may show: those of a call a rule allows, so
+        each is one the rule lists in query:. Empty with open, or for a call no rule allows: there the names are the
+        caller's own text."""
+        if self.open or self.refusal(method, path, body, role) is not None:
+            return []
+        return _query_names(path.partition("?")[2])
 
     def ws_refusal(self, msg, role):
         """None when a WebSocket message may go, else why not."""

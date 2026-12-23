@@ -133,6 +133,10 @@ with stubhttp.Stub() as stub:
         check(f"files: raw takes {ctype}", run(gw, "pve", "POST", "/raw", "--upload", str(len(ISO)), "--upload-type",
                                                ctype)[0] == 0)
     check("a form where a raw body is allowed", *refused(gw, "pve", "POST", "/raw", "--form-file", "a=b:5", want="not a form"))
+    asks = gateway("writes: {rules: [{method: POST, path: /raw, files: raw, query: [name]}]}", U)
+    r = run(asks, "pve", "POST", "/raw?name=s3cret", "--upload", str(len(ISO)))
+    check("a files: rule with query:: the start and result lines name the parameter, never its value",
+          r[0] == 0 and r[3].count("path=/raw?name_… ") == 2 and "s3cret" not in r[3], r[:4])
     check("a query string without query:", *refused(gw, "pve", "POST", P + "?content=x", *FORM[3:], want="query"))
     capped = gateway("writes: open", U, ", max_upload_mib: 1")
     MIB = 1024 * 1024

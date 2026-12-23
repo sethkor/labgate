@@ -246,6 +246,36 @@ for q, want in (("?destroy=1", "query parameter destroy"), ("?purge=1&destroy=1"
                 ("?purge=1;destroy=1", "nor ; in its query string"), ("?=1", "query parameter "),
                 ("?purge=1?destroy=1&x", "query parameter x")):
     check(f"query: {q} refused", *refused(asks, "pve", "DELETE", D + q, want=want))
+# What the audit log and the post show of it: the names a rule lists, never a value (docs/design.md "Audit")
+def logged(gw, *args, role="agent"):
+    """The path= of each audit line of a call that must go."""
+    ok_, got = sent(gw, *args, role=role)
+    return [f[5:] for line in got[3].splitlines() for f in line.split() if f.startswith("path=")] if ok_ else got
+for q, want in (("?purge=s3cret", "?purge_…"), ("?skiplock=0&purge=%31&purge=2", "?skiplock_…&purge_…"),
+                ("?purge", "?purge_…"), ("?", "?…"), ("", "")):
+    got = logged(asks, "pve", "DELETE", D + q)
+    check(f"audit: DELETE …{q or ' without a query'}: its start and result lines have {want or 'no ?'}", got == [D + want] * 2, got)
+got = logged(asks, "pve", "PUT", D + "/config?digest=s3cret", '{"description":"x"}')
+check("audit: a rule with body: too", got == [D + "/config?digest_…"] * 2, got)
+got = logged(asks, "pve", "DELETE", D + "?purge=1", role="admin")
+check("audit: role admin, which no rule limits: no names", got == [D + "?…"] * 2, got)
+got = logged(asks, "pve", "GET", "/version?purge=1")
+check("audit: a read: no names", got == ["/version?…"], got)
+got = logged(op, "pve", "DELETE", D + "?purge=1")
+check("audit: writes: open: no names", got == [D + "?…"] * 2, got)
+ok_, got = refused(asks, "pve", "DELETE", D + "?destroy=s3cret", want=D + "?…:")
+check("audit: a refused call: ?… in its message, no value anywhere", ok_ and "s3cret" not in got[1] + got[2], got)
+hook = gateway(f"  hass:\n    type: home-assistant\n    url: '{URL}'\n    writes:\n      rules:\n"
+               "        - {method: POST, path: /webhook/porch-light, query: [room]}\n")
+got = logged(hook, "hass", "POST", "/webhook/porch-light?room=s3cret")
+check("audit: a webhook's id stays hidden beside its query's names", got == ["/webhook/…?room_…"] * 2, got)
+post = gateway(f"  pve:\n    type: proxmox-ve\n    url: ['{URL}']\n    writes:\n      rules:\n"
+               "        - {method: DELETE, path: '/nodes/{node}/qemu/{vmid}', query: [purge]}\n",
+               notify=f"notify:\n  slack: {{webhook_file: {T}/no-webhook}}\n")
+ok_, got = sent(post, "pve", "DELETE", D + "?purge=s3cret")
+spool = "".join(open(f).read() for f in glob.glob(os.path.join(post.home, "**", "slack-spool", "*"), recursive=True, include_hidden=True))
+check("post: it names the parameter, not its value (no webhook here, so it's in the spool)",
+      ok_ and f"DELETE {D}?purge=…`" in spool and "s3cret" not in spool, (got, spool))
 check("query: match: still holds", *refused(asks, "pve", "DELETE", "/nodes/pve-1/qemu/101?purge=1", want="{vmid}"))
 check("query: another path isn't opened", *refused(asks, "pve", "DELETE", "/nodes/pve-1/lxc/901?purge=1", want="no rule"))
 check("query: body: still holds",

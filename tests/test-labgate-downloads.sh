@@ -256,7 +256,7 @@ with stubhttp.Stub() as stub:
                        ("downloads: {rules: [{method: GET, path: /x, query: a}]}", ".query"),
                        ("downloads: {rules: [{method: GET, path: /x, roles: admin}]}", "isn't limited by downloads:"),
                        ("downloads: {rules: [{method: GET, path: /x, roles: nobody}]}", "isn't one this gateway has"),
-                       ("writes: {rules: [{method: PUT, path: /x, query: [a]}]}", "unknown key query")):
+                       ("writes: {rules: [{method: PUT, path: /x, query: a}]}", ".query")):
         bad = gateway(unvr(text))
         rc, out, err, audit = bad.run("unvr", "GET", "/x", stub=stub)
         check(f"bad config: {text}", rc == 3 and "reason=bad-config" in audit and want in err

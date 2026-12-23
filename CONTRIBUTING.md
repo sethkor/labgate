@@ -54,8 +54,10 @@ rest. A tag push on its own releases nothing.
    (below). Until there's one, every tag is refused.
 1. Merge a PR that sets `VERSION` to the new `X.Y.Z`, and the same version in `lib/labgate/__init__.py`
    (`__version__`), `mcp/labgate_mcp.py` and `plugin/server/labgate_mcp.py` (`SERVER_VERSION`) and
-   `plugin/.claude-plugin/plugin.json` (`version`), which the tests check match. Say what upgrading needs, if
-   anything, in README.md's "Upgrading".
+   `plugin/.claude-plugin/plugin.json` (`version`), and `vX.Y.Z` in `.claude-plugin/marketplace.json` (`ref`, the tag
+   Claude Code installs the plugin from), which the tests check match. Until step 2 pushes that tag, a new plugin
+   install or an update fails (an installed plugin keeps working), so do step 2 soon after the merge. Say what
+   upgrading needs, if anything, in README.md's "Upgrading".
 2. On your own machine, tag `main`'s head (that merge, with nothing merged after it) with an SSH key listed in
    `.github/allowed_signers`, and push the tag:
    `git -c gpg.format=ssh -c user.signingkey=<your key> tag -s vX.Y.Z -m "labgate vX.Y.Z" -m "<summary>" <merge>`,

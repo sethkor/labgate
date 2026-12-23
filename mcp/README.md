@@ -64,8 +64,8 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
    with `BatchMode=yes`, which never asks: the host key must already be in `known_hosts`, and a key with a passphrase
    must be loaded in `ssh-agent`.
 2. Get `labgate_mcp.py`: it's one file, in `mcp/` of a checkout or an unpacked
-   [release](https://github.com/sethkor/labgate/releases/latest). Copy it anywhere, or use the Claude Code plugin
-   below, which ships it.
+   [release](https://github.com/sethkor/labgate/releases/latest). Copy it anywhere. For Claude Code, skip to the
+   [plugin](#claude-code) below, which ships it.
 3. Check it on its own: `python3 labgate_mcp.py --host gw </dev/null` prints how many tools it found, the gateway's
    name and your role, then exits. If ssh failed, it says why.
 4. Add it to your client, below.
@@ -78,15 +78,49 @@ Logs go to stderr.
 
 ## Claude Code
 
-As a plugin (the MCP server and the `labgate-api` skill), for one session:
+As a plugin (the MCP server and the `labgate-api` skill), installed for every session. This repository is its own
+plugin marketplace; put your `Host` alias after `gateway_host=`:
 
 ```bash
-claude --plugin-dir ./plugin      # from a checkout or an unpacked release
+claude plugin marketplace add sethkor/labgate
+claude plugin install labgate@labgate --config gateway_host=gw
 ```
 
-It runs `python3` from your `PATH` and connects to the host alias `gw`, so name your `Host` entry that.
+Restart Claude Code, and `/mcp` lists the server. It runs `python3` from your `PATH`, which must be 3.11 or later.
+Without `--config` the alias is `gw`; `--config timeout=120` sets the call timeout too. To change either later, run
+`/plugin configure labgate@labgate` in Claude Code. `claude plugin marketplace remove labgate` removes it all: the
+marketplace, the plugin and its settings.
 
-Or just the server, for every session:
+**What you get, and updates.** The marketplace file on `main` (`.claude-plugin/marketplace.json`) names a release tag,
+and Claude Code installs the plugin from that tag, so changes merged but not yet released never reach you. Claude Code
+leaves auto-update off for a marketplace like this one unless you turn it on. To take a new release:
+
+```bash
+claude plugin marketplace update labgate
+claude plugin update labgate@labgate
+```
+
+**Pin a release.** The plugin runs on your machine as you, and whoever can merge to this repository can change which
+code an update installs. To decide that yourself, leave auto-update off, or add the marketplace at a release's tag
+instead (a release after v0.4.0: older ones have no marketplace file):
+
+```bash
+claude plugin marketplace add sethkor/labgate#vX.Y.Z
+```
+
+then install as above. Updates stay on that release. Claude Code refuses to add the same marketplace at a second tag,
+so to move to another release run `claude plugin marketplace remove labgate` (it uninstalls the plugin and forgets its
+settings too), then add the new tag and install again.
+
+Claude Code doesn't check the tag's signature. To check it yourself first, follow
+[docs/verify-release.md](../docs/verify-release.md), then load the plugin from the unpacked release, one session at a
+time:
+
+```bash
+claude --plugin-dir ./plugin      # from a checkout or an unpacked release; uses the alias gw
+```
+
+Or just the server, without the skill or updates:
 
 ```bash
 claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgate_mcp.py --host gw

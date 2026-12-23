@@ -405,12 +405,13 @@ you made it). It keeps your config, keys and secrets.
 **From 0.6.0 or older to 0.7.0 or later:** the same command is all it takes. Two kinds of line in `labgate.yaml` did
 nothing before and would start to matter: a `writes:` rule with a webhook in its path, and a `writes:` line for UniFi
 Access. If you have any, `install.sh` comments them out, so your agent may do what it could do before, tells you which,
-and keeps your old file as `labgate.yaml.before-0.7.0`. To turn one on, or if you don't upgrade with `install.sh`, see
+and keeps your old file as `labgate.yaml.before-0.7.0`. (A file you give with `--config` is installed as it is, with a
+warning about such lines.) To turn one on, or if you don't upgrade with `install.sh`, see
 [Upgrading, with examples](docs/upgrading.md).
 
-Two things do change: your admin key is no longer held to reads on UniFi Access, and Home Assistant's weather forecast,
-calendar events and to-do list calls, with four WebSocket messages that only look, now count as reads. They need no
-`writes:` line, and with Slack they're no longer posted, only logged.
+Two things do change. Your admin key is no longer held to reads on UniFi Access. And a few calls that only look now
+count as reads: Home Assistant's weather forecast, calendar events and to-do lists, four of its WebSocket messages, and
+UniFi Access's log export. They need no `writes:` line, and with Slack they're no longer posted, only logged.
 
 If a script of yours reads labgate's answers, check it when you upgrade from 0.4.0 or older: since 0.5.0 a `--jq`
 filter that fails exits 5 with its error on stderr (it used to exit 0 with the error in the answer), and the line that

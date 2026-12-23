@@ -2,7 +2,7 @@
 """Prepares a labgate.yaml from 0.6.0 or older for 0.7.0: prints it with the lines commented out that did nothing before
 and would start to matter, so the gateway goes on allowing what it allowed:
 
-- a writes: rule with a webhook in its path: with a {name} after it 0.7.0 refuses the file, spelled out it allows the call;
+- a writes: rule with a webhook in its path: with a {name} after it 0.7.0 refuses the file, spelled out it allows it;
 - a UniFi Access target's writes: line: ignored before, it takes effect from 0.7.0.
 
     python3 tools/upgrade-to-0.7.py /etc/labgate/labgate.yaml > labgate-new.yaml
@@ -20,8 +20,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
-import yaml  # noqa: E402  (after the path)
-from labgate import config  # noqa: E402
+import yaml
+from labgate import config
 
 MARK = "# 0.7.0: "
 
@@ -31,8 +31,14 @@ class ByHandError(Exception):
 
 
 def entries(node):
-    """{key: (its node, its value's node)} of a mapping, or {} for anything else."""
-    return {k.value: (k, v) for k, v in node.value} if isinstance(node, yaml.MappingNode) else {}
+    """{key: (its node, its value's node)} of a mapping, or {} for anything else. A key set twice is refused, as the
+    loader does: with only one of the two commented out, the file would load with the other."""
+    out = {}
+    for k, v in node.value if isinstance(node, yaml.MappingNode) else ():
+        if k.value in out:
+            raise ByHandError(f"line {k.start_mark.line + 1}: {k.value} is set twice")
+        out[k.value] = (k, v)
+    return out
 
 
 def last_line(node):
@@ -51,6 +57,13 @@ def rule_path(item):
     return path[1].value if path and isinstance(path[1], yaml.ScalarNode) else ""
 
 
+def whole(key, value, what, parent):
+    """What to comment out for a key and all of its value."""
+    if parent.flow_style:
+        raise ByHandError(f"line {key.start_mark.line + 1}: {what}")
+    return key.start_mark.line, max(key.end_mark.line, last_line(value)), what
+
+
 def find(root):
     """[(first line, last line, what it is)] of what to comment out. ByHandError where a line holds something else too."""
     out = []
@@ -62,14 +75,8 @@ def find(root):
         key, writes = settings["writes"]
         typ = settings["type"][1].value if "type" in settings else name
         where = f"targets.{name}.writes"
-
-        def whole(k, v, what, parent):
-            if parent.flow_style:
-                raise ByHandError(f"line {k.start_mark.line + 1}: {what}")
-            out.append((k.start_mark.line, max(k.end_mark.line, last_line(v)), what))
-
         if typ == "unifi-access":
-            whole(key, writes, f"{where}: it was ignored before, and could now unlock doors", target)
+            out.append(whole(key, writes, f"{where}: it was ignored before, and could now unlock doors", target))
             continue
         parts = entries(writes)
         rules = parts.get("rules")
@@ -80,7 +87,7 @@ def find(root):
         what = f"{where}: a webhook rule, which never worked before"
         if hooks and len(hooks) == len(items):   # nothing would be left in the list
             alone = len(parts) == 1
-            whole(*((key, writes) if alone else rules), what, target if alone else writes)
+            out.append(whole(*((key, writes) if alone else rules), what, target if alone else writes))
         elif hooks and rules[1].flow_style:
             raise ByHandError(f"line {hooks[0].start_mark.line + 1}: {what}")
         else:
@@ -113,7 +120,7 @@ def main(argv):
         print(f"usage: {argv[0]} <labgate.yaml> > <new file>", file=sys.stderr)
         return 2
     try:
-        new, said = convert(Path(argv[1]).read_text(encoding="utf-8"), argv[1])
+        new, said = convert(Path(argv[1]).read_bytes().decode(), argv[1])   # bytes: its line ends are kept
     except (OSError, UnicodeDecodeError) as e:
         print(f"{argv[1]}: can't be read ({type(e).__name__})", file=sys.stderr)
         return 1
@@ -123,7 +130,8 @@ def main(argv):
     except config.ConfigError as e:
         print(f"0.7.0 can't use this file: {e}", file=sys.stderr)
         return 1
-    print(new, end="")
+    sys.stdout.buffer.write(new.encode())
+    sys.stdout.buffer.flush()
     for s in said:
         print(f"commented out, {s}", file=sys.stderr)
     if not said:

@@ -9,7 +9,8 @@ How to run an upgrade is in the [README](../README.md#upgrading-and-checking-a-r
 settings stay. You only need the rest of this page if:
 
 - `install.sh` said it commented something out, and you want that line to work;
-- `install.sh` stopped and named a line to change by hand; or
+- `install.sh` stopped and named a line to change by hand;
+- you give `install.sh` a file with `--config`: it's installed as it is, and you get a warning about such lines; or
 - you update your gateway some other way, such as with a new Docker image.
 
 ### What install.sh may comment out
@@ -67,14 +68,15 @@ targets:
 ### If you don't upgrade with install.sh
 
 A gateway updated another way refuses **every call** if a rule has a placeholder after `webhook`, and the other old lines
-start to work. Prepare the file first, with the script `install.sh` uses. In the unpacked new release:
+start to work. Prepare the file first, with the script `install.sh` uses. It needs Python's YAML package (`python3-yaml`
+on Debian). In the unpacked new release:
 
 ```sh
-python3 tools/upgrade-to-0.7.py /etc/labgate/labgate.yaml > labgate-new.yaml
+HOME=/var/lib/labgate python3 tools/upgrade-to-0.7.py /etc/labgate/labgate.yaml > labgate-new.yaml
 ```
 
 It prints what it commented out and never changes your own file. Use `labgate-new.yaml` in its place. Run it once, before
-the upgrade: later it would comment out webhook rules you added on purpose.
+the upgrade: later it would also comment out lines you added on purpose.
 
 ### New options, if you want them
 

@@ -446,17 +446,31 @@ install_webhook() {
 # upgrade_config: replacing 0.6.0 or older and keeping its labgate.yaml, prepare that file for 0.7.0 with
 # tools/upgrade-to-0.7.py, so the gateway goes on allowing what it allowed (docs/upgrading.md). It only prepares a copy,
 # which becomes this run's CONFIG, so check_paths checks it; save_upgraded puts it in place. A file it can't prepare
-# stops the run here, before anything of the gateway's changes. With --config, the file given is installed as it is.
+# stops the run here, before anything of the gateway's changes. With --config, the file given is installed as it is, so
+# such lines in it are only warned about.
 UPGRADED=""
 upgrade_config() {
-  local conf=$INSTALL_DIR/labgate.yaml was=$INSTALL_DIR/lib/labgate/__init__.py old
-  [[ -z $CONFIG && $SKIP_CODE == 0 && -f $conf && -f $was ]] || return 0
+  local conf=$INSTALL_DIR/labgate.yaml was=$INSTALL_DIR/lib/labgate/__init__.py old said
+  [[ $SKIP_CODE == 0 && -f $conf && -f $was ]] || return 0
   old=$(sed -n 's/^__version__ = "\([0-9]*\.[0-9]*\)\..*/\1/p' "$was")
   [[ $old =~ ^0\.[0-6]$ ]] || return 0
   python3 -c 'import yaml' 2>/dev/null || return 0   # a dry run on a bare machine: conf_paths says so and stops
   UPGRADED=$(mktemp)
-  python3 -I "$SRC/tools/upgrade-to-0.7.py" "$conf" > "$UPGRADED" ||
-    { rm -f "$UPGRADED"; die "$conf needs a change by hand before this upgrade (above): nothing changed"; }
+  trap 'rm -f "$UPGRADED"' EXIT
+  if [[ -n $CONFIG ]]; then
+    if said=$(HOME=$HOME_DIR python3 -I "$SRC/tools/upgrade-to-0.7.py" "$CONFIG" 2>&1 > "$UPGRADED"); then
+      if ! cmp -s "$CONFIG" "$UPGRADED"; then
+        say "warning: $CONFIG has writes: lines that did nothing before 0.7.0 and take effect now, as you gave them:"
+        diff "$CONFIG" "$UPGRADED" | sed -n 's/^< /    /p' || true
+      fi
+    elif [[ $said == *"by hand"* ]]; then   # anything else wrong with it is conf_paths's to refuse
+      say "warning: something in $CONFIG did nothing before 0.7.0 and takes effect now, as you gave it: ${said##*: line }"
+    fi
+    rm -f "$UPGRADED"; UPGRADED=""
+    return 0
+  fi
+  HOME=$HOME_DIR python3 -I "$SRC/tools/upgrade-to-0.7.py" "$conf" > "$UPGRADED" ||
+    die "$conf needs a change by hand before this upgrade (above): nothing changed"
   if cmp -s "$conf" "$UPGRADED"; then rm -f "$UPGRADED"; UPGRADED=""; return 0; fi
   CONFIG=$UPGRADED
 }
@@ -469,6 +483,8 @@ save_upgraded() {
   put 0644 root:root "$conf.before-0.7.0" < "$conf" || true
   (( DRY_RUN )) || cmp -s "$conf" "$conf.before-0.7.0" || die "can't keep a copy of $conf: nothing changed"
   put 0644 root:root "$conf" < "$UPGRADED" || true
+  if (( DRY_RUN )); then say "$conf: would comment out the lines above (docs/upgrading.md)"; return 0; fi
+  cmp -s "$UPGRADED" "$conf" || die "can't change $conf (your old file is $conf.before-0.7.0): the new version isn't installed"
   say "$conf: the lines above did nothing before and would now, so they're commented out; your old file is $conf.before-0.7.0 (docs/upgrading.md)"
 }
 

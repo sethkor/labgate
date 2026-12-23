@@ -329,7 +329,7 @@ unset -f systemctl
 # upgrade_config and save_upgraded: an older version's labgate.yaml prepared for 0.7.0 (what's commented out is
 # test_upgrade_to_0_7.py's), its old one kept; anything else left alone. put is a stand-in: no root here
 upgrade() {  # upgrade <installed version> <labgate.yaml text> [<--config file>]
-  INSTALL_DIR=$t/inst CONFIG=${3:-} SKIP_CODE=0
+  INSTALL_DIR=$t/inst CONFIG=${3:-} SKIP_CODE=0 DRY_RUN=0
   rm -rf "$INSTALL_DIR"; mkdir -p "$INSTALL_DIR/lib/labgate"
   printf '__version__ = "%s"\n' "$1" > "$INSTALL_DIR/lib/labgate/__init__.py"
   printf '%s\n' "$2" > "$INSTALL_DIR/labgate.yaml"; cp "$INSTALL_DIR/labgate.yaml" "$t/was"
@@ -349,10 +349,20 @@ if python3 -c 'import yaml' 2>/dev/null; then
     check ok "upgrade_config: from $v" upgrade "$v" "$hook"
     verdict "upgrade_config: from $v: left alone" same
   done
-  check ok "upgrade_config: nothing to change" upgrade 0.6.0 'targets:'
+  check ok "upgrade_config: nothing to change" upgrade 0.6.0 $'gateway: {secrets_file: /var/lib/labgate/s/secrets.env}'
   verdict "upgrade_config: nothing to change: left alone" same
+  printf 'targets:\n  unifi-access:\n    url: https://a.home.arpa\n    writes: open\n' > "$t/other.yaml"
   check ok "upgrade_config: --config" upgrade 0.6.0 "$hook" "$t/other.yaml"
+  verdict "upgrade_config: --config: warns, naming the line" grep -q '^        writes: open$' "$t/out"
   verdict "upgrade_config: --config: left alone" same
+  printf 'targets:\n  unifi-access: {url: "https://a.home.arpa", writes: open}\n' > "$t/flow.yaml"
+  check ok "upgrade_config: --config, on one line" upgrade 0.6.0 "$hook" "$t/flow.yaml"
+  verdict "upgrade_config: --config, on one line: warns too" grep -q 'warning: .*could now unlock doors' "$t/out"
+  check ok "upgrade_config: --config, nothing in it" upgrade 0.6.0 "$hook" "$here/../packaging/config/labgate.yaml.example"
+  verdict_not "upgrade_config: --config, nothing in it: no warning" grep -q warning "$t/out"
+  put_fails() { put() { [[ $3 != *.before-0.7.0 ]] || cat > "$3"; }; save_upgraded; }
+  stuck() { upgrade 0.7.0 "$hook"; UPGRADED=$t/other.yaml; put_fails; }
+  check "the new version isn't installed" "save_upgraded: labgate.yaml can't be written: stops" stuck
   check "needs a change by hand before this upgrade" "upgrade_config: a line it can't change" upgrade 0.6.0 \
     $'targets:\n  unifi-access: {url: "https://a.home.arpa", writes: open}'
   verdict "upgrade_config: a line it can't change: left alone" same

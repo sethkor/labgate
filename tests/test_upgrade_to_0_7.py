@@ -24,7 +24,8 @@ class Upgrade(unittest.TestCase):
             path = os.path.join(d, "labgate.yaml")
             with open(path, "w") as f:
                 f.write(text)
-            p = subprocess.run([sys.executable, "-I", SCRIPT, path], capture_output=True, text=True, timeout=30)
+            p = subprocess.run([sys.executable, "-I", SCRIPT, path], capture_output=True, text=True, timeout=30,
+                               check=False)
             with open(path) as f:
                 self.assertEqual(f.read(), text)
         return p.returncode, p.stdout, p.stderr
@@ -81,6 +82,23 @@ class Upgrade(unittest.TestCase):
                 rc, out, err = self.run_on(text)
                 self.assertEqual((rc, out), (1, ""))
                 self.assertIn("by hand", err)
+
+    def test_a_key_set_twice_prints_no_file(self):
+        for text in (ACCESS + "    writes: open\n    writes: open\n",
+                     HASS + "    writes:\n      rules: [POST /webhook/x]\n      rules: [PUT /x]\n"):
+            with self.subTest(text=text):
+                rc, out, err = self.run_on(text)
+                self.assertEqual((rc, out), (1, ""))
+                self.assertIn("is set twice", err)
+
+    def test_line_ends_are_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "labgate.yaml")
+            for text, want in ((HASS, HASS), (ACCESS + "    writes: open\n", ACCESS + "    # 0.7.0: writes: open\n")):
+                with open(path, "wb") as f:
+                    f.write(text.replace("\n", "\r\n").encode())
+                p = subprocess.run([sys.executable, "-I", SCRIPT, path], capture_output=True, timeout=30, check=False)
+                self.assertEqual(p.stdout, want.replace("\n", "\r\n").encode(), p.stderr)
 
     def test_a_file_it_cant_use_prints_no_file(self):
         for text in ("targets: [\n", HASS + "    writes: yes\n", "targets: 5\n"):

@@ -284,6 +284,22 @@ credentials. The second is up to the agent platform, not the gateway.
   refused unread past that size (`ResponseTooLarge`), Home Assistant's WebSocket (`hass ws`) included. The request
   was sent, so a write it carried still happened. An answer under the cap is read whole before `--jq` and `--max`.
   A file asked for with `--binary` is the exception: it's streamed, up to `gateway.max_download_mib`.
+- **Listening shows the agent things as they happen.** It's on unless you set `gateway.max_listeners` to 0. A
+  [`listen`](design.md#listen-a-devices-events-for-a-while) that counts as a read is in the journal only, like any
+  read, and tells the agent who is at the door or which light just went on. Events are also text other people can
+  influence, so treat them as data. Each holds a connection to the device open, for at most
+  `gateway.max_listen_seconds`, and no more than `max_listeners` run at once, whoever asks. An agent that uses every
+  place keeps others from listening, not from making calls.
+- **With `writes: open` on Home Assistant, a listening agent can pick up codes.** This is allowed on purpose: `open`
+  already lets an agent make an automation that captures the same events. While it listens, it can see:
+  - a code sent with an action, such as an alarm's when someone arms or disarms it from a dashboard, or a lock's;
+  - the digits pressed on some keypads connected to Home Assistant;
+  - the ID of an NFC tag that's scanned, which works as a key if an automation opens a door on it;
+  - text such as a reply to a phone notification, or whatever an automation puts in an event of its own.
+
+  It could then use a code, to disarm the alarm for example. These listens count as writes, so with Slack each one is
+  posted. It can't see what was sent before it listened. To keep them out, use `writes:` rules instead of `open`, and
+  don't add a `ws:` rule for `subscribe_events` or `subscribe_trigger`.
 - **An agent can fetch files, and nobody is told.** This is on unless a target's `downloads:` line limits it or says
   `none`. A read-only target hands over any file its device key can read. The file goes to whoever holds the agent's
   key, or controls the agent, and a download that counts as a read is in the journal only (its path, size and type),

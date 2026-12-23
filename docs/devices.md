@@ -142,6 +142,12 @@ ssh gw "unifi-protect GET /proxy/protect/integration/v1/nvrs --jq '.name'"
 
 The first gives Protect's version, the second each camera and whether it's connected, the third the recorder's name.
 
+The agent can also wait for a ring or a detection ([listening](design.md#listen-a-devices-events-for-a-while)):
+
+```sh
+ssh gw "unifi-protect listen '{\"feed\": \"events\", \"seconds\": 60, \"match\": {\"item.type\": \"ring\"}}'"
+```
+
 ### 5. Certificate
 
 The console's certificate must verify: signed by an authority the gateway trusts, for the name in `url:`. There is no
@@ -302,6 +308,13 @@ echo '{"topic":"door_openings","since":1767225600,"until":1769817600,"timezone":
 
 `since` and `until` are times in seconds since 1970 (`date +%s` prints the time now), at most a month apart. `--max 0`
 stops labgate cutting a long answer short. (Section 9.3 of Ubiquiti's reference.)
+
+The agent can also wait for Access's notifications, such as a doorbell call
+([listening](design.md#listen-a-devices-events-for-a-while)). The token needs `view:device`:
+
+```sh
+ssh gw "unifi-access listen '{\"seconds\": 60}'"
+```
 
 ### 5. Certificate
 
@@ -488,6 +501,9 @@ ssh gw "home-assistant GET /states --jq '.[]|{entity_id,state}'"
 Paths start after `/api`, which labgate adds. The first answers "API running.", the second is one entity, the third is
 all of them.
 
+The agent can also wait for something to change ([listening, with an
+example](design.md#listen-a-devices-events-for-a-while)).
+
 ### 5. Certificate
 
 Home Assistant must serve `https://` with a certificate that verifies, for the name in `url:`. There is no pin, and no
@@ -512,6 +528,8 @@ None by default. This lets the agent turn on one light and nothing else:
 ```
 
 Be careful with `open` here: with this token it would let the agent control every device in your home, locks included.
+It would also let the agent listen to events that can hold codes, such as your alarm's
+([which ones](threat-model.md#residual-risks)).
 Allowed and refused writes are posted to Slack [as above](#before-you-start). The post names the call
 (`/services/light/turn_on`), not the entity.
 

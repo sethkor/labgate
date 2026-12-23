@@ -24,6 +24,7 @@ The names below are the example config's (`unifi-network`, `unifi-protect`, `uni
 | `<gw>_<target>_call` | REST call the gateway treats as a **read** (GET/HEAD, plus the few read-only POSTs it lists). Read-only |
 | `<gw>_<target>_call_write` | Any other REST call. **A change**. Missing when your role may not write to that target, or the server is set to read-only for this gateway |
 | `<gw>_home-assistant_ws` / `<gw>_home-assistant_ws_write` | One Home Assistant WebSocket message: read-only types / anything else |
+| `<gw>_<target>_listen` / `<gw>_home-assistant_listen_write` | Wait for a device's events, then get them in one answer. Missing if the gateway's owner turned listening off |
 | `<gw>_unifi-network_backups` / `<gw>_unifi-network_backup` | List the UDM's backups (read) / take an on-demand one (a change) |
 | `<gw>_<target>_fetch` / `<gw>_<target>_fetch_write` | Download a file: a small picture is shown to you, anything else is saved on the user's machine and you get its path. Missing if the gateway's owner turned downloads off for that target |
 | `<gw>_check` | Which device credentials and certificates work |
@@ -102,6 +103,8 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
   `/viewers`, `/liveviews`. `PATCH /cameras/{id}` for settings (a write).
 - A camera's picture: `GET /cameras/{id}/snapshot` with `<gw>_unifi-protect_fetch` (`?highQuality=true` for a sharper one),
   where the gateway allows it. There's no call for recordings.
+- Waiting for a ring, motion or a detection (`<gw>_unifi-protect_listen`): `{"feed": "events", "seconds": 120, "events": 1,
+  "match": {"item.type": "ring"}}`. If nothing comes, leave out `match` to see what the events look like.
 
 ## UniFi Access (target `unifi-access`; paths are under `/api/v1/developer`, answers are in `.data`)
 
@@ -138,6 +141,11 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
   `config/area_registry/list`, `config_entries/get`; `config/entity_registry/update` (`entity_id`, `name`,
   `area_id`, `disabled_by`) is a write. Supervisor: `{"type": "supervisor/api", "endpoint": "/addons", "method": "get"}`.
   The gateway sets the message `id`.
+- Waiting for something (`<gw>_home-assistant_listen`): `{"type": "subscribe_events", "event_type": "state_changed",
+  "seconds": 60, "events": 1, "match": {"data.entity_id": "<id>", "data.new_state.state": "on"}}`. Always give `match`:
+  otherwise every state change in the house comes. It sees only what happens while it listens, so read the state first,
+  and use the history for what's past. A write to the same target waits until the listening ends, so don't start it and
+  then make the change you want to see: make the change, then read the state.
 
 ## Proxmox VE (target `proxmox-ve`; paths are under `/api2/json`, answers are the `data`)
 

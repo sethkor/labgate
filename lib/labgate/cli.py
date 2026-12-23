@@ -8,6 +8,7 @@ Usage:
                                                      # send a file in a form, its bytes on stdin (each option repeats)
   labgate-api <target> <METHOD> <path> --upload <bytes> [--upload-type <type>]   # the same, the file as the whole body
   labgate-api <home-assistant target> ws '<json message>' [--jq FILTER]  # Home Assistant WebSocket API
+  labgate-api <target> listen '<json message>' [--jq FILTER]   # a device's events for a while
   labgate-api check                                  # test every credential and every certificate
   labgate-api help [--json]                          # what this role may run here (--json: labgate-help version 1)
   labgate-api classify <target> <METHOD> <path>      # the gateway's verdict on a call, nothing sent: effect, allowed, why
@@ -54,7 +55,8 @@ Paths are relative to each target's API root, e.g.
 # (install.sh swaps lib/ under running calls).
 import contextlib, fcntl, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, time
 
-from labgate import certs, config, gateway, http, keys, plugins, policy, secrets, setup, targets, uploads, writes
+from labgate import (certs, config, gateway, http, keys, listen, plugins, policy, secrets, setup, targets, uploads,
+                     writes)
 from labgate import help as helpdoc   # not the builtin help
 from labgate.targets import typemap
 
@@ -583,6 +585,8 @@ def _main(argv):
             policy.check_write(target, "WS", "", msg=json.loads(path))
         except json.JSONDecodeError:
             pass
+    elif method.lower() == "listen" and policy.TARGETS[target].listen:   # its message too (listen.call checks again)
+        listen.check(target, path)
     if binary:   # labgate.yaml's downloads:, after writes: (a download that counts as a write needs both)
         policy.check_download(target, method, sent)
     if upload and gateway.MAX_UPLOAD and upload.size > gateway.MAX_UPLOAD:
@@ -598,6 +602,8 @@ def _main(argv):
     special = policy.TARGETS[target].methods.get(method.lower())   # hass ws
     if special:
         status, out = special(env, path)
+        if getattr(out, "lost", False):   # listen's: the events that came, then exit 1, as the device went away
+            return emit(status, out, opts["--jq"], int(opts["--max"]), raw) or 1
     else:
         if not path.startswith("/"):
             path = "/" + path

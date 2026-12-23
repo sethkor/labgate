@@ -106,6 +106,9 @@ DEFAULTS = {
     "max_response_mib": 32,
     "max_download_mib": 1024,
     "max_upload_mib": 1024,
+    "max_listeners": 2,   # leaves the MCP server half of its four calls at a time
+    "max_listen_seconds": 300,
+    "max_listen_events": 100,
     "alerts_label": "the alerts channel",
     "routine_label": "the routine channel",
     "webhook_source": "the installer's webhook file",
@@ -140,6 +143,9 @@ class Config:
         self.max_response_mib = DEFAULTS["max_response_mib"]
         self.max_download_mib = DEFAULTS["max_download_mib"]
         self.max_upload_mib = DEFAULTS["max_upload_mib"]
+        self.max_listeners = DEFAULTS["max_listeners"]
+        self.max_listen_seconds = DEFAULTS["max_listen_seconds"]
+        self.max_listen_events = DEFAULTS["max_listen_events"]
         self.notify = None
         self.notifier = "none"
         self.alerts_label = DEFAULTS["alerts_label"]
@@ -460,8 +466,8 @@ def defaults(path, plugin_keys=None):
 def _gateway(cfg, path, node):
     g = _mapping(path, node, "gateway")
     _check_keys(path, g, {"name", "caller_role", "secrets_file", "state_dir", "timezone", "certs", "hints",
-                          "max_download_mib", "max_response_mib", "max_upload_mib",
-                          "max_writes_per_window"}, "gateway")
+                          "max_download_mib", "max_listen_events", "max_listen_seconds", "max_listeners",
+                          "max_response_mib", "max_upload_mib", "max_writes_per_window"}, "gateway")
     v = lambda k: g[k][1]
     if "name" in g:
         cfg.name = _matching(GATEWAY_NAME, "a lower-case name, 2 to 16 letters and digits")(path, v("name"),
@@ -504,6 +510,12 @@ def _gateway(cfg, path, node):
         cfg.max_download_mib = _int_range(0, 99999)(path, v("max_download_mib"), "gateway.max_download_mib")
     if "max_upload_mib" in g:   # a call sending more than this is refused (cli), 0 no limit
         cfg.max_upload_mib = _int_range(0, 99999)(path, v("max_upload_mib"), "gateway.max_upload_mib")
+    if "max_listeners" in g:   # labgate.listen: how many may listen to events at once, 0 none
+        cfg.max_listeners = _int_range(0, 20)(path, v("max_listeners"), "gateway.max_listeners")
+    if "max_listen_seconds" in g:
+        cfg.max_listen_seconds = _int_range(1, 3600)(path, v("max_listen_seconds"), "gateway.max_listen_seconds")
+    if "max_listen_events" in g:
+        cfg.max_listen_events = _int_range(1, 10000)(path, v("max_listen_events"), "gateway.max_listen_events")
 
 
 def _notify(cfg, path, node):

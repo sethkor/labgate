@@ -34,8 +34,19 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   - **`writes: open` on UniFi Network now also allows its backup files**, which hold the console's secrets.
   - **To turn it off** for a target, add `downloads: none` to it. To allow only some files, give it
     [rules](design.md#downloads-which-files-may-be-returned). A `downloads:` line you already have works as before.
-- **Going back to 0.10.0:** first take out every `downloads: none`. An older version refuses every call when it finds a
-  line it doesn't know, and without the line it returns no files anyway.
+- **New, and on: your agent can [listen to a device's events](design.md#listen-a-devices-events-for-a-while)** as they
+  happen, for up to 5 minutes at a time, from Home Assistant, UniFi Protect and UniFi Access. `install.sh` names the
+  targets.
+  - It can see what changes in Home Assistant, rings and detections in Protect, and Access's notifications. These are
+    reads, so they need no `writes:` line and are only in the log.
+  - Home Assistant's other events and its triggers count as writes. A target with `writes: open` now allows them, and
+    so does one with a `ws:` rule for `subscribe_events` or `subscribe_trigger`; `install.sh` names both. Some can hold
+    codes, such as an alarm's ([which, and how to keep them out](threat-model.md#residual-risks)).
+  - **To turn it off,** put `max_listeners: 0` under `gateway:`.
+
+**Going back to 0.10.0:** first take out every `downloads: none`, and `max_listeners`, `max_listen_seconds` and
+`max_listen_events`, if you used them. An older version refuses every call when it finds a line it doesn't know. Without a
+`downloads:` line it returns no files anyway.
 
 ## From 0.9.0 to 0.10.0
 

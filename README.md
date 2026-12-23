@@ -116,6 +116,12 @@ first](docs/threat-model.md#residual-risks)):
 - Proxmox VE: *"Get this file out of last night's backup of the web server."*
   ([how](docs/devices.md#8-files-from-a-backup))
 
+**These wait for something to happen,** for up to 5 minutes unless you change `max_listen_seconds`, and need no
+`writes:` ([how listening works](docs/design.md#listen-a-devices-events-for-a-while)):
+
+- Home Assistant: *"I'm about to open the garage door. Tell me if its sensor notices."*
+- UniFi Protect: *"Watch the doorbell for the next two minutes and tell me if someone rings."*
+
 If something is refused, ask the agent why: labgate's answer says whether it was the gateway or the device.
 
 ### Example: restart one access point
@@ -200,7 +206,7 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 
 | You might ask | What happens today | Plan |
 |---|---|---|
-| *"Tell me the moment someone rings the doorbell"* or *"when the washing machine stops"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works where the device keeps a history: UniFi Access and Home Assistant do | [Live events](https://github.com/sethkor/labgate/issues/108) |
+| *"Message me whenever the washing machine stops, from now on"* | Not possible: labgate makes one call and returns one answer, and nothing runs between calls. The agent can [listen for a few minutes](docs/design.md#listen-a-devices-events-for-a-while), and Home Assistant can send such alerts itself | None yet |
 | *"Open a console on this virtual machine"* (Proxmox VE or Backup Server) | Not possible: a console is a live connection | None yet |
 
 Four limits that are easy to trip over:
@@ -410,8 +416,9 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
-**From 0.10.0 to 0.11.0:** nothing to change, but your agent can now fetch pictures and files, such as a camera's
-([details, and how to turn it off](docs/upgrading.md#from-0100-to-0110)).
+**From 0.10.0 to 0.11.0:** nothing to change, but your agent can now do two new things: fetch pictures and files, such as
+a camera's, and listen to events from Home Assistant, UniFi Protect and UniFi Access as they happen ([details, and how to
+turn them off](docs/upgrading.md#from-0100-to-0110)).
 
 **From 0.9.0 to 0.10.0:** nothing to change, unless your agent uploads JSON under a rule with `files: raw`: a few more
 JSON content types are refused ([details](docs/upgrading.md#from-090-to-0100)).

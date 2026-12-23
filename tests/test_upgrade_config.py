@@ -149,6 +149,27 @@ class Steps(Case):
             with self.subTest(old=old, new=new):
                 self.assertEqual(self.run_on(text, old, new), (0, text, want))
 
+    def test_listening_is_told_from_0_11(self):
+        said = ("note: your agent can now listen to events as they happen (`max_listeners: 0` turns it off): door, "
+                "home-assistant (docs/upgrading.md)\n")
+        pve = "targets:\n  proxmox-ve:\n    url: https://pve.home.arpa:8006\n"
+        opened = HASS + "    writes: open\n"
+        both = (said.replace("door, ", "") + "note: `writes: open` now also allows listening to every Home Assistant "
+                "event, codes in them included: home-assistant (docs/upgrading.md)\n")
+        ruled = HASS + "    writes: {ws: [subscribe_events]}\n"
+        by_rule = (said.replace("door, ", "") + "note: a `ws:` rule for subscribe_events or subscribe_trigger now "
+                   "allows listening, to events with codes in them too: home-assistant (docs/upgrading.md)\n")
+        other = HASS + "    writes: {ws: [config/entity_registry/update]}\n"
+        for text, old, new, want in ((self.BOTH, "0.10.0", "0.11.0", said), (opened, "0.10.0", "0.11.0", both),
+                                     (ruled, "0.10.0", "0.11.0", by_rule),
+                                     (other, "0.10.0", "0.11.0", said.replace("door, ", "")),
+                                     (self.BOTH, "0.11.0", "0.12.0", ""),
+                                     (pve, "0.10.0", "0.11.0", "")):
+            with self.subTest(old=old, new=new):
+                rc, out, err = self.run_on(text, old, new)
+                err = "".join(l for l in err.splitlines(True) if "now fetch files" not in l)   # that step's own test
+                self.assertEqual((rc, out, err), (0, text, want))
+
     def test_nothing_open_says_nothing(self):
         _, out, err = self.converted(HASS, "0.7.0", "0.8.0")
         self.assertEqual((out, err), (HASS, ""))

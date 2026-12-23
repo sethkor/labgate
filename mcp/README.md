@@ -15,8 +15,8 @@ flowchart LR
   and makes one tool per verb your key's role may run, except `interactive` ones (`setkey`, `delkey`: they need a
   terminal). Nothing to keep in sync; `<gw>_refresh_tools` re-reads it.
 - **Tool names start with the gateway's name**, `<gw>` here: `gateway.name` in its `labgate.yaml` (by default the
-  first label of its host name, or `labgate` when that isn't 2 to 16 letters and digits starting with a letter), as
-  `help --json` reports it. It isn't the SSH alias you pass to `--host`. The target part is the target's name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
+  first label of its host name, or `labgate` when that isn't 2 to 16 letters and digits starting with a
+  letter), as `help --json` reports it. It isn't the SSH alias you pass to `--host`. The target part is the target's name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
   Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_call_write`, 11): some clients and model
   APIs cap a tool name at 64 characters including the client's prefix, which is 29 for this plugin in Claude Code
   (`mcp__plugin_labgate_labgate__`). The adapter warns on stderr about any name over 35, and still offers it.
@@ -63,8 +63,8 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
 4. Add it to your client, below.
 
 Options: `--host` (required: the alias or `user@host`), `--ssh` (path to ssh, default `ssh` on `PATH`),
-`--timeout` (seconds per call, default 60; a verb with a longer `timeout_s` of its own, such as a backup, gets that
-plus 30), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max`
+`--timeout` (seconds per call, default 60; a verb with a `timeout_s` of its own, such as a backup, gets at
+least that plus 30), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max`
 cuts at 20,000 characters).
 Logs go to stderr.
 
@@ -162,8 +162,9 @@ allow it.
   (Python `re.fullmatch`, as the gateway matches), option values starting with `-`, control characters, and anything
   a read tool's rules or a write allowlist rejects are refused with a tool error, and nothing is sent.
 - **Errors:** exit 1 is the device's HTTP error (or it couldn't be reached), 2 bad usage, **3 the gateway refused the
-  call and sent nothing**, 5 the call was made but its `jq` filter failed (don't repeat a write), 255 ssh itself
-  failed; each comes back as a tool error with the gateway's stderr.
+  call and sent nothing**, 255 ssh itself failed; each comes back as a tool error with the gateway's stderr.
+  A `jq` filter that fails is not one of these: its error text comes back as the call's output, and the call was still
+  made, so don't repeat a write because of it.
 - **Device output is untrusted.** Device names, DHCP host names, log lines and HA entity names are text anyone on
   the network can set. The adapter returns output as plain text content and never acts on it; the server's
   instructions tell the model the same. The defence against prompt injection is the gateway's allowlist and its

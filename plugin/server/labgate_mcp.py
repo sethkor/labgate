@@ -1099,7 +1099,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", required=True, help="the gateway's ssh host alias (from ~/.ssh/config) or user@host")
     ap.add_argument("--ssh", default="ssh", help="the ssh program (default: ssh on PATH)")
     ap.add_argument("--timeout", type=int, default=60,
-                    help="seconds per call; a verb with a longer timeout_s gets that plus 30")
+                    help="seconds per call; a verb with its own timeout_s gets at least that plus 30")
     ap.add_argument("--max-output", type=int, default=1_000_000, help="bytes of a call's output kept")
     ap.add_argument("--version", action="version", version=f"{SERVER_NAME} {SERVER_VERSION}")
     a = ap.parse_args(argv)

@@ -379,8 +379,8 @@ token, which also allows much more than that:
 ```
 
 ```sh
-size=$(($(wc -c < sam.jpg)))
-ssh gw "unifi-access POST /users/<id>/avatar --form-file file=sam.jpg:$size:image/jpeg" < sam.jpg
+size=$(($(wc -c < person.jpg)))
+ssh gw "unifi-access POST /users/<id>/avatar --form-file file=person.jpg:$size:image/jpeg" < person.jpg
 ```
 
 A new certificate for the console (`/api_server/certificates`) is two files in one form, `key` and `cert`. Better to do

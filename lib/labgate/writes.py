@@ -425,6 +425,7 @@ class Writes:
     def __init__(self, open=False, rules=(), ws=(), empty=False):
         self.open, self.rules, self.ws = open, tuple(rules), tuple(ws)
         self.empty = empty   # a writes: line whose presets and rules come to nothing: read-only too
+        self.uploads = open or any(r.files is not None for r in self.rules)   # whether any upload may go at all
 
     def refusal(self, method, path, body, role):
         """None when a REST write may go, else why not (one short clause; the caller names the call)."""

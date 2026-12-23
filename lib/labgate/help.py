@@ -116,7 +116,7 @@ def uploads_doc(t, role):
     the whole body; else files, the form fields that may hold one, and body_keys, the form's text fields. flags: the
     options that send a file."""
     w = t.writes
-    if not t.uploads or w is None:
+    if not t.uploads or w is None or not w.uploads:   # off for admin too (policy.write_refusal)
         return None
     flags = {"raw": "--upload", "file": "--form-file", "field": "--form-field"}
     if w.open or role == "admin":

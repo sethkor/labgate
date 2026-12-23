@@ -101,7 +101,13 @@ with stubhttp.Stub() as stub:
 
     # --- writes: decides ---
     check("no writes: line: refused, nothing sent", *refused(gateway("", U), *FORM, want="read-only"))
-    check("... the admin role isn't limited", run(gateway("", U), *FORM, role="admin")[0] == 0)
+    check("... from the admin role too, so an upgrade opens nothing", *refused(gateway("", U), *FORM, role="admin",
+                                                                             want="takes no files"))
+    check("... and where rules have no files:", *refused(gateway("writes: {rules: [POST /json]}", U), *FORM, role="admin",
+                                                         want="takes no files"))
+    check("... whose JSON writes still go", run(gateway("", U), "pve", "POST", "/json", "{}", role="admin")[0] == 0)
+    check("with a files: rule, admin isn't limited to it", run(gw, "pve", "POST", "/two", "--upload", str(len(ISO)),
+                                                               role="admin")[0] == 0)
     check("a rule with body: and no files: never allows a form", *refused(
         gw, "pve", "POST", "/json", "--form-field", "content=iso", "--form-file", FILE, want="no file (files:)"))
     check("... nor a raw body", *refused(gw, "pve", "POST", "/json", "--upload", "5", want="no file (files:)"))
@@ -212,7 +218,8 @@ with stubhttp.Stub() as stub:
     check("... and not among writes' rules, where a client would send JSON", len(a["writes"]["allow"]) == 1
           and a["writes"]["allow"][0]["path"] == "/json", a["writes"])
     check("... open: mode open; a read-only target: no key", access(opened)["uploads"]["mode"] == "open"
-          and "uploads" not in access(gateway("", U)) and access(gateway("", U), "admin")["uploads"]["mode"] == "open")
+          and "uploads" not in access(gateway("", U)) and access(gw, "admin")["uploads"]["mode"] == "open"
+          and "uploads" not in access(gateway("", U), "admin"))
     only = access(gateway("writes: {rules: [{method: POST, path: /raw, files: raw}]}", U))
     check("... only upload rules: writes' mode is none", only["writes"] == {"mode": "none"} and "uploads" in only, only)
     out = gw.run("help", stub=stub)[1]

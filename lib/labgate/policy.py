@@ -7,7 +7,7 @@ call. Every import at the top: install.sh swaps lib/ under running calls.
 import json, os, re, signal, sys, syslog
 from urllib.parse import unquote
 
-from labgate import common, gateway
+from labgate import common, gateway, uploads
 
 # The registry (filled by labgate.cli at startup): every target this run knows, the core's then the plugins', and
 # the plugins loaded (labgate.plugins.Loaded). is_read, enabled_targets and the plugin refusals read them.
@@ -287,9 +287,13 @@ def check_write(target, method, path, body=None, msg=None):
 
 def write_refusal(target, method, path, body=None, msg=None):
     """check_write's verdict without refusing (labgate.help's classify too): None when the call may go as far
-    as writes: is concerned (a read, role admin, a target writes: doesn't govern, a write it allows), else why not."""
+    as writes: is concerned (a read, role admin, a target writes: doesn't govern, a write it allows), else why not.
+    Admin may send a file only to a target whose writes: is open or has a files: rule (then any file, anywhere on it),
+    so an upgrade opens no upload to a read-only target, as with downloads:."""
     t = TARGETS.get(target)
     admin = gateway.restricted() and gateway.role() == "admin"   # labgate-ssh's admin key only
+    if admin and t is not None and t.writes is not None and isinstance(body, uploads.Upload) and not t.writes.uploads:
+        return "the target takes no files, from the admin key too: its writes: isn't open and has no files: rule"
     if t is None or t.writes is None or admin or is_read(target, method, path, msg):
         return None
     # a run outside labgate-ssh (on the gateway itself: a timer, a console) counts as the caller role, as git push does

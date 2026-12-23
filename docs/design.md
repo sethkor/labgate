@@ -252,7 +252,8 @@ targets:
 
 How it behaves:
 
-- **An upload is always a write:** posted first with Slack, and refused on a read-only target. A call that only reads
+- **An upload is always a write:** posted first with Slack, and refused on a read-only target, from the admin key too.
+  Once a target's `writes:` is `open` or has a `files:` rule, the admin key can send it any file. A call that only reads
   can't carry one.
 - The file is passed on as it arrives and never held whole or kept on the gateway. `gateway.max_upload_mib` (default
   1024, 0 for no limit) caps what one call may send. labgate waits up to 5 minutes at a time for the device, and up to

@@ -20,7 +20,7 @@ gateway's own name (its `gateway.name`), not the SSH host alias, and `<target>` 
 | Tool | What |
 |---|---|
 | `<gw>_<target>_call` | REST call the gateway treats as a **read** (GET/HEAD, plus the few read-only POSTs it lists). Read-only |
-| `<gw>_<target>_call_write` | Any other REST call. **A change**. Missing when your role may not write to that target |
+| `<gw>_<target>_call_write` | Any other REST call. **A change**. Missing when your role may not write to that target, or the server runs read-only |
 | `<gw>_home-assistant_ws` / `<gw>_home-assistant_ws_write` | One Home Assistant WebSocket message: read-only types / anything else |
 | `<gw>_unifi-network_backups` / `<gw>_unifi-network_backup` | List the UDM's backups (read) / take an on-demand one (a change) |
 | `<gw>_check` | Which device credentials and certificates work |

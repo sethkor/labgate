@@ -12,7 +12,8 @@
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/server/labgate_mcp.py",
         "--host", "${user_config.gateway_host}",
-        "--timeout", "${user_config.timeout}"
+        "--timeout", "${user_config.timeout}",
+        "--read-only", "${user_config.read_only}"
       ]
     }
   },
@@ -31,6 +32,12 @@
       "default": 60,
       "min": 5,
       "max": 3600
+    },
+    "read_only": {
+      "type": "boolean",
+      "title": "Read-only",
+      "description": "Offer only the read tools, whatever your role may do. A convenience on this machine: what stops a write is the role and the writes: rules on the gateway",
+      "default": false
     }
   }
 }

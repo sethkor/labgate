@@ -260,6 +260,70 @@ class ToolGeneration(FakeSSH):
             self.assertIn(f"Anything else: use {name}_write.", tools[name]["description"])
             self.assertIn(name + "_write", tools)
 
+    def test_read_only_offers_reads_only(self):
+        out = io.StringIO()
+        s = m.Server(m.Gateway(HOST, "ssh", 10), out=out, read_only=True)
+        self.assertIn("--read-only: no write tools", s.refresh())
+        tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
+        full, _ = self.server()
+        self.assertEqual(sorted(tools), sorted([n for n, t in full.tools.items() if t.read_only]
+                                               + ["gw_refresh_tools"]))
+        self.assertNotIn("gw_udm_backup", tools)
+        self.assertIn("gw_udm_backups", tools)
+        for t in tools.values():
+            self.assertTrue(t["annotations"]["readOnlyHint"], t["name"])
+            self.assertNotIn("_write", t["description"])
+        before = len(self.calls())
+        for name in ("gw_pve_call_write", "gw_udm_backup"):
+            r = self.rpc(s, out, "tools/call", {"name": name, "arguments": {"method": "DELETE", "path": "/x"}})
+            self.assertEqual(r["error"]["code"], -32602)
+        text = self.text(self.call(s, out, "gw_home-assistant_ws", {"message": {"type": "call_service"}}))
+        self.assertIn("runs with --read-only", text)
+        self.assertEqual(len(self.calls()), before)
+
+    def test_read_only_leaves_out_calls_without_read_rules(self):
+        doc = json.loads(FIXTURE.read_text())
+        pve = next(t for t in doc["targets"] if t["name"] == "pve")
+        for v in pve["verbs"]:
+            v.pop("read_when", None)
+        names = [t.name for t in m.build_tools(m.parse_help(doc), read_only=True)]
+        self.assertEqual([n for n in names if n.startswith("gw_pve_")], [])
+
+    def test_definitions_keep_what_a_caller_needs(self):
+        s, out = self.server()
+        tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
+        doc = json.loads(FIXTURE.read_text())
+        for target in doc["targets"]:
+            for rule in target["access"]["reads"]:
+                self.assertIn(f"{'/'.join(rule['methods'])} {rule['path']}",
+                              tools[f"gw_{target['name']}_call"]["description"])
+        # Every argument the gateway publishes is still there, with a description where it had one
+        for target in doc["targets"]:
+            for verb in target["verbs"]:
+                props = tools[f"gw_{target['name']}_{verb['name']}"]["inputSchema"]["properties"]
+                for p in verb["params"] + (doc["options"] if verb["jq"] else []):
+                    self.assertIn(p["name"], props)
+                    if "description" in p or p.get("encoding") == "stdin-json":
+                        self.assertTrue(props[p["name"]].get("description"), p["name"])
+
+    def test_only_known_texts_are_shortened(self):
+        doc = json.loads(FIXTURE.read_text())
+        doc["options"][0]["description"] = "a new jq text"
+        self.help.write_text(json.dumps(doc))
+        s, out = self.server()
+        tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
+        props = tools["gw_pve_call"]["inputSchema"]["properties"]
+        self.assertEqual(props["jq"]["description"], "a new jq text")
+        self.assertEqual(props["max"]["description"], "characters kept, 0 = all")
+
+    def test_shortened_texts_are_the_gateways(self):
+        source = MCP_DIR.parent / "lib" / "labgate" / "help.py"
+        if not source.exists():
+            self.skipTest("no lib/labgate beside mcp/")
+        text = source.read_text()
+        for known in (*m.SHORT_TEXTS, m.PATH_PATTERN):
+            self.assertIn(known, text)
+
     def test_help_fetched_with_help_json_words(self):
         self.server()
         (c,) = self.calls()
@@ -1377,6 +1441,21 @@ class StartUpProcess(FakeSSH):
         self.assertEqual((p.returncode, p.stdout), (0, ""))
         self.assertIn("17 tools from gateway gw", p.stderr)
         self.assertIn("role agent", p.stderr)
+
+    def test_read_only_option(self):
+        for args, on in ((("--read-only",), True), (("--read-only", "true"), True), (("--read-only", "false"), False),
+                         ((), False)):
+            with self.subTest(args=args):
+                p = self.run_server("", *args)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual("no write tools" in p.stderr, on)
+        # anything unclear stops the server: it must not mean "writes are fine"
+        for value in ("", "yes", "${user_config.read_only}"):
+            with self.subTest(value=value):
+                p = self.run_server("", "--read-only", value)
+                self.assertEqual(p.returncode, 2)
+                self.assertIn("neither true nor false", p.stderr)
+        self.assertEqual(len(self.calls()), 4)
 
     def test_check_with_no_input_shows_sshs_error(self):
         os.environ["FAKE_SSH_HELP_EXIT"] = "255"

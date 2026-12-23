@@ -74,6 +74,18 @@ ROLE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._@:%+-]{0,252}$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
+# The texts every tool repeats, as the gateway's help words them, and what a tool definition says instead: each one is
+# paid for in every tool, and some clients load them all up front. A text not listed here goes out as it came.
+SHORT_TEXTS = {
+    "jq filter on the JSON before printing": "jq filter on the answer; keeps output small",
+    "truncate to N characters, 0 = no limit": "characters kept, 0 = all",
+    "no HTTP <status> line on stderr": "leave out the HTTP status",
+    "relative to the API root; a leading / is added if missing; may carry a query string":
+        "under the API root, with any query string",
+}
+# Every path's pattern. It says nothing a caller needs told, and build_call checks it, so it stays out of the schema.
+PATH_PATTERN = r"(?!-)\S{1,2000}"
+
 # How long a tools/list waits for the first help fetch (normally well under a second), so a client that lists once and
 # never again still gets the tools, while one whose gateway is away isn't held up. After it, the list has only the
 # refresh tool and the real one is announced (legacy) or found when ttlMs runs out (modern).
@@ -534,6 +546,9 @@ class Tool:
     params: list[Param]  # the verb's params plus, with jq, the options
     method_enum: list[str] | None = None
     doc_posts_all: bool = False
+    # For a read tool: the tool that takes everything else, or why there is none
+    write_tool: str | None = None
+    no_write: str = ""
 
     @property
     def read_only(self) -> bool:
@@ -561,12 +576,8 @@ def _message_param(verb: Verb) -> Param | None:
     return None
 
 
-def write_tool_name(t: Tool) -> str | None:
-    """The tool for what this read tool won't take, or None when the target has none (its write mode is none)."""
-    return f"{t.name}_write" if t.target is not None and t.target.access.write_mode != "none" else None
-
-
-def build_tools(doc: HelpDoc) -> list[Tool]:
+def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
+    """The tools of a help document. read_only leaves out every tool that isn't a read."""
     tools: list[Tool] = []
 
     def with_options(verb: Verb) -> list[Param]:
@@ -579,8 +590,17 @@ def build_tools(doc: HelpDoc) -> list[Tool]:
         return params
 
     def add(name: str, verb: Verb, target: Target | None, variant: str, method_enum=None):
-        tools.append(Tool(name=name, verb=verb, target=target, variant=variant, params=with_options(verb),
-                          method_enum=method_enum, doc_posts_all=doc.posts == "all"))
+        tool = Tool(name=name, verb=verb, target=target, variant=variant, params=with_options(verb),
+                    method_enum=method_enum, doc_posts_all=doc.posts == "all")
+        if variant == "read":
+            if target.access.write_mode == "none":
+                tool.no_write = "this role has no write tool for it"
+            elif read_only:
+                tool.no_write = "this server runs with --read-only, so it has no write tools"
+            else:
+                tool.write_tool = f"{name}_write"
+        if tool.read_only or not read_only:
+            tools.append(tool)
 
     for t in doc.targets:
         for v in t.verbs:
@@ -638,53 +658,46 @@ def _param_schema(p: Param, method_enum=None) -> dict:
     else:
         s["type"] = p.type
     if p.description:
-        s["description"] = p.description
+        s["description"] = SHORT_TEXTS.get(p.description, p.description)
+    elif p.encoding == "stdin-json":
+        s["description"] = "JSON request body"  # the gateway's help publishes it without a description
     enum = method_enum if method_enum is not None else p.enum
     if enum is not None:
         s["enum"] = list(enum)
-    if p.pattern is not None:
+    if p.pattern is not None and p.pattern.pattern != PATH_PATTERN:
         s["pattern"] = p.pattern.pattern
     if p.minimum is not None:
         s["minimum"] = p.minimum
     if p.maximum is not None:
         s["maximum"] = p.maximum
-    if p.has_default:
+    if p.has_default and p.default is not False:  # an optional flag is off unless given: no need to say so
         s["default"] = p.default
     return s
 
 
 def tool_description(t: Tool) -> str:
     v = t.verb
-    parts = [v.description]
-    if t.target is not None:
-        parts.insert(0, f"{t.target.title}:")
+    parts = [f"{t.target.title}: {v.description}" if t.target is not None else v.description]
     if t.variant == "read":
-        write = write_tool_name(t)
-        other = f"Anything else: use {write}." if write else "Anything else is refused: no writes to this target."
         if v.read_when == "access":
             rules = "; ".join(
                 f"{'/'.join(r.methods)} {r.path.pattern}" + (f" (not segments {', '.join(r.deny_segments)})"
                                                             if r.deny_segments else "")
                 for r in t.target.access.reads)
-            parts.append(f"Read-only: only calls the gateway treats as reads ({rules}). {other}")
+            parts.append(f"Read-only ({rules})")
         else:
-            parts.append(f"Read-only: only messages the gateway treats as reads. {other}")
+            parts.append("Read-only (messages the gateway treats as reads)")
+        parts.append(f"Anything else: use {t.write_tool}" if t.write_tool else "Anything else is refused")
     elif t.variant == "write":
-        mode = t.target.access.write_mode
-        if mode == "allowlist":
+        parts.append("Changes the device")
+        if t.target.access.write_mode == "allowlist":
             rules = "; ".join(f"{'/'.join(r.methods)} {r.path.pattern}" for r in t.target.access.allow)
-            parts.append(f"Changes the device. Only these writes are allowed ({rules}); anything else is refused.")
-        else:
-            parts.append("Changes the device.")
+            parts.append(f"Only these writes are allowed ({rules})")
     elif v.effect == "write":
-        parts.append("Changes state.")
-    if any(p.encoding == "stdin-json" for p in t.params):
-        parts.append("A request body goes in body as JSON.")
+        parts.append("Changes state")
     if t.read_only and t.doc_posts_all:
-        parts.append("This role's calls are all announced, reads included.")
-    if v.jq:
-        parts.append("Use jq to keep output small.")
-    return " ".join(parts)
+        parts.append("This role's calls are all announced, reads included")
+    return " ".join(p if p.endswith(".") else p + "." for p in parts)
 
 
 def tool_schema(t: Tool) -> dict:
@@ -797,8 +810,7 @@ def build_call(doc: HelpDoc, t: Tool, args: Any, default_timeout: int) -> Call:
         values[p.name] = _check_value(p, args[p.name], t.method_enum if p.name == "method" else None)
 
     v = t.verb
-    write = write_tool_name(t)
-    instead = f"use {write}" if write else "this role has no write tool for it"
+    instead = f"use {t.write_tool}" if t.write_tool else t.no_write
     if t.variant in ("read", "write") and v.read_when == "access":
         method, path = values["method"].upper(), values["path"]
         access = t.target.access
@@ -1018,8 +1030,9 @@ class Server:
     Request.after and MAX_CALLS). One more thread fetches the gateway's help until it has it. Without serve(),
     handle_line answers everything itself."""
 
-    def __init__(self, gw: Gateway, out=None):
+    def __init__(self, gw: Gateway, out=None, read_only: bool = False):
         self.gw = gw
+        self.read_only = read_only
         self.out = out or sys.stdout
         self.lock = threading.Lock()  # one line at a time on stdout
         # doc, tools and help_error change together under this lock, and a tools/list is answered under it, so its
@@ -1069,7 +1082,7 @@ class Server:
             raise HelpError(f"help --json from {self.gw.host} failed: {why[:300]}")
         try:
             doc = parse_help(json.loads(res.stdout))
-            tools = {t.name: t for t in build_tools(doc)}
+            tools = {t.name: t for t in build_tools(doc, self.read_only)}
         except ValueError as e:
             raise HelpError(f"help --json from {self.gw.host} isn't JSON: {e}") from None
         except HelpError as e:
@@ -1084,7 +1097,8 @@ class Server:
             self.doc, self.tools, self.help_error = doc, tools, ""
             if self.legacy and (old or self.legacy_listed) and old != sorted(tools):
                 self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
-        return f"{len(tools)} tools from gateway {doc.gateway} (labgate {doc.labgate}), role {doc.role}"
+        return f"{len(tools)} tools from gateway {doc.gateway} (labgate {doc.labgate}), role {doc.role}" + (
+            ", --read-only: no write tools" if self.read_only else "")
 
     def load(self) -> None:
         """The loader thread: fetch help until it works, by this thread or the refresh tool, or the server stops."""
@@ -1497,6 +1511,13 @@ def tool_error(text: str) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": True}
 
 
+def true_or_false(text: str) -> bool:
+    """--read-only's value, which the plugin always gives. Anything unclear is an error, never "writes are fine"."""
+    if text not in ("true", "false"):
+        raise argparse.ArgumentTypeError(f"{text!r} is neither true nor false")
+    return text == "true"
+
+
 def on_sigterm(*_) -> None:
     raise SystemExit(128 + signal.SIGTERM)
 
@@ -1508,11 +1529,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=int, default=60,
                     help="seconds per call; a verb with its own timeout_s gets at least that plus 30")
     ap.add_argument("--max-output", type=int, default=1_000_000, help="bytes of a call's output kept")
+    ap.add_argument("--read-only", type=true_or_false, nargs="?", const=True, default=False, metavar="true|false",
+                    help="offer only the read tools, whatever the role may do (on its own: true). A convenience on "
+                         "this side: the gateway's roles and writes: rules are what stops a write")
     ap.add_argument("--version", action="version", version=f"{SERVER_NAME} {SERVER_VERSION}")
     a = ap.parse_args(argv)
     if a.timeout <= 0 or a.max_output <= 0:
         ap.error("--timeout and --max-output must be positive")
-    server = Server(Gateway(a.host, a.ssh, a.timeout, a.max_output))
+    server = Server(Gateway(a.host, a.ssh, a.timeout, a.max_output), read_only=a.read_only)
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     sys.stdout.reconfigure(encoding="utf-8")
     signal.signal(signal.SIGTERM, on_sigterm)

@@ -402,6 +402,17 @@ What's installed where: [docs/design.md](docs/design.md#whats-installed-where). 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
 you made it). It keeps your config, keys and secrets.
 
+**From 0.6.0 or older, read `labgate.yaml` before you upgrade to 0.7.0 or later:**
+
+- **A `writes:` rule with a webhook in its path.** These rules never worked before. One with a placeholder after
+  `webhook`, such as `POST /webhook/{id}`, now makes the gateway refuse **every call** until you take it out or spell the
+  webhook's ID out. One that already spells the ID out now **allows that call**, so remove it if you don't want that.
+- **A `writes:` line on a UniFi Access target.** It was ignored before and now takes effect, so it can let your agent
+  unlock doors if the token has an `edit:` scope. The admin key is no longer held to reads there either.
+
+If you use Slack: Home Assistant's weather forecast, calendar events and to-do list calls, and four WebSocket messages
+that only look, now count as reads. They need no `writes:` line and are no longer posted, only logged.
+
 If a script of yours reads labgate's answers, check it when you upgrade from 0.4.0 or older: since 0.5.0 a `--jq`
 filter that fails exits 5 with its error on stderr (it used to exit 0 with the error in the answer), and the line that
 says an answer was cut short is on stderr too, not at the end of the answer.

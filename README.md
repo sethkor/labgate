@@ -403,6 +403,9 @@ What's installed where: [docs/design.md](docs/design.md#whats-installed-where). 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
 you made it). It keeps your config, keys and secrets.
 
+**From 0.7.0 to 0.8.0:** nothing to change, but `writes: open` now also allows sending files
+([details](docs/upgrading.md#from-070-to-080)).
+
 **From 0.6.0 or older to 0.7.0 or later:** the same command is all it takes. Two kinds of line in `labgate.yaml` did
 nothing before and would start to matter: a `writes:` rule with a webhook in its path, and a `writes:` line for UniFi
 Access. If you have any, `install.sh` comments them out, so your agent may do what it could do before, tells you which,

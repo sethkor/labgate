@@ -404,19 +404,26 @@ jobs:
         run: |
           args=(); if [ "$HOST" = shared ]; then args+=(--shared-host); fi
           c=/etc/labgate/labgate.yaml v=/etc/labgate/lib/labgate/__init__.py
-          printf 'targets:\n  home-assistant:\n    url: https://ha.home.arpa\n    writes:\n      rules:\n        - PUT /x\n        - POST /webhook/{id}\n' > "$c"
+          # The new release: this tree as 0.8.0, so the upgrade skips a version and each one's step runs
+          cp -r . /tmp/next
+          sed -i 's/^__version__ = .*/__version__ = "0.8.0"/' /tmp/next/lib/labgate/__init__.py
+          echo 0.8.0 > /tmp/next/VERSION
+          printf 'targets:\n  home-assistant:\n    url: https://ha.home.arpa\n    writes:\n      rules:\n        - PUT /x\n        - POST /webhook/{id}\n  proxmox-ve:\n    url: https://pve.home.arpa\n    writes: open\n' > "$c"
           cp "$c" /tmp/old.yaml
           sed -i 's/^__version__ = .*/__version__ = "0.6.0"/' "$v"
-          ./install.sh "${args[@]}" | tee /tmp/up
-          grep -q "^labgate-install: $c: the lines above did nothing before" /tmp/up
-          cmp /tmp/old.yaml "$c.before-0.7.0"
+          /tmp/next/install.sh "${args[@]}" 2>&1 | tee /tmp/up
+          grep -q "^labgate-install: $c: the lines above would start to matter" /tmp/up
+          grep -q 'now also allows sending files: proxmox-ve' /tmp/up
+          cmp /tmp/old.yaml "$c.before-0.8.0"
           grep -q '^        # 0.7.0: - POST /webhook/{id}$' "$c"
           grep -q '^        - PUT /x$' "$c"
           test "$(stat -c '%a %U:%G' "$c")" = "644 root:root"
           if grep -q '"0.6.0"' "$v"; then echo "the old code is still there" >&2; exit 1; fi
           # Again, now from the new version: nothing to do
-          ./install.sh "${args[@]}" | tee /tmp/again
+          /tmp/next/install.sh "${args[@]}" 2>&1 | tee /tmp/again
           if grep -q '^labgate-install: wrote' /tmp/again; then echo "the rerun changed something" >&2; exit 1; fi
+          if grep -q 'sending files' /tmp/again; then echo "the rerun told it again" >&2; exit 1; fi
+          # Back to this tree's own version
           ./install.sh "${args[@]}" --config packaging/config/labgate.yaml.example
       - name: Refuses a Proxmox VE host
         run: |

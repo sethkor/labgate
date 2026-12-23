@@ -400,12 +400,14 @@ What's installed where: [docs/design.md](docs/design.md#whats-installed-where). 
 ### Upgrading and checking a release
 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
-you made it). It keeps your config, keys and secrets.
+you made it). It keeps your config, keys and secrets. If a version since yours changed what a line in your
+`labgate.yaml` means, it comments the line out or tells you, so read what it prints
+([details](docs/upgrading.md)).
 
 **From 0.6.0 or older to 0.7.0 or later:** the same command is all it takes. Two kinds of line in `labgate.yaml` did
 nothing before and would start to matter: a `writes:` rule with a webhook in its path, and a `writes:` line for UniFi
 Access. If you have any, `install.sh` comments them out, so your agent may do what it could do before, tells you which,
-and keeps your old file as `labgate.yaml.before-0.7.0`. (A file you give with `--config` is installed as it is, with a
+and keeps your old file as `labgate.yaml.before-<new version>`. (A file you give with `--config` is installed as it is, with a
 warning about such lines.) To turn one on, or if you don't upgrade with `install.sh`, see
 [Upgrading, with examples](docs/upgrading.md).
 

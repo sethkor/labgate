@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Takes a labgate.yaml through what changed since an older labgate, one step per version that needs one, oldest first.
+A step runs only if the version being replaced is older than the step's, and the new one isn't. It does one of two:
+
+- convert: comments out lines that would start to matter, so the gateway goes on allowing what it allowed. A step only
+  says which lines; commenting out is all that can be done to them, so choose lines that can only take permissions away;
+- tell: changes nothing, and names the targets a change affects.
+
+    python3 tools/upgrade-config.py --from 0.6.0 /etc/labgate/labgate.yaml > labgate-new.yaml
+
+install.sh runs it whenever it replaces another version. By hand (a gateway you update another way), run it from the
+unpacked new release, once, with the version you had: it can't tell a line you added since from an old one. It never
+changes the file it reads. What it did goes to stderr. Exit 0: the output is ready to install; 1: it isn't (nothing is
+printed on stdout), and stderr says why; 2: usage. With --given (install.sh --config) it only warns, and prints no file.
+Needs python3-yaml, as the gateway does. docs/upgrading.md has the steps.
+
+A new step: a function here, a line in STEPS, its tests in tests/test_upgrade_config.py, and docs/upgrading.md.
+"""
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+
+import yaml
+from labgate import __version__, config
+
+
+class ByHandError(Exception):
+    """A line this can't comment out without touching another setting."""
+
+
+def entries(node):
+    """{key: (its node, its value's node)} of a mapping, or {} for anything else. A key set twice is refused, as the
+    loader does: with only one of the two commented out, the file would load with the other."""
+    out = {}
+    for k, v in node.value if isinstance(node, yaml.MappingNode) else ():
+        if k.value in out:
+            raise ByHandError(f"line {k.start_mark.line + 1}: {k.value} is set twice")
+        out[k.value] = (k, v)
+    return out
+
+
+def last_line(node):
+    """The last line that holds any of node (a block's own end mark is where the next token starts)."""
+    if isinstance(node, yaml.ScalarNode) or not node.value or node.flow_style:
+        return node.end_mark.line - (1 if node.end_mark.column == 0 and node.end_mark.line > node.start_mark.line else 0)
+    last = node.value[-1]
+    return last_line(last[1] if isinstance(node, yaml.MappingNode) else last)
+
+
+def rule_path(item):
+    """A rule's path: the one-line form's second word, or the full form's path:."""
+    if isinstance(item, yaml.ScalarNode):
+        return (item.value.split() + ["", ""])[1]
+    path = entries(item).get("path")
+    return path[1].value if path and isinstance(path[1], yaml.ScalarNode) else ""
+
+
+def whole(key, value, what, parent):
+    """What to comment out for a key and all of its value."""
+    if parent.flow_style:
+        raise ByHandError(f"line {key.start_mark.line + 1}: {what}")
+    return key.start_mark.line, max(key.end_mark.line, last_line(value)), what
+
+
+def ignored_before_0_7(root, lines):
+    """0.7.0, convert. Lines that did nothing before it:
+    - a writes: rule with a webhook in its path: with a {name} after it 0.7.0 refuses the file, spelled out it works;
+    - a UniFi Access target's writes: line: ignored before, it takes effect from 0.7.0."""
+    out = []
+    top = entries(root).get("targets")
+    for name, (_, target) in entries(top[1] if top else None).items():
+        settings = entries(target)
+        if "writes" not in settings:
+            continue
+        key, writes = settings["writes"]
+        typ = settings["type"][1].value if "type" in settings else name
+        where = f"targets.{name}.writes"
+        if typ == "unifi-access":
+            out.append(whole(key, writes, f"{where}: it was ignored before, and could now unlock doors", target))
+            continue
+        parts = entries(writes)
+        rules = parts.get("rules")
+        if not rules or not isinstance(rules[1], yaml.SequenceNode):
+            continue
+        items = rules[1].value
+        hooks = [i for i in items if any(s.casefold() == "webhook" for s in rule_path(i).split("/"))]
+        what = f"{where}: a webhook rule, which never worked before"
+        if hooks and len(hooks) == len(items):   # nothing would be left in the list
+            alone = len(parts) == 1
+            out.append(whole(*((key, writes) if alone else rules), what, target if alone else writes))
+        elif hooks and rules[1].flow_style:
+            raise ByHandError(f"line {hooks[0].start_mark.line + 1}: {what}")
+        else:
+            out += [(i.start_mark.line, last_line(i), what) for i in hooks]
+    for first, _, what in out:
+        if what.endswith("never worked before") and not re.match(r"\s*(- |writes:|rules:)", lines[first]):
+            raise ByHandError(f"line {first + 1}: {what}")
+    return out
+
+
+def open_sends_files(targets):
+    """0.8.0, tell. writes: open allows any write, and from 0.8.0 a write can send a file."""
+    names = [name for name, t in targets.items() if t.writes == "open"]
+    return [f"`writes: open` now also allows sending files: {', '.join(names)}"] if names else []
+
+
+# (version, kind, function), oldest first. convert: f(root node, lines) -> [(first line, last line, what it is)] to
+# comment out, or ByHandError where a line holds something else too. tell: f({name: config.Target}) -> [what to say].
+STEPS = (
+    ("0.7.0", "convert", ignored_before_0_7),
+    ("0.8.0", "tell", open_sends_files),
+)
+
+
+def version(text):
+    """X.Y.Z as numbers, which compare as versions do (0.10.0 is after 0.9.0)."""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", text):
+        raise argparse.ArgumentTypeError(f"not a version (X.Y.Z): {text[:40]}")
+    return tuple(int(n) for n in text.split("."))
+
+
+def comment_out(text, path, ver, find):
+    """(text with what find names commented out, [what that was])."""
+    try:
+        root = yaml.compose(text, Loader=yaml.BaseLoader)
+    except yaml.YAMLError:
+        config.parse(text, path, later=True)   # says what's wrong, and on which line
+        raise
+    lines, said = text.splitlines(keepends=True), []
+    for first, last, what in find(root, list(lines)):
+        for i in range(first, last + 1):
+            indent = len(lines[i]) - len(lines[i].lstrip(" "))
+            lines[i] = f"{lines[i][:indent]}# {ver}: {lines[i][indent:]}"
+        said.append(f"line {first + 1}" + (f" to {last + 1}" if last > first else "") + f": {what}")
+    return "".join(lines), said
+
+
+def upgrade(text, path, old, new, given=False):
+    """(the new text, [what to say]) after each step that's due. given: the text stays as it is, and what a convert step
+    would have commented out is a warning. ByHandError or config.ConfigError when there's no usable result."""
+    said = []
+    for ver, kind, step in STEPS:
+        if not old < version(ver) <= new:
+            continue
+        if kind == "tell":   # on what the steps before left: a target they made read-only isn't named
+            said += [f"note: {s} (docs/upgrading.md)" for s in step(config.parse(text, path, later=True).targets)]
+        elif given:
+            try:
+                found = comment_out(text, path, ver, step)[1]
+            except ByHandError as e:
+                found = [str(e)]
+            said += [f"warning: {path} is used as you gave it, and this matters from {ver} on: {f}" for f in found]
+        else:
+            text, found = comment_out(text, path, ver, step)
+            said += [f"commented out, {f}" for f in found]
+    if not given:
+        config.parse(text, path, later=True)   # the new version's own loader
+    return text, said
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog=argv[0], description="Prepares an older labgate.yaml for this version.")
+    ap.add_argument("--from", dest="old", type=version, required=True, metavar="X.Y.Z", help="the version you had")
+    ap.add_argument("--to", dest="new", type=version, default=__version__, metavar="X.Y.Z", help="default: this release")
+    ap.add_argument("--given", action="store_true", help="only warn; print no file")
+    ap.add_argument("file", metavar="labgate.yaml")
+    args = ap.parse_args(argv[1:])
+    new = ".".join(str(n) for n in args.new)
+    try:
+        before = Path(args.file).read_bytes().decode()   # bytes: its line ends are kept
+        text, said = upgrade(before, args.file, args.old, args.new, args.given)
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"{args.file}: can't be read ({type(e).__name__})", file=sys.stderr)
+        return 1
+    except ByHandError as e:
+        print(f"{args.file}: change this one by hand (docs/upgrading.md), then try again: {e}", file=sys.stderr)
+        return 1
+    except config.ConfigError as e:
+        print(f"{new} can't use this file: {e}", file=sys.stderr)
+        return 1
+    if not args.given:
+        sys.stdout.buffer.write(text.encode())
+        sys.stdout.buffer.flush()
+    for s in said:
+        print(s, file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

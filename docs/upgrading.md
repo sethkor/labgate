@@ -3,6 +3,28 @@
 How to run an upgrade is in the [README](../README.md#upgrading-and-checking-a-release). This page is about your own
 `labgate.yaml`.
 
+Each time `install.sh` replaces another version and keeps your `labgate.yaml`, it goes through what changed in every
+version since yours, oldest first, so you can skip versions. For each one it does one of two things:
+
+- **It comments out** lines that would start to matter, so your agent may do what it could do before, and keeps your old
+  file as `/etc/labgate/labgate.yaml.before-<new version>`.
+- **It tells you** about a change, and which of your targets it affects. It changes nothing.
+
+It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
+`--config` is never changed: you only get the warnings.
+
+## From 0.7.0 or older to 0.8.0 or later
+
+`writes: open` allows any change, and from 0.8.0 that includes sending files to the device. If you have it,
+`install.sh` names the targets:
+
+```text
+note: `writes: open` now also allows sending files: proxmox-ve (docs/upgrading.md)
+```
+
+If that's fine, there's nothing to do. If not, replace `open` with
+[rules](design.md#writes-the-write-allowlist) for the changes you want: a rule doesn't allow a file unless it says so.
+
 ## From 0.6.0 or older to 0.7.0 or later
 
 **Run the new release's `install.sh`, and that's it.** Your agent may do what it could do before, and your keys and
@@ -16,7 +38,7 @@ settings stay. You only need the rest of this page if:
 ### What install.sh may comment out
 
 Two kinds of line did nothing in older versions and would start to matter. `install.sh` puts `# 0.7.0:` in front of
-them, and keeps your old file as `/etc/labgate/labgate.yaml.before-0.7.0`. For example, this:
+them, and keeps your old file beside it. For example, this:
 
 ```text
     writes:
@@ -72,11 +94,12 @@ start to work. Prepare the file first, with the script `install.sh` uses. It nee
 on Debian). In the unpacked new release:
 
 ```sh
-HOME=/var/lib/labgate python3 tools/upgrade-to-0.7.py /etc/labgate/labgate.yaml > labgate-new.yaml
+HOME=/var/lib/labgate python3 tools/upgrade-config.py --from 0.6.0 /etc/labgate/labgate.yaml > labgate-new.yaml
 ```
 
-It prints what it commented out and never changes your own file. Use `labgate-new.yaml` in its place. Run it once, before
-the upgrade: later it would also comment out lines you added on purpose.
+`--from` is the version you have now. It prints what it commented out and never changes your own file. Use
+`labgate-new.yaml` in its place. Run it once, before the upgrade: later it would also comment out lines you added on
+purpose.
 
 ### New options, if you want them
 

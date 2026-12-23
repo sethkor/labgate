@@ -599,7 +599,7 @@ def _main(argv):
     else:
         if not path.startswith("/"):
             path = "/" + path
-        logged = (target, method.upper(), policy.path_only(path))
+        logged = (target, method.upper(), policy.logged_path(target, method, path, body))
         policy.announce_call(*logged)
         if binary:
             return download(conn, method, path, body, logged, raw)

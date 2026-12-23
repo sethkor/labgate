@@ -391,6 +391,9 @@ class WritesMatching(unittest.TestCase):
         if w.refusal(method, path + "?" + query, None, "agent") is None:
             self.assertNotIn(";", query)
             self.assertLessEqual({p.split("=", 1)[0] for p in query.split("&") if p}, set(named))
+        # what the audit log may name: only names the rule lists, and none for a call it refuses
+        self.assertLessEqual(set(w.named_query(method, path + "?" + query, None, "agent")), set(named))
+        self.assertEqual(w.named_query(method, path + "?" + query, None, "nobody"), [])
 
     @FUZZ
     @given(rule_and_call(), st.text(max_size=8), paths, st.one_of(st.none(), json_values), st.text(max_size=8))

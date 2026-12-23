@@ -1,0 +1,21 @@
+{
+  "description": "SSH gateways that hold your homelab's device credentials, so AI agents don't",
+  "homepage": "https://github.com/sethkor/labgate/releases/latest",
+  "topics": [
+    "access",
+    "ai-agents",
+    "claude",
+    "claude-code",
+    "claude-skills",
+    "hass",
+    "home-assistant",
+    "homelab",
+    "proxmox",
+    "pve",
+    "ssh",
+    "udm",
+    "udm-pro",
+    "unifi",
+    "unifi-protect"
+  ]
+}

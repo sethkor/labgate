@@ -122,13 +122,14 @@ check("open: hass ws call_service goes", *sent(op, "hass", "ws", '{"type":"call_
 rc, out, err, audit = op.run("check", stub=stub)
 check("open, notify: none: check warns, after the notify: none line, naming the open targets",
       rc == 0 and out.splitlines()[0].startswith("notify: none") and out.splitlines()[1:2] == [
-    "writes WARNING: open on pve hass and notify: none: any write goes and nobody is told (the audit log only)"], out)
+    "writes WARNING: open on pve hass and notify: none: any write goes, file uploads included, and nobody is told (the "
+    "audit log only)"], out)
 sl = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}'], writes: open}}\n"
              f"  hass: {{type: home-assistant, url: '{URL}'}}\n",
              notify=f"notify:\n  slack: {{webhook_file: {T}/no-webhook}}\n")
 rc, out, err, audit = sl.run("check", stub=stub)
 check("open, a notifier: check flags it first", rc == 0 and out.splitlines()[:1] == [
-    "writes open: pve: any write goes, posted first"], out)
+    "writes open: pve: any write goes, file uploads included, posted first"], out)
 
 # --- rules: one line and the full form -------------------------------------------------------------------------------
 rules = gateway(f"""  pve:

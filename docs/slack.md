@@ -181,7 +181,8 @@ where you read the journal some other way:
   `setkey` or `delkey`, and `--import-keys`'s outcome) goes to the journal instead: one `notice: …` line at NOTICE, facility
   `user`, under the gateway's identifier. Nobody is told; read the journal or run `check`.
 - Nothing is spooled, so switching Slack on later sends nothing from before.
-- `check` says first that nobody is alerted, and warns for any target with `writes: open`.
+- `check` says first that nobody is alerted, and warns for any target with `writes: open`, which
+  includes sending files.
 
 With `notify: none`, keep `writes:` read-only or narrow, because nobody is told what gets through.
 

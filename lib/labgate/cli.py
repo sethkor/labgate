@@ -163,9 +163,10 @@ def check(env, ts):
               "reason=unnotified in the audit log")
     opened = [n for n in ts if policy.TARGETS[n].writes is not None and policy.TARGETS[n].writes.open]
     if opened:   # writes: open is the easy start, not the end: flagged; a warning without a notifier
-        print(f"writes open: {' '.join(opened)}: any write goes, posted first" if policy.notifying() else
-              f"writes WARNING: open on {' '.join(opened)} and notify: none: any write goes and nobody is told (the "
-              "audit log only)")
+        print(f"writes open: {' '.join(opened)}: any write goes, file uploads included, posted first"
+              if policy.notifying() else
+              f"writes WARNING: open on {' '.join(opened)} and notify: none: any write goes, file uploads "
+              "included, and nobody is told (the audit log only)")
     for name, unknown in policy.UNKNOWN_RULE_ROLES.items():   # loaded only while a plugin is left out
         print(f"writes WARNING: targets.{name}.writes names role {' '.join(sorted(unknown))}, which nothing has (a "
               "left-out plugin may add it; else a typo, refused once nothing is left out)")

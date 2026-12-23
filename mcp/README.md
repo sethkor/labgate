@@ -191,11 +191,13 @@ allow it.
 
 - **Reads run side by side**, at most four calls at a time, writes included. Each is its own SSH connection, and the
   installer's sshd starts dropping new ones when five are still logging in (`MaxStartups`), other clients' included.
+  Several adapters at once (two sessions, say) share that limit, so now and then one of their calls can fail with
+  `ssh … failed (exit 255)`: send a read again; for a write, read the current state first.
 - **Writes run one at a time, in the order they were sent.** A write and a read of the same target keep their order
   too: a read sent after a write waits for it and shows its result, and a write waits for the reads sent before it.
   Reads of other targets don't wait, so a backup (up to ten minutes) holds only its own target's calls and other
   writes. Two targets that are one device (a UniFi console's apps, for example) count as two.
-- What's sent after `<gw>_refresh_tools` waits for it and gets the new tools.
+- What's sent after `<gw>_refresh_tools` waits for it and gets the new tools, unless the refresh is cancelled.
 - **Cancelling** (`notifications/cancelled`) stops that call's ssh, or drops the call if it was still waiting its
   turn, and nothing more is sent for it. **A cancelled write may have been made all the same**: stopping ssh doesn't
   undo what the gateway already passed on. The same goes for a write that timed out or lost its connection. Read the

@@ -14,7 +14,9 @@ bypasses the gateway's audit log and announcements.
 **MCP tools (preferred).** This plugin's `labgate` server turns each tool into one `ssh <gateway> …` call with the
 user's own key. Tool names are `<gw>_<target>_<verb>`, generated from the gateway's `help --json`: `<gw>` is the
 gateway's own name (its `gateway.name`), not the SSH host alias, and `<target>` is a target's name in the gateway's
-`labgate.yaml`. The names below are the example config's (`unifi-network`, `unifi-protect`, `unifi-access`,
+`labgate.yaml`. A server set up with several gateways has each one's tools: check the `<gw>` part before a write, and
+wait for one gateway's write to answer before a write on another that depends on it.
+The names below are the example config's (`unifi-network`, `unifi-protect`, `unifi-access`,
 `home-assistant`, `proxmox-ve`, `proxmox-backup`); the tools you have show this gateway's own:
 
 | Tool | What |
@@ -117,7 +119,8 @@ command in double quotes, jq filters in single quotes inside, e.g.
 ## If it fails
 
 - The only tool is `labgate_refresh_tools`: the gateway hasn't answered yet. The server keeps trying by itself; call
-  that tool to try now, and it says what went wrong.
+  that tool to try now, and it says what went wrong. With several gateways, it's there beside the other tools while one
+  is missing, or while two answer with the same name: that is the gateway admin's to fix.
 - `ssh … failed (exit 255)`: no route, a wrong host alias, or the key isn't loaded (the adapter runs ssh in batch
   mode, so a key with a passphrase needs ssh-agent). Tell the user; don't fall back to the web UI without asking.
 - A 401 from a device: its key on the gateway is wrong or expired; `<gw>_check` shows which. Report it.

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""labgate-mcp: a stdio MCP server that turns tool calls into `ssh <gateway> <words>`.
+"""labgate-mcp: a stdio MCP server that turns tool calls into `ssh <gateway> <words>`, for one gateway or several.
 
 It runs on the client, next to the agent. It holds no credentials: every call is an
 ordinary `ssh` with the user's own key, and the gateway's forced command decides what
-that key may do. Tools are generated from the gateway's `help --json` (format
+that key may do. Tools are generated from each gateway's `help --json` (format
 `labgate-help`, version 1), fetched in the background at startup (and again, with growing
 pauses, until it works) and on the refresh tool.
 
@@ -15,8 +15,10 @@ Design rules:
     the real enforcer.
   * Device output is untrusted text. It's returned as tool result text, never parsed
     for instructions or acted on here.
-  * Reads run side by side, writes one at a time and in order with what else goes to the
-    same target. A cancelled call's ssh is stopped, which doesn't prove a write didn't happen.
+  * A call goes only to the gateway whose help defined its tool. A gateway name that two
+    hosts answer with is refused for both, and never passes from one host to another.
+  * On each gateway, reads run side by side, writes one at a time and in order with what
+    else goes to the same target. A cancelled call's ssh is stopped, which doesn't prove a write didn't happen.
 
 Python 3.11+ standard library only. Protocol: MCP 2026-07-28 (stateless, per-request
 _meta, server/discover) and, for clients that still open with `initialize`, the
@@ -87,22 +89,23 @@ SHORT_TEXTS = {
 PATH_PATTERN = r"(?!-)\S{1,2000}"
 
 # How long a tools/list waits for the first help fetch (normally well under a second), so a client that lists once and
-# never again still gets the tools, while one whose gateway is away isn't held up. After it, the list has only the
-# refresh tool and the real one is announced (legacy) or found when ttlMs runs out (modern).
+# never again still gets the tools, while one whose gateway is away isn't held up. After it, the list has what has
+# loaded and a refresh tool, and the full one is announced (legacy) or found when ttlMs runs out (modern).
 LIST_WAIT = 5.0
 # Pauses between help fetches until one works: 15 s, doubling to 10 minutes. Each try is an ssh login that may fail,
 # and sshd or a firewall can shut out an address that fails too often.
 RETRY_FIRST = 15.0
 RETRY_MAX = 600.0
 # Cache hints (MCP 2026-07-28): how long a client may keep a result. A tools/list costs no ssh, so its time is short:
-# it's also how a modern client finds out about a refresh. Shorter still while the gateway hasn't answered.
+# it's also how a modern client finds out about a refresh. Shorter still while a gateway hasn't answered.
 TTL_DISCOVER_MS = 3_600_000
 TTL_TOOLS_MS = 60_000
 TTL_NO_TOOLS_MS = 5_000
 # The tools depend on this user's key and role, so no cache may share them between users.
 CACHE_SCOPE = "private"
-# Calls running at once, a write included, each its own ssh connection. The installer's sshd starts dropping new
-# connections when 5 are still logging in (MaxStartups 5:50:20), other clients' included, so stay under that.
+# Calls running at once on one gateway, a write included, each its own ssh connection. The installer's sshd starts
+# dropping new connections when 5 are still logging in (MaxStartups 5:50:20), other clients' included, so stay under
+# that. Each gateway has its own sshd, so each has its own count.
 MAX_CALLS = 4
 # Seconds between the progress notifications of a call whose request has a progress token
 PROGRESS_EVERY = 5.0
@@ -651,6 +654,11 @@ def refresh_name(gateway: str | None) -> str:
     return f"{gateway or 'labgate'}_refresh_tools"
 
 
+def gateway_part(tool: Any) -> str:
+    """The gateway's name in a tool's name. Neither it nor a target's name has a "_", so it ends at the first one."""
+    return tool.partition("_")[0] if isinstance(tool, str) else ""
+
+
 def _param_schema(p: Param, method_enum=None) -> dict:
     s: dict[str, Any] = {}
     if p.type == "json":
@@ -713,11 +721,14 @@ def tool_schema(t: Tool) -> dict:
     return schema
 
 
-def tool_listing(t: Tool) -> dict:
+def tool_listing(t: Tool, gateway: str = "") -> dict:
+    """A tool's entry in tools/list. gateway: its name, when there are several and a title must say which is meant."""
     read_only = t.read_only
     title = t.verb.name if t.target is None else f"{t.target.title} {t.verb.name}"
     if t.variant == "write":
         title += " (write)"
+    if gateway:
+        title = f"{gateway}: {title}"
     return {
         "name": t.name,
         "title": title,
@@ -906,6 +917,8 @@ class Control:
 
 
 class Gateway:
+    """One --host: how to run ssh to it, and what its help said."""
+
     def __init__(self, host: str, ssh: str = "ssh", timeout: int = 60, max_output: int = 1_000_000):
         if not HOST_RE.fullmatch(host):
             raise SystemExit(f"{SERVER_NAME}: --host {host!r} isn't an ssh host alias or user@host")
@@ -913,6 +926,15 @@ class Gateway:
         self.lock = threading.Lock()
         self.running: set[Control] = set()
         self.stopped = False
+        # Its help. doc, tools and help_error change together under Server.state
+        self.doc: HelpDoc | None = None
+        self.tools: dict[str, Tool] = {}
+        self.help_error = ""
+        self.fetch_lock = threading.Lock()  # one help fetch at a time
+        self.fetches = 0
+        self.outcome: tuple[bool, str] = (False, "")
+        self.loader: threading.Thread | None = None
+        self.first_try = threading.Event()  # the first help fetch ended, well or badly
 
     def argv(self, words: list[str]) -> list[str]:
         # -T: no terminal; BatchMode: never prompt on the MCP server's stdin; "--": host can't be an option.
@@ -1002,6 +1024,7 @@ class Request:
     # Set when it's prepared, for tools/call
     run: Callable[[], None] | None = None  # what's left to do; None: answered already
     label: str = ""
+    gws: list[Gateway] = field(default_factory=list)  # the one it goes to; for a refresh, those still to answer
     target: str | None = None
     refresh: bool = False
     ctl: Control = field(default_factory=Control)
@@ -1013,8 +1036,11 @@ class Request:
     told: float = 0.0  # the last progress value sent
 
     def after(self, earlier: Request) -> bool:
-        """Must this call wait for that earlier one? Writes go one at a time, and a write and a read of the same
-        target keep the order they were sent in. A write to no one target (none so far) orders everything."""
+        """Must this call wait for that earlier one? Not when they go to different gateways. On one gateway writes go
+        one at a time, and a write and a read of the same target keep the order they were sent in. A write to no one
+        target (none so far) orders everything there."""
+        if not any(gw in earlier.gws for gw in self.gws):
+            return False
         if self.ctl.write and earlier.ctl.write:
             return True
         if not self.ctl.write and not earlier.ctl.write:
@@ -1025,29 +1051,25 @@ class Request:
 
 class Server:
     """Answers one client. serve() reads requests on its own thread and answers initialize, server/discover and ping
-    there, at once, and takes cancels. The scheduler thread takes tools/list and tools/call in the order they came: it
-    answers what needs no ssh and checks the rest, and each checked call gets a thread when its turn comes (see
-    Request.after and MAX_CALLS). One more thread fetches the gateway's help until it has it. Without serve(),
-    handle_line answers everything itself."""
+    there, at once, and takes cancels. The scheduler thread takes tools/list and tools/call, in the order they came for
+    each gateway (see hold): it answers what needs no ssh and checks the rest, and each checked call gets a thread when
+    its turn comes (see Request.after and MAX_CALLS). One more thread for each gateway fetches its help until it has it.
+    Without serve(), handle_line answers everything itself."""
 
-    def __init__(self, gw: Gateway, out=None, read_only: bool = False):
-        self.gw = gw
+    def __init__(self, gws: list[Gateway], out=None, read_only: bool = False):
+        self.gws = gws
+        self.several = len(gws) > 1
         self.read_only = read_only
         self.out = out or sys.stdout
         self.lock = threading.Lock()  # one line at a time on stdout
-        # doc, tools and help_error change together under this lock, and a tools/list is answered under it, so its
-        # answer can't come after the list_changed that replaces it
+        # What the gateways' help said (their doc, tools and help_error, and names) changes under this lock, and a
+        # tools/list is answered under it, so its answer can't come after the list_changed that replaces it
         self.state = threading.Lock()
-        self.doc: HelpDoc | None = None
-        self.tools: dict[str, Tool] = {}
-        self.help_error = ""
+        # Each gateway name seen, and the first gateway that had it. It stays that gateway's until this program ends,
+        # so a tool name a client holds can't come to mean another gateway
+        self.names: dict[str, Gateway] = {}
         self.legacy: str | None = None  # the negotiated legacy version once `initialize` was seen
         self.legacy_listed = False  # a legacy client has a tool list, so it must hear of a new one
-        self.fetch_lock = threading.Lock()  # one help fetch at a time
-        self.fetches = 0
-        self.outcome: tuple[bool, str] = (False, "")
-        self.loader: threading.Thread | None = None
-        self.first_try = threading.Event()  # the first help fetch ended, well or badly
         self.stopping = threading.Event()
         self.serving = False
         self.turn = threading.Condition()  # guards requests and their ready and running
@@ -1057,64 +1079,74 @@ class Server:
 
     # ----- help
 
-    def refresh(self) -> str:
-        """Fetch help --json and rebuild the tools. Returns a summary; keeps the old tools on failure (HelpError).
-        Called while another fetch is running, it waits for that one and shares its outcome."""
-        seen = self.fetches
-        with self.fetch_lock:
-            if self.fetches == seen:
+    def refresh(self, gw: Gateway) -> str:
+        """Fetch a gateway's help --json and rebuild its tools. Returns a summary; keeps the old tools on failure
+        (HelpError). Called while another fetch from it is running, it waits for that one and shares its outcome.
+        Whether its tools can be offered is another question: see clash()."""
+        seen = gw.fetches
+        with gw.fetch_lock:
+            if gw.fetches == seen:
                 try:
-                    self.outcome = (True, self._fetch())
+                    gw.outcome = (True, self._fetch(gw))
                 except HelpError as e:
                     with self.state:
-                        self.help_error = str(e)
-                    self.outcome = (False, str(e))
-                self.fetches += 1
-            ok, text = self.outcome
+                        gw.help_error = str(e)
+                    gw.outcome = (False, str(e))
+                gw.fetches += 1
+            ok, text = gw.outcome
         if not ok:
             raise HelpError(text)
         return text
 
-    def _fetch(self) -> str:
-        res = self.gw.run(HELP_WORDS)
+    def _fetch(self, gw: Gateway) -> str:
+        res = gw.run(HELP_WORDS)
         if res.code != 0:
             why = res.note or (res.stderr.strip().splitlines() or [f"exit {res.code}"])[-1]
-            raise HelpError(f"help --json from {self.gw.host} failed: {why[:300]}")
+            raise HelpError(f"help --json from {gw.host} failed: {why[:300]}")
         try:
             doc = parse_help(json.loads(res.stdout))
             tools = {t.name: t for t in build_tools(doc, self.read_only)}
         except ValueError as e:
-            raise HelpError(f"help --json from {self.gw.host} isn't JSON: {e}") from None
+            raise HelpError(f"help --json from {gw.host} isn't JSON: {e}") from None
         except HelpError as e:
-            raise HelpError(f"help --json from {self.gw.host}: {e}") from None
+            raise HelpError(f"help --json from {gw.host}: {e}") from None
         long = sorted(n for n in tools if len(n) > TOOL_NAME_BUDGET)
         if long:
             log(f"warning: {len(long)} tool name(s) over {TOOL_NAME_BUDGET} characters, which a client's prefix can "
                 f"take past a 64-character limit some clients have (a shorter gateway or target name fixes it): "
                 f"{', '.join(long[:5])}{' …' if len(long) > 5 else ''}")
         with self.state:
-            old = sorted(self.tools)
-            self.doc, self.tools, self.help_error = doc, tools, ""
-            if self.legacy and (old or self.legacy_listed) and old != sorted(tools):
+            had_tools, old = bool(gw.tools), self.offered()
+            gw.doc, gw.tools, gw.help_error = doc, tools, ""
+            self.names.setdefault(doc.gateway, gw)
+            if self.legacy and (had_tools or self.legacy_listed) and old != self.offered():
                 self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
         return f"{len(tools)} tools from gateway {doc.gateway} (labgate {doc.labgate}), role {doc.role}" + (
-            ", --read-only: no write tools" if self.read_only else "")
+            ", --read-only: no write tools" if self.read_only else "") + (
+            f", --host {gw.host}" if self.several else "")
 
-    def load(self) -> None:
-        """The loader thread: fetch help until it works, by this thread or the refresh tool, or the server stops."""
+    def load(self, gw: Gateway) -> None:
+        """A loader thread: fetch a gateway's help until it works, by this thread or the refresh tool, or the server
+        stops."""
         delay = RETRY_FIRST
+        missing = f"no tools from {gw.host}" if self.several else "serving only the refresh tool"
         while True:
             try:
-                log(self.refresh())
+                log(self.refresh(gw))
+                with self.state:
+                    clash = self.clash(gw)
+                if clash:
+                    log(clash)
             except HelpError as e:
                 if not self.stopping.is_set():
-                    log(f"{e}; serving only the refresh tool until it works (next try {delay:.0f} s from now, "
-                        "if still running)")
+                    log(f"{e}; {missing} until it works (next try {delay:.0f} s from now, if still running)")
             except Exception as e:  # noqa: BLE001 (a surprise in one help document mustn't end the retries)
                 log(f"internal error on help --json: {e!r}")
             finally:
-                self.first_try.set()
-            if self.doc is not None or self.pause(delay) or self.doc is not None:
+                gw.first_try.set()
+                with self.turn:  # requests may be waiting for it
+                    self.turn.notify_all()
+            if gw.doc is not None or self.pause(delay) or gw.doc is not None:
                 return
             delay = min(delay * 2, RETRY_MAX)
 
@@ -1122,20 +1154,85 @@ class Server:
         """Wait before the next try. True: the server is stopping."""
         return self.stopping.wait(seconds)
 
-    def wait_for_tools(self, seconds: float) -> None:
-        """Wait for the first help fetch to end, if it's still running."""
-        if self.loader is not None and self.doc is None:
-            self.first_try.wait(seconds)
+    # ----- which gateway a name means
 
-    def refresh_tool(self) -> dict:
+    def claimants(self, name: str) -> list[Gateway]:
+        """The gateways whose help says this is their name: more than one is a clash."""
+        return [gw for gw in self.gws if gw.doc is not None and gw.doc.gateway == name]
+
+    def clash(self, gw: Gateway) -> str:
+        """Why a gateway that answered can't have its tools offered, or "". Hold self.state.
+        Two with one name both lose their tools: whichever answered first would otherwise get the calls, and that can
+        change from one start to the next."""
+        if gw.doc is None:
+            return ""
+        name = gw.doc.gateway
+        same, first = self.claimants(name), self.names.get(name, gw)
+        if len(same) > 1:
+            return (f"{' and '.join(g.host for g in same)} each answer as gateway {name!r}, so none of their tools are "
+                    f"offered and no call goes to them. Give each its own gateway.name in its labgate.yaml, then call "
+                    f"{refresh_name(None)}. If they are one gateway under several host names, give --host once")
+        if first is not gw:
+            return (f"{gw.host} answers as gateway {name!r}, a name {first.host} had earlier in this run, so its tools "
+                    "aren't offered and no call goes to it: restart this server to use the new names")
+        return ""
+
+    def refresh_targets(self, req: Request) -> list[Gateway]:
+        """The gateways a call to a refresh tool asks again; none when it's another tool.
+        labgate_refresh_tools is all of them, so it also fits a gateway that is itself named labgate."""
+        name = req.params.get("name")
+        if req.method != "tools/call" or not isinstance(name, str) or not name.endswith("_refresh_tools"):
+            return []
+        if name == refresh_name(None):
+            return list(self.gws)
+        # A gateway's name isn't known before its tools load: take the refresh tool under any (a kept older list)
+        return self.claimants(name.removesuffix("_refresh_tools")) or [gw for gw in self.gws if gw.doc is None]
+
+    def route(self, req: Request) -> Gateway | None:
+        """The gateway a tools/call is for, by its tool's name; None while no gateway had that name. This decides only
+        what waits for what: prepare() decides what's sent where."""
+        return self.names.get(gateway_part(req.params.get("name"))) if req.method == "tools/call" else None
+
+    # ----- the tools
+
+    def listing(self) -> list[dict]:
+        """What tools/list shows now. Hold self.state."""
+        found: dict[str, dict] = {}
+        for gw in self.gws:
+            if gw.doc is None or self.clash(gw):
+                continue
+            prefix = gw.doc.gateway if self.several else ""
+            found |= {t.name: tool_listing(t, prefix) for t in gw.tools.values()}
+            found[refresh_name(gw.doc.gateway)] = self.refresh_tool(gw)
+        if any(gw.doc is None or self.clash(gw) for gw in self.gws):
+            found[refresh_name(None)] = self.refresh_tool(None)
+        return list(found.values())
+
+    def offered(self) -> list[str]:
+        return sorted(t["name"] for t in self.listing())
+
+    def refresh_tool(self, gw: Gateway | None) -> dict:
+        """The refresh tool of one gateway, or the one that asks them all."""
+        name = refresh_name(gw.doc.gateway if gw else None)
+        title = "Refresh gateway tools"
+        what = "Fetch the gateway's help --json again and rebuild this server's tools"
+        gws = [gw] if gw else self.gws
+        if self.several and name == refresh_name(None):
+            what = "Fetch every gateway's help --json again and rebuild this server's tools"
+            gws = self.gws
+        elif self.several:
+            title = f"{gw.doc.gateway}: {title}"
+            what = f"Fetch gateway {gw.doc.gateway}'s help --json again and rebuild its tools"
+        clashes = dict.fromkeys(filter(None, map(self.clash, gws)))
+        failed = "; ".join(g.help_error for g in gws if g.help_error)
         return {
-            "name": refresh_name(self.doc.gateway if self.doc else None),
-            "title": "Refresh gateway tools",
-            "description": "Fetch the gateway's help --json again and rebuild this server's tools (after the "
-                           "gateway was upgraded or this key's role changed)."
-                           + (f" Last fetch failed: {self.help_error}" if self.help_error else ""),
+            "name": name,
+            "title": title,
+            "description": f"{what} (after the gateway was upgraded or this key's role changed)."
+                           + (f" Last fetch failed: {failed}" if failed else "")
+                           + "".join(f" {c}." for c in clashes),
             "inputSchema": {"type": "object", "additionalProperties": False},
-            "annotations": {"title": "Refresh gateway tools", "readOnlyHint": True, "destructiveHint": False,
+            "annotations": {"title": title, "readOnlyHint": True, "destructiveHint": False,
                             "idempotentHint": True, "openWorldHint": True},
         }
 
@@ -1294,17 +1391,58 @@ class Server:
             self.ticker = threading.Thread(target=self.tick, name="progress", daemon=True)
             self.ticker.start()
 
+    def hold(self, i: int, req: Request) -> float | None:
+        """How long the i-th request must still wait before it's prepared: 0 not at all, None until something changes.
+        Hold self.turn.
+          * What came after a refresh waits for it, so it sees the new tools: a call only for its own gateway's part,
+            a tools/list for all of it, but with several gateways only a little: one of them may be away.
+          * Calls to one gateway are prepared in the order they came. Those to others don't wait for them.
+          * While a gateway's first help fetch runs, a tools/list waits for it a little, and a call to a gateway not
+            known yet for as long as a call may take."""
+        listing, name = req.method == "tools/list", req.params.get("name")
+        if not listing and not isinstance(name, str):
+            return 0  # refused, whatever the gateways say
+        earlier = [r for r in self.requests[:i] if not r.cancelled]
+        gw, refresh = self.route(req), self.refresh_targets(req)
+        limit = LIST_WAIT if listing else max(g.timeout for g in self.gws)
+        left = max(0, limit - (time.monotonic() - req.since))
+        refreshing = [g for r in earlier for g in (
+            self.refresh_targets(r) if not r.ready else r.gws if r.refresh else [])]
+        if any(g in refreshing for g in refresh or ([gw] if gw else self.gws)):
+            return left if listing and self.several else None
+        # By the name in the tool's name, not the gateway it means: a help fetch may settle that at any moment
+        if not listing and not refresh and any(
+                not r.ready and r.method == "tools/call" and not self.refresh_targets(r)
+                and gateway_part(r.params.get("name")) == gateway_part(name) for r in earlier):
+            return None
+        # labgate_refresh_tools stays good after the tools load: a client may still have only the first list
+        if gw is not None or name == refresh_name(None) or not any(
+                g.doc is None and not g.first_try.is_set() for g in self.gws):
+            return 0
+        return left
+
+    def next_request(self) -> Request | None:
+        """The next request to prepare, once there is one; None: the server is stopping. Hold self.turn."""
+        while not self.stopping.is_set():
+            waits = []
+            for i, req in enumerate(self.requests):
+                if req.ready:
+                    continue
+                wait = self.hold(i, req)
+                if wait == 0:
+                    return req
+                if wait is not None:
+                    waits.append(wait)
+            self.turn.wait(min(waits, default=None))
+        return None
+
     def schedule(self) -> None:
-        """The scheduler thread: prepare the requests one by one, in order. What came after a refresh waits for it,
-        so it sees the new tools."""
+        """The scheduler thread: prepare the requests one by one, each when hold() lets it."""
         while True:
             with self.turn:
-                self.turn.wait_for(lambda: self.stopping.is_set() or (
-                    any(not r.ready for r in self.requests)
-                    and not any(r.refresh and not r.cancelled for r in self.requests)))
-                if self.stopping.is_set():
-                    return
-                req = next(r for r in self.requests if not r.ready)
+                req = self.next_request()
+            if req is None:
+                return
             self.guarded(req, lambda req=req: self.prepare(req))
             with self.turn:
                 req.ready = True
@@ -1315,9 +1453,15 @@ class Server:
     def start_calls(self) -> None:
         """Start every call whose turn it is, the oldest first. Hold self.turn."""
         for i, req in enumerate(self.requests):
-            if self.stopping.is_set() or self.gone or sum(r.running for r in self.requests) >= MAX_CALLS:
+            if self.stopping.is_set() or self.gone:
                 break
-            if req.ready and not req.running and not any(req.after(r) for r in self.requests[:i]):
+            if not req.ready or req.running:
+                continue
+            running = [r for r in self.requests if r.running]
+            # A refresh of several takes no notice of the limit: calls stuck on one would hold it up for them all
+            full = len(req.gws) == 1 and sum(req.gws[0] in r.gws for r in running) >= MAX_CALLS
+            # Running ones that came later count too: this one may have waited for its gateway's name to be known
+            if not full and not any(req.after(r) for r in self.requests[:i] + running):
                 req.running = True
                 threading.Thread(target=self.run_call, args=(req,), name="call", daemon=True).start()
         self.turn.notify_all()
@@ -1344,8 +1488,10 @@ class Server:
             if req.answered or req.cancelled:
                 return
             req.cancelled = True
-        # A refresh's fetch is left to end: others may share it, and its tools are good
-        started = self.gw.cancel(req.ctl)
+            # None yet: prepare() sees the cancel. A refresh's fetch is left to end: others may share it, and its tools
+            # are good
+            gw = req.gws[0] if req.gws and not req.refresh else None
+        started = gw is not None and gw.cancel(req.ctl)
         with self.turn:
             if not req.running and req in self.requests:
                 self.requests.remove(req)
@@ -1358,11 +1504,10 @@ class Server:
     # ----- tools/list and tools/call
 
     def list_tools(self, req: Request) -> None:
-        self.wait_for_tools(LIST_WAIT)
         with self.state:
-            tools = [tool_listing(t) for t in self.tools.values()] + [self.refresh_tool()]
             self.legacy_listed = self.legacy_listed or not req.modern
-            self.result(req, {"tools": tools}, TTL_NO_TOOLS_MS if self.doc is None else TTL_TOOLS_MS)
+            missing = any(gw.doc is None for gw in self.gws)
+            self.result(req, {"tools": self.listing()}, TTL_NO_TOOLS_MS if missing else TTL_TOOLS_MS)
 
     def initialize(self, req: Request) -> None:
         asked = req.params.get("protocolVersion")
@@ -1383,42 +1528,77 @@ class Server:
         name = req.params.get("name")
         if not isinstance(name, str):
             return self.error(req, INVALID_PARAMS, "tools/call needs a tool name")
-        first_name = refresh_name(None)  # stays good after the tools load: a client may still have only the first list
-        if name != first_name:
-            self.wait_for_tools(self.gw.timeout)
         with self.state:
-            doc, tool, why = self.doc, self.tools.get(name), self.help_error
-        # Before the tools load, the gateway's name isn't known: take the refresh tool under any (a kept older list)
-        if name in (first_name, refresh_name(doc.gateway)) if doc else name.endswith("_refresh_tools"):
-            req.label, req.refresh, req.run = "the refresh", True, lambda: self.call_refresh(req)
+            refresh = self.refresh_targets(req)
+            # The gateway, its help and its tool are taken together: the call goes to the one whose help defined it
+            named = self.claimants(gateway_part(name))
+            clash = next(filter(None, map(self.clash, named)), "")
+            gw = named[0] if named else None
+            doc, tool = (gw.doc, gw.tools.get(name)) if gw else (None, None)
+            missing = [(g.host, g.help_error or "no answer yet") for g in self.gws if g.doc is None]
+        if refresh:
+            req.label, req.refresh, req.gws, req.run = "the refresh", True, refresh, lambda: self.call_refresh(req)
             return None
-        if doc is None:
+        if clash:
+            return self.result(req, tool_error(f"nothing sent: {clash}"))
+        if gw is None and missing:
+            hosts = "; ".join(f"{host}: {why}" for host, why in missing)
+            what = (f"no gateway that answered has {name}, and these haven't ({hosts})" if self.several else
+                    f"the gateway's tools aren't loaded ({missing[0][1]})")
             return self.result(req, tool_error(
-                f"nothing sent: the gateway's tools aren't loaded ({why or 'no answer yet'}). The server keeps trying; "
-                f"{first_name} tries now"))
+                f"nothing sent: {what}. The server keeps trying; {refresh_name(None)} tries now"))
         if tool is None:
             return self.error(req, INVALID_PARAMS, f"Unknown tool: {name}")
         try:
-            call = build_call(doc, tool, req.params.get("arguments"), self.gw.timeout)
+            call = build_call(doc, tool, req.params.get("arguments"), gw.timeout)
         except ArgError as e:
             return self.result(req, tool_error(f"refused before sending: {e}"))
-        req.label, req.target = name, tool.target.name if tool.target else None
-        req.ctl.write = not tool.read_only
-        req.run = lambda: self.call_gateway(req, call, doc)
+        with req.lock:
+            if req.cancelled:
+                return None
+            req.label, req.target = name, tool.target.name if tool.target else None
+            req.ctl.write = not tool.read_only
+            req.gws = [gw]
+            req.run = lambda: self.call_gateway(req, gw, call, doc)
         return None
 
     def call_refresh(self, req: Request) -> None:
-        try:
-            text = self.refresh()
-        except HelpError as e:
-            return self.result(req, tool_error(str(e)))
-        return self.result(req, {"content": [{"type": "text", "text": text}], "isError": False})
+        asked, got = list(req.gws), {}
 
-    def call_gateway(self, req: Request, call: Call, doc: HelpDoc) -> None:
-        res = self.gw.run(call.words, call.stdin, call.timeout, req.ctl)
-        self.result(req, self.map_result(res, doc, req.ctl.write))
+        def ask(gw: Gateway) -> None:
+            try:
+                got[gw] = (True, self.refresh(gw))
+            except HelpError as e:
+                got[gw] = (False, str(e))
+            except Exception as e:
+                if len(asked) == 1:
+                    raise
+                log(f"internal error on help --json from {gw.host}: {e!r}")
+                got[gw] = (False, f"internal error on help --json from {gw.host}")
+            finally:
+                with self.turn:  # what waits for this gateway needn't wait for the others
+                    req.gws.remove(gw)
+                    self.start_calls()
 
-    def map_result(self, res: Result, doc: HelpDoc, write: bool) -> dict:
+        others = [threading.Thread(target=ask, args=(gw,), name="refresh", daemon=True) for gw in asked[1:]]
+        for t in others:
+            t.start()
+        ask(asked[0])
+        for t in others:
+            t.join()
+        with self.state:  # now that all have answered: one's new name may have ended a clash
+            clashes = {gw: self.clash(gw) for gw in asked}
+        # A gateway's failed fetch and its clash are both worth saying; two gateways' one clash only once
+        texts = dict.fromkeys(text for gw in asked for ok, said in [got[gw]]
+                              for text in (said if not (ok and clashes[gw]) else "", clashes[gw]) if text)
+        ok = all(got[gw][0] and not clashes[gw] for gw in asked)
+        self.result(req, {"content": [{"type": "text", "text": "\n".join(texts)}], "isError": not ok})
+
+    def call_gateway(self, req: Request, gw: Gateway, call: Call, doc: HelpDoc) -> None:
+        res = gw.run(call.words, call.stdin, call.timeout, req.ctl)
+        self.result(req, self.map_result(res, gw, doc, req.ctl.write))
+
+    def map_result(self, res: Result, gw: Gateway, doc: HelpDoc, write: bool) -> dict:
         unsure = "; the change may have been made all the same: read the current state before you repeat it"
         if res.code is None:
             return tool_error(res.note + (unsure if write and res.timed_out else ""))
@@ -1430,7 +1610,7 @@ class Server:
             return {"content": content, "isError": False}
         meaning = doc.exit.get(str(res.code))
         if res.code == 255:
-            head = f"ssh to {self.gw.host} failed (exit 255): check the key, the host alias and the network"
+            head = f"ssh to {gw.host} failed (exit 255): check the key, the host alias and the network"
             if write:
                 head += ". If the connection was lost midway," + unsure[1:]
         elif res.code == 3:
@@ -1453,9 +1633,11 @@ class Server:
         looks the same as a client leaving. What does tell it the client left is a closed stdout or a SIGTERM (main
         makes that a SystemExit): then it stops at once, see stop()."""
         self.serving = True
-        self.loader = threading.Thread(target=self.load, name="help", daemon=True)
+        for gw in self.gws:
+            gw.loader = threading.Thread(target=self.load, args=(gw,), name="help", daemon=True)
         scheduler = threading.Thread(target=self.schedule, name="scheduler", daemon=True)
-        self.loader.start()
+        for gw in self.gws:
+            gw.loader.start()
         scheduler.start()
         asked = False
         try:
@@ -1469,12 +1651,14 @@ class Server:
                     self.turn.wait(0.5)
                     self.gone = self.gone or reader_gone(self.out)
             if not asked:
-                # `labgate_mcp.py --host gw </dev/null`: the check in the README. Say what the gateway answered.
-                self.first_try.wait()
+                # `labgate_mcp.py --host gw </dev/null`: the check in the README. Say what each gateway answered.
+                for gw in self.gws:
+                    gw.first_try.wait()
         finally:
             self.stop()
             scheduler.join(5)
-            self.loader.join(5)
+            for gw in self.gws:
+                gw.loader.join(5)
             if self.ticker is not None:
                 self.ticker.join(5)
 
@@ -1491,7 +1675,8 @@ class Server:
             self.turn.notify_all()
         if waiting:
             log(f"stopping: {len(waiting)} waiting call(s) not sent")
-        self.gw.stop()
+        for gw in self.gws:
+            gw.stop()
         with self.turn:
             # Their threads end before Python shuts down. Bounded: something ssh started can hold its pipes open
             self.turn.wait_for(lambda: all(r.ctl.write for r in self.requests), 5)
@@ -1524,7 +1709,9 @@ def on_sigterm(*_) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog=SERVER_NAME, description=__doc__.split("\n\n")[0])
-    ap.add_argument("--host", required=True, help="the gateway's ssh host alias (from ~/.ssh/config) or user@host")
+    ap.add_argument("--host", required=True, action="append",
+                    help="the gateway's ssh host alias (from ~/.ssh/config) or user@host; give it again for each "
+                         "further gateway")
     ap.add_argument("--ssh", default="ssh", help="the ssh program (default: ssh on PATH)")
     ap.add_argument("--timeout", type=int, default=60,
                     help="seconds per call; a verb with its own timeout_s gets at least that plus 30")
@@ -1536,7 +1723,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.timeout <= 0 or a.max_output <= 0:
         ap.error("--timeout and --max-output must be positive")
-    server = Server(Gateway(a.host, a.ssh, a.timeout, a.max_output), read_only=a.read_only)
+    twice = sorted({h for h in a.host if a.host.count(h) > 1})
+    if twice:
+        ap.error(f"--host given more than once for {', '.join(twice)}")
+    server = Server([Gateway(h, a.ssh, a.timeout, a.max_output) for h in a.host], read_only=a.read_only)
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     sys.stdout.reconfigure(encoding="utf-8")
     signal.signal(signal.SIGTERM, on_sigterm)

@@ -297,9 +297,10 @@ credentials. The second is up to the agent platform, not the gateway.
   if the agent looks at it, to its model provider.
 - **`writes:` on a UniFi Access target can open doors.** It's off until you set it, and opening a door also needs a
   token with an `edit:` scope. After that, a misled agent, or anyone who controls it, can use whatever the rule allows.
-  A Slack post tells you but doesn't stop it, and without Slack it's in the journal only. Access has no scope for a single door, so the rule is the only thing that keeps
-  the agent to the one you chose, and a stolen token isn't held to it. The admin key isn't either. Name one door, never
-  `open`, and see [what to think about first](devices.md#6-writes-unlocking-a-door).
+  A Slack post tells you but doesn't stop it, and without Slack it's in the journal only. Access has no scope for a
+  single door, so the rule is the only thing that keeps the agent to the one you chose, and a stolen token isn't held
+  to it. The admin key isn't either. Name one door, never `open`, and see [what to think about
+  first](devices.md#6-writes-unlocking-a-door).
 - **No rate limits on reads.** Apart from the write budget, nothing limits how many calls a key makes. A busy or
   hostile agent can load the gateway. It can't use up a secrets manager's request budget: calls read the boot
   fetch's copy, never the manager.

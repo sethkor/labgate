@@ -5,6 +5,7 @@ that's already [installed](../README.md#install). UniFi Network is covered in RE
 minutes](../README.md#try-it-in-10-minutes-docker-try-only).
 
 - [Before you start](#before-you-start)
+- [Give each key an end date](#give-each-key-an-end-date)
 - [UniFi Protect](#unifi-protect)
 - [UniFi Access](#unifi-access)
 - [Home Assistant](#home-assistant)
@@ -70,6 +71,28 @@ With `notify: none`, the default, nothing is posted.
 **Text you didn't write.** Answers can hold names and messages that other people chose, and an AI agent may mistake
 them for instructions. This is *prompt injection*. labgate doesn't filter it out; it limits what a misled agent can do
 ([threat model](threat-model.md#prompt-injection)). Each section says where such text turns up.
+
+## Give each key an end date
+
+A key made for a short project keeps working until someone remembers to delete it. Where the device allows it, give the
+key an end date when you make it: the end of the project, or a year ahead for a gateway you mean to keep.
+
+| Device | Can the key end by itself? |
+|---|---|
+| Proxmox VE | Yes, any date: [how](#end-date) |
+| Proxmox Backup Server | Yes, any date: [how](#end-date-1) |
+| UniFi Access | Yes: its form asks for a validity period |
+| Home Assistant | Only after 10 years: its page for making tokens offers no choice |
+| UniFi Network, UniFi Protect | Ubiquiti's API pages ([Network](https://developer.ui.com/network/), [Protect](https://developer.ui.com/protect/)) mention no end date |
+
+For the last two rows, delete the key on the device when the project ends, and put that date in your calendar now.
+
+**On the day,** the device refuses the key. The agent's calls to it fail with HTTP 401 (not authorised), and `check`
+shows which device: `proxmox-ve HTTP 401`, for example. Nothing warns you beforehand, so set a calendar reminder for a
+week earlier. Then:
+
+- On Proxmox VE and Proxmox Backup Server, move the date. (A new token there would need its role given again.)
+- On the others, make a new key and save it with `setkey`, which replaces the old one.
 
 ## UniFi Protect
 
@@ -184,7 +207,8 @@ A view-only token is the one to start with. If you want the agent to unlock door
 
 1. Sign in to the console that runs Access and open **Access → Settings → General → Advanced**.
 2. Under **API Token**, select **Create New**.
-3. Enter a name, such as `labgate`, and how long it's valid.
+3. Enter a name, such as `labgate`, and how long it's valid. Pick the end of your project, or about a year for a gateway
+   you mean to keep ([why](#give-each-key-an-end-date)).
 4. For the permission scopes (what the token may do), pick only ones that view. Every scope but the first is optional,
    and whatever it shows, the agent can read:
 
@@ -308,7 +332,8 @@ Think about these before you allow it:
 - **Leave `body:` out, as above.** The unlock call can carry a name to show in Access's log. Without `body:` the agent
   can't send one, so the log shows the token's name and not a person's.
 - **`writes: open` allows everything the token can do**: with `edit:user`, `edit:visitor` or `edit:credential`, that
-  includes giving someone a card or a PIN. With `edit:policy` it can change who may open which doors. With `edit:webhook` it can send your door events to any address.
+  includes giving someone a card or a PIN. With `edit:policy` it can change who may open which doors. With
+  `edit:webhook` it can send your door events to any address.
 - **Your admin key isn't limited by `writes:`**, as for every device. With an `edit:` scope on the token, it can unlock
   doors without a rule.
 
@@ -361,8 +386,8 @@ A *long-lived access token* lets a program act as the user who made it. So make 
 
 From Home Assistant's pages on [people and users](https://www.home-assistant.io/docs/configuration/user-configuration/),
 [authentication](https://www.home-assistant.io/docs/authentication/) and [its authentication
-API](https://contributors.home-assistant.io/core/internals/auth-api/), which says the token lasts 10 years. Delete it on
-the same Security page when you no longer need it.
+API](https://contributors.home-assistant.io/core/internals/auth-api/), which says the token lasts 10 years. You
+can't pick a shorter time on that page, so delete the token there when you no longer need it.
 
 **What a non-admin user limits, and what it doesn't:**
 
@@ -467,13 +492,14 @@ Run these as root on one node (in the web interface: select the node, then **She
 ```sh
 pveum user add labgate@pve --comment "labgate gateway"
 pveum acl modify / --users labgate@pve --roles PVEAuditor
-pveum user token add labgate@pve agent --privsep 1
+pveum user token add labgate@pve agent --privsep 1 --expire "$(date -d '+1 year' +%s)"
 pveum acl modify / --tokens 'labgate@pve!agent' --roles PVEAuditor
 ```
 
 1. The first line makes a user. It has no password, because only its token is used.
 2. The second gives the user the role `PVEAuditor`, which is read-only, on `/`, meaning everything.
-3. The third makes a token named `agent` and prints its secret. **Copy the secret now: it's shown only once.**
+3. The third makes a token named `agent` that stops working in a year ([end date](#end-date)), and prints its secret.
+   **Copy the secret now: it's shown only once.**
 4. The fourth gives the token the same role. Keep the single quotes: without them your shell may trip on the `!`.
 
 **Both the user and the token need the role.** `--privsep 1` (*privilege separation*) means the token gets nothing
@@ -483,7 +509,36 @@ To see the result: `pveum user token permissions labgate@pve agent`. The web int
 **Datacenter → Permissions**. From Proxmox's [User Management](https://pve.proxmox.com/pve-docs/chapter-pveum.html)
 chapter ("API Tokens" and "Limited API Token for Monitoring").
 
-This key **is** limited to reads by Proxmox VE itself, whatever `writes:` says.
+This key **is** limited to reads by Proxmox VE itself, whatever `writes:` says. `PVEAuditor` also lacks `VM.Console` and
+`Sys.Console`, the rights to open a guest's or a node's console. Keep both off an agent's token unless it needs them:
+a console flaw that needs one of those rights is then no use to anyone holding this token.
+
+#### End date
+
+`--expire` takes a date as seconds since 1970, and `date` works that out. For another date, change what's in the single
+quotes: `'+90 days'`, or `'2027-06-30'`. `0` means never. To move the date later, on a node:
+
+```sh
+pveum user token modify labgate@pve agent --expire "$(date -d '+1 year' +%s)"
+```
+
+The secret stays the same, so there's nothing to change on the gateway. `pveum user token list labgate@pve` shows the
+date, in the same seconds: `date -d @1830000000`, with your number, turns it back into a date.
+
+**To catch every forgotten token, not only labgate's,** Proxmox VE 9.3 and later can set a longest lifetime for all new
+tokens, under **Datacenter → Options → API Token Policy**. For example, 90 days (7776000 seconds):
+
+```sh
+pvesh set /cluster/options --token-policy max-lifetime=7776000,default-to-max-lifetime=1
+```
+
+- A token made with no end date then gets the longest one allowed. Without `default-to-max-lifetime=1` it's refused.
+- A date beyond the limit is refused, so with this example use `'+89 days'` or less in the commands above.
+- Tokens you already have aren't changed.
+- The command sets the whole policy. If you already have one, put its other settings in the list too.
+- In a cluster, upgrade every node first: an older node ignores the policy, and can remove it.
+
+From Proxmox's [User Management](https://pve.proxmox.com/pve-docs/chapter-pveum.html) chapter ("Token Policy").
 
 ### 2. Add the target
 
@@ -594,15 +649,15 @@ Run these as root on the backup server:
 ```sh
 proxmox-backup-manager user create labgate@pbs --comment "labgate gateway"
 proxmox-backup-manager acl update / Audit --auth-id labgate@pbs
-proxmox-backup-manager user generate-token labgate@pbs agent
+proxmox-backup-manager user generate-token labgate@pbs agent --expire "$(date -d '+1 year' +%s)"
 proxmox-backup-manager acl update / Audit --auth-id 'labgate@pbs!agent'
 ```
 
 1. The first line makes a user. It has no password, because only its token is used.
 2. The second gives the user the role `Audit` on `/`, meaning everything. It can see status and configuration but
    change nothing.
-3. The third makes a token named `agent` and prints its `tokenid` and its secret, `value`. **Copy the secret now: it
-   can't be shown again.**
+3. The third makes a token named `agent` that stops working in a year ([end date](#end-date-1)), and prints its
+   `tokenid` and its secret, `value`. **Copy the secret now: it can't be shown again.**
 4. The fourth gives the token the same role. Keep the single quotes, because of the `!`.
 
 **Both the user and the token need the role.** A new token has no permissions, and it can never do more than its user.
@@ -611,6 +666,18 @@ same steps under **Configuration → Access Control**. From Proxmox Backup Serve
 Management](https://pbs.proxmox.com/docs/user-management.html) page.
 
 This key **is** limited to reads by the backup server itself. It can list backups, but not read the files in them.
+
+#### End date
+
+`--expire` works [as on Proxmox VE](#end-date), and `0` means never. `proxmox-backup-manager` has no command to change
+a token. To move the date, edit the token under **Configuration → Access Control → API Token**, or run this on the
+backup server:
+
+```sh
+proxmox-backup-debug api set /access/users/labgate@pbs/token/agent --expire "$(date -d '+1 year' +%s)"
+```
+
+The secret stays the same. `proxmox-backup-manager user list-tokens labgate@pbs` shows the date.
 
 ### 2. Add the target
 

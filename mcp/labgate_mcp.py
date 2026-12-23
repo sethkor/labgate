@@ -74,6 +74,8 @@ VERB_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 ROLE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 # An ssh destination as the user would type it: an alias from ~/.ssh/config, or user@host.
 HOST_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._@:%+-]{0,252}$")
+# What may follow a host in --host: this gateway's tools are its reads only
+READ_ONLY_MARK = "=read-only"
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 # The texts every tool repeats, as the gateway's help words them, and what a tool definition says instead: each one is
@@ -600,7 +602,7 @@ def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
             if target.access.write_mode == "none":
                 tool.no_write = "this role has no write tool for it"
             elif read_only:
-                tool.no_write = "this server runs with --read-only, so it has no write tools"
+                tool.no_write = "this server is set to read-only for this gateway, so it has no write tools"
             else:
                 tool.write_tool = f"{name}_write"
         if tool.read_only or not read_only:
@@ -918,12 +920,14 @@ class Control:
 
 
 class Gateway:
-    """One --host: how to run ssh to it, and what its help said."""
+    """One gateway from --host: how to run ssh to it, and what its help said."""
 
-    def __init__(self, host: str, ssh: str = "ssh", timeout: int = 60, max_output: int = 1_000_000):
+    def __init__(self, host: str, ssh: str = "ssh", timeout: int = 60, max_output: int = 1_000_000,
+                 read_only: bool = False):
         if not HOST_RE.fullmatch(host):
             raise SystemExit(f"{SERVER_NAME}: --host {host!r} isn't an ssh host alias or user@host")
         self.host, self.ssh, self.timeout, self.max_output = host, ssh, timeout, max_output
+        self.read_only = read_only  # offer only its read tools
         self.lock = threading.Lock()
         self.running: set[Control] = set()
         self.stopped = False
@@ -1057,10 +1061,9 @@ class Server:
     its turn comes (see Request.after and MAX_CALLS). One more thread for each gateway fetches its help until it has it.
     Without serve(), handle_line answers everything itself."""
 
-    def __init__(self, gws: list[Gateway], out=None, read_only: bool = False):
+    def __init__(self, gws: list[Gateway], out=None):
         self.gws = gws
         self.several = len(gws) > 1
-        self.read_only = read_only
         self.out = out or sys.stdout
         self.lock = threading.Lock()  # one line at a time on stdout
         # What the gateways' help said (their doc, tools and help_error, and names) changes under this lock, and a
@@ -1106,7 +1109,7 @@ class Server:
             raise HelpError(f"help --json from {gw.host} failed: {why[:300]}")
         try:
             doc = parse_help(json.loads(res.stdout))
-            tools = {t.name: t for t in build_tools(doc, self.read_only)}
+            tools = {t.name: t for t in build_tools(doc, gw.read_only)}
         except ValueError as e:
             raise HelpError(f"help --json from {gw.host} isn't JSON: {e}") from None
         except HelpError as e:
@@ -1123,7 +1126,7 @@ class Server:
             if self.legacy and (had_tools or self.legacy_listed) and old != self.offered():
                 self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
         return f"{len(tools)} tools from gateway {doc.gateway} (labgate {doc.labgate}), role {doc.role}" + (
-            ", --read-only: no write tools" if self.read_only else "") + (
+            ", read-only: no write tools" if gw.read_only else "") + (
             f", --host {gw.host}" if self.several else "")
 
     def load(self, gw: Gateway) -> None:
@@ -1704,6 +1707,29 @@ def true_or_false(text: str) -> bool:
     return text == "true"
 
 
+def parse_hosts(values: list[str]) -> list[tuple[str, bool]]:
+    """Every --host's gateways as (host, read-only). One value can name several, separated by commas or spaces, each
+    with =read-only after it or not: the plugin has one setting for them all. Neither a comma, a space nor = can be in
+    a host. Anything else after the = is an error, never "writes are fine"."""
+    found: list[tuple[str, bool]] = []
+    for value in values:
+        words = [w for w in re.split(r"[,\s]+", value) if w]
+        if not words:
+            raise ValueError("--host names no gateway")
+        for word in words:
+            host, mark, rest = word.partition("=")
+            if mark and mark + rest != READ_ONLY_MARK:
+                raise ValueError(f"--host {word!r}: only {READ_ONLY_MARK} can follow a host, with no spaces in it")
+            if not HOST_RE.fullmatch(host):
+                raise ValueError(f"--host {host!r} isn't an ssh host alias or user@host")
+            found.append((host, bool(mark)))
+    hosts = [h for h, _ in found]
+    twice = sorted({h for h in hosts if hosts.count(h) > 1})
+    if twice:
+        raise ValueError(f"--host given more than once for {', '.join(twice)}")
+    return found
+
+
 def on_sigterm(*_) -> None:
     raise SystemExit(128 + signal.SIGTERM)
 
@@ -1711,23 +1737,24 @@ def on_sigterm(*_) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog=SERVER_NAME, description=__doc__.split("\n\n")[0])
     ap.add_argument("--host", required=True, action="append",
-                    help="the gateway's ssh host alias (from ~/.ssh/config) or user@host; give it again for each "
-                         "further gateway")
+                    help="the gateway's ssh host alias (from ~/.ssh/config) or user@host; for several, give it again "
+                         "or separate them with commas. HOST=read-only offers only that gateway's read tools")
     ap.add_argument("--ssh", default="ssh", help="the ssh program (default: ssh on PATH)")
     ap.add_argument("--timeout", type=int, default=60,
                     help="seconds per call; a verb with its own timeout_s gets at least that plus 30")
     ap.add_argument("--max-output", type=int, default=1_000_000, help="bytes of a call's output kept")
     ap.add_argument("--read-only", type=true_or_false, nargs="?", const=True, default=False, metavar="true|false",
-                    help="offer only the read tools, whatever the role may do (on its own: true). A convenience on "
-                         "this side: the gateway's roles and writes: rules are what stops a write")
+                    help="offer only the read tools of every gateway, whatever the role may do (on its own: true). "
+                         "A convenience on this side: the gateway's roles and writes: rules are what stops a write")
     ap.add_argument("--version", action="version", version=f"{SERVER_NAME} {SERVER_VERSION}")
     a = ap.parse_args(argv)
     if a.timeout <= 0 or a.max_output <= 0:
         ap.error("--timeout and --max-output must be positive")
-    twice = sorted({h for h in a.host if a.host.count(h) > 1})
-    if twice:
-        ap.error(f"--host given more than once for {', '.join(twice)}")
-    server = Server([Gateway(h, a.ssh, a.timeout, a.max_output) for h in a.host], read_only=a.read_only)
+    try:
+        hosts = parse_hosts(a.host)
+    except ValueError as e:
+        ap.error(str(e))
+    server = Server([Gateway(h, a.ssh, a.timeout, a.max_output, a.read_only or ro) for h, ro in hosts])
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     sys.stdout.reconfigure(encoding="utf-8")
     signal.signal(signal.SIGTERM, on_sigterm)

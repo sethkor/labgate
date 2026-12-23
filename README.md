@@ -409,6 +409,9 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
+**From 0.9.0 to 0.10.0:** nothing to change, unless your agent uploads JSON under a rule with `files: raw`: a few more
+JSON content types are refused ([details](docs/upgrading.md#from-090-to-0100)).
+
 **From 0.8.0 to 0.9.0:** nothing to change, unless a rule has `files: raw`: it now refuses JSON and form content types
 ([details](docs/upgrading.md#from-080-to-090)).
 

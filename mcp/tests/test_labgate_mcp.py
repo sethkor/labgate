@@ -484,6 +484,16 @@ class Errors(FakeSSH):
         self.assertIn("refused by the gateway, nothing sent (exit 3)", self.text(r))
         self.assertIn("not on the allowlist", self.text(r))
 
+    def test_failed_jq_exit_5(self):
+        s, out = self.server()
+        os.environ["FAKE_SSH_EXIT"] = "5"
+        os.environ["FAKE_SSH_STDERR"] = "jq: error (at <stdin>:0): Cannot index string\n"
+        r = self.call(s, out, "gw_pve_call", {"method": "GET", "path": "/x", "jq": ".a.b"})
+        self.assertTrue(r["isError"])
+        self.assertIn("gateway exit 5: the call was made, but --jq failed", self.text(r))
+        self.assertIn("don't repeat a write", self.text(r))
+        self.assertIn("Cannot index string", self.text(r))
+
     def test_usage_and_ssh_failure(self):
         s, out = self.server()
         os.environ["FAKE_SSH_EXIT"] = "2"

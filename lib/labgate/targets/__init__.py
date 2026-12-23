@@ -15,7 +15,9 @@ class Target:
     """One target. base, auth and ctx take the env (secrets.env) and return the base URL (or a list of URLs, tried
     in order), the auth headers and the ssl context. probe: check's (method, path). unwrap: the answer's "data".
     Read allowlist (is_read): get_denied, path segments whose GET is a write; read_posts, POST paths (fullmatch
-    regexes, no query string) that are reads; ws_read(msg), the WS read check for a target with a WS method.
+    regexes, no query string) that are reads; read_encoded, GET and HEAD paths (fullmatch regexes, no query string)
+    that are reads although they hold a %, which makes any other path a write; ws_read(msg), the WS read check for a
+    target with a WS method.
     commands: {word: f(word, ts) -> (status, out)} for `labgate-api <target> <word>` (exactly two words); methods:
     {method: f(env, arg) -> (status, out)} for `labgate-api <target> <method> <arg>` (method in any case, not REST).
     allowed(method, path, body): None when a REST call may go, else why not (refused before any credential is read
@@ -48,11 +50,13 @@ class Target:
     target whose allowed gate the default (is_read's rules and writes) doesn't describe}."""
     def __init__(self, base, auth, ctx, probe, unwrap=False, get_denied=(), read_posts=(), ws_read=None,
                  commands=None, methods=None, allowed=None, opt_in=False, owner=None, probe_fn=None, reads=False,
-                 pin=None, needs=None, options=None, precheck=None, writes=None, title="", help=None, words=None):
+                 pin=None, needs=None, options=None, precheck=None, writes=None, title="", help=None, words=None,
+                 read_encoded=()):
         self.base, self.auth, self.ctx, self.probe, self.unwrap, self.pin = base, auth, ctx, probe, unwrap, pin
         self.needs = needs
         self.probe_fn, self.reads = probe_fn, reads
         self.get_denied, self.read_posts, self.ws_read = frozenset(get_denied), tuple(read_posts), ws_read
+        self.read_encoded = tuple(read_encoded)
         self.commands, self.methods = dict(commands or {}), dict(methods or {})
         self.allowed, self.opt_in, self.owner = allowed, opt_in, owner
         self.options, self.precheck, self.words = dict(options or {}), precheck, words

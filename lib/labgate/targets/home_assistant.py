@@ -17,7 +17,8 @@ READ_WS_TYPES = {"get_states", "get_config", "get_services", "get_panels", "rend
                  "repairs/list_issues", "config_entries/get", "config/entity_registry/get", "manifest/list",
                  # reads too (each was seen posted as a write before it was added)
                  "trace/list", "lovelace/config", "lovelace/dashboards/list", "recorder/info",
-                 "config_entries/flow/progress"}
+                 "config_entries/flow/progress",
+                 "backup/info"}   # the list of backups; the other backup/* types write
 
 def hass_url(env, t):
     """t's URL (t a config.Target of this type): targets.<name>.url (never secrets.env's), https only (device_url's
@@ -64,18 +65,28 @@ def hass_ws(base_url, token, msg):
             if len(payload) + n > gateway.MAX_RESPONSE:   # gateway.max_response_mib, as http.rest
                 raise http.ResponseTooLarge(f"the answer is over {gateway.MAX_RESPONSE // (1024 * 1024)} MiB "
                                             "(gateway.max_response_mib); refused unread: narrow the call")
-            payload += recv_exact(n)
+            data, op = recv_exact(n), b1 & 0x0F
+            if op == 0x8:   # close: a 2-byte code, then a reason
+                code = int.from_bytes(data[:2], "big") if len(data) >= 2 else "not given"
+                raise ConnectionError(f"websocket closed by the server (code {code})")
+            if op & 0x8:   # a ping is answered, a pong ignored; either may come between a message's frames
+                if op == 0x9:
+                    send_frame(0xA, data)
+                continue
+            payload += data
             if b1 & 0x80:
                 return json.loads(payload)
 
-    def send(obj):
-        p = json.dumps(obj).encode()
+    def send_frame(op, p):
         mask = os.urandom(4)
         n = len(p)
-        hdr = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else
-                              bytes([0x80 | 126]) + n.to_bytes(2, "big") if n < 65536 else
-                              bytes([0x80 | 127]) + n.to_bytes(8, "big"))
+        hdr = bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else
+                                    bytes([0x80 | 126]) + n.to_bytes(2, "big") if n < 65536 else
+                                    bytes([0x80 | 127]) + n.to_bytes(8, "big"))
         sock.sendall(hdr + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(p)))
+
+    def send(obj):
+        send_frame(0x1, json.dumps(obj).encode())
 
     recv()  # auth_required
     send({"type": "auth", "access_token": token})

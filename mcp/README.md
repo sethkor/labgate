@@ -219,9 +219,9 @@ For an agent that must never write, give its key a role that can't.
   known.
 - **When the client leaves:** closing the adapter's input alone doesn't stop anything, since a script may pipe its
   requests and close; everything asked is answered, then the adapter exits. When its output is closed too, or it gets
-  a `SIGTERM`, it exits at once: running reads are stopped, waiting calls are never sent, and a write that's running isn't
-  killed, but its answer is lost. It can still be cut short, if its request body wasn't all sent yet or the gateway
-  sends output before the end, so read the current state afterwards.
+  a `SIGTERM`, it exits at once: running reads are stopped, waiting calls are never sent, and a write that's running
+  isn't killed, but its answer is lost. It can still be cut short, if its request body wasn't all sent yet or the
+  gateway sends output before the end, so read the current state afterwards.
 
 ## Security notes
 

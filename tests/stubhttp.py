@@ -15,7 +15,9 @@ to the CA, which ssl.create_default_context() reads (-I ignores only PYTHON* var
   reply(msg) sent as one text frame. reply should answer {"id": msg["id"], "type": "result", "success": True,
   "result": …}, which is what hl's hass_ws waits for. A list (or a
   generator, which may never end) is sent as one text frame each. With ws_hold True the connection then stays open,
-  silent, until the client closes it.
+  silent, until the client closes it. ws_left is set once a held connection's client has gone.
+- feed(path, frames): GET path upgrades and sends frames (a list, or a function that makes an iterable), each a text
+  frame, bytes as they are, None a ping; then as ws: held with ws_hold, else closed.
 
 Gateway(tmpdir, yaml_text, secrets, plugins=False): hl installed under tmpdir/gw as install.sh lays it out (hl, lib/,
 labgate.yaml 0644 beside it; dirs 0755, files 0644), HOME tmpdir/home, and secrets (a dict) written to the
@@ -99,7 +101,7 @@ class Stub:
     def __init__(self):
         self.requests, self.routes, self.ws_auth, self.ws_messages = [], [], [], []
         self.ws_control, self.ws_pongs = None, []   # "ping" or "close": sent before the reply; each pong's payload
-        self.ws_hold = False
+        self.ws_hold, self.ws_left, self.feeds = False, threading.Event(), {}
         self._ws_reply = None
         self._dir = None
         self._server = None
@@ -110,6 +112,9 @@ class Stub:
 
     def ws(self, reply):
         self._ws_reply = reply
+
+    def feed(self, path, frames):
+        self.feeds[path] = frames
 
     def _route(self, method, path):
         for m, rx, status, body, headers in reversed(self.routes):
@@ -140,6 +145,10 @@ class Stub:
                 if (self.command == "GET" and path == "/api/websocket" and stub._ws_reply
                         and self.headers.get("Upgrade", "").lower() == "websocket"):
                     return self._websocket()
+                if (self.command == "GET" and path in stub.feeds
+                        and self.headers.get("Upgrade", "").lower() == "websocket"):
+                    self._upgraded()
+                    return self._frames(stub.feeds[path])
                 status, out, headers = stub._route(self.command, path)
                 data = out if isinstance(out, bytes) else b"" if out is None else json.dumps(out).encode()
                 self.send_response(status)
@@ -156,12 +165,25 @@ class Stub:
                 if self.command != "HEAD":
                     self.wfile.write(data)
 
-            def _websocket(self):
+            def _upgraded(self):
                 self.send_response(101)
                 self.send_header("Upgrade", "websocket")
                 self.send_header("Connection", "Upgrade")
                 self.send_header("Sec-WebSocket-Accept", "stub")   # hl checks only the 101
                 self.end_headers()
+
+            def _frames(self, frames):
+                with contextlib.suppress(OSError):   # the client may leave before the last one
+                    for r in frames() if callable(frames) else frames:
+                        self.wfile.write(_ws_frame(b"hi", 0x9) if r is None else _ws_frame(r)); self.wfile.flush()
+                    if stub.ws_hold:
+                        while self.rfile.read(1):   # a pong is read past
+                            pass
+                stub.ws_left.set()
+                self.close_connection = True
+
+            def _websocket(self):
+                self._upgraded()
                 self.wfile.write(_ws_frame({"type": "auth_required"})); self.wfile.flush()
                 auth = _ws_read(self.rfile)
                 stub.ws_auth.append(auth.get("access_token"))
@@ -178,13 +200,7 @@ class Stub:
                     mask, p = self.rfile.read(4), self.rfile.read(b2 & 0x7F)
                     stub.ws_pongs.append((b1 & 0x0F, bytes(c ^ mask[i % 4] for i, c in enumerate(p))))
                 reply = stub._ws_reply(msg)
-                with contextlib.suppress(OSError):   # the client may leave before the last one
-                    for r in [reply] if isinstance(reply, dict) else reply:
-                        self.wfile.write(_ws_frame(r)); self.wfile.flush()
-                if stub.ws_hold:
-                    with contextlib.suppress(OSError):
-                        self.rfile.read(1)
-                self.close_connection = True
+                self._frames([reply] if isinstance(reply, dict) else reply)
 
             do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = _handle
 

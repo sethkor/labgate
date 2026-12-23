@@ -13,6 +13,13 @@ what changed in every version since yours, so you can skip versions. For each on
 It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
 `--config` is never changed: you only get the warnings.
 
+## From 0.9.0 to 0.10.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
+
+- **A rule with `files: raw` refuses a few more JSON content types** in `--upload-type`: `application/x-json`,
+  `text/x-json`, `application/x-ndjson` and `application/ndjson`.
+
 ## From 0.8.0 to 0.9.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml` unless you have a rule with `files: raw`.

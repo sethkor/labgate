@@ -55,13 +55,26 @@ def hass_ws(base_url, token, msg):
     if b" 101 " not in head.split(b"\r\n")[0]:
         sys.exit(f"{gateway.PROG}: websocket upgrade failed: {head[:200]!r}")
 
+    deadline = None   # render_template's, once its wait has begun
+
+    def arm():
+        """Before each read: only what's left until the deadline. Past it none, even of what has already come: frames
+        that never stop would keep the call going for ever."""
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            sock.settimeout(left)
+
     def recv_exact(n):
         nonlocal buf
+        arm()
         while len(buf) < n:
             chunk = sock.recv(65536)
             if not chunk:
                 raise ConnectionError("websocket closed")
             buf += chunk
+            arm()
         out, buf = buf[:n], buf[n:]
         return out
 
@@ -105,17 +118,12 @@ def hass_ws(base_url, token, msg):
     if recv().get("type") != "auth_ok":
         sys.exit(f"{gateway.PROG}: Home Assistant websocket auth failed")
     msg = dict(msg, id=1)
-    render, deadline = msg.get("type") == "render_template", None
+    render = msg.get("type") == "render_template"
     if render:   # without it, a template that fails to render sends no event at all; a caller's own false stands
         msg.setdefault("report_errors", True)
     send(msg)
     while True:
         try:
-            if deadline is not None:   # for all that's left, so that warnings can't keep the call waiting
-                left = deadline - time.monotonic()
-                if left <= 0:   # past it, whatever has already come: frames that never stop would go on for ever
-                    raise TimeoutError
-                sock.settimeout(left)
             r = recv()
         except TimeoutError:
             if deadline is None:

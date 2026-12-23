@@ -128,6 +128,8 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
 - What happened, and when: `GET /history/period/<start>?filter_entity_id=<a>,<b>&minimal_response&no_attributes`, a read.
   - It covers **one day from `<start>`** unless you add `&end_time=<end>`. A search that starts yesterday without it
     misses today, and can wrongly answer "it didn't open".
+  - Each entity's first row is its state at `<start>`, stamped with that time. It isn't a change: a door already open
+    then didn't open then.
   - Answers are in UTC. Convert them to the user's time zone (`GET /config` has `time_zone`) before you answer.
   - Write times plainly in the path (`2026-01-31T00:00:00`, or with `Z` for UTC): a `%` there makes the call a write.
     One without a zone is in Home Assistant's own time zone. After the `?`, write the `+` of an offset as `%2B`.

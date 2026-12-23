@@ -14,8 +14,8 @@ to the CA, which ssl.create_default_context() reads (-I ignores only PYTHON* var
   frame (its access_token kept in ws_auth), auth_ok, one client frame (its JSON kept in ws_messages), then
   reply(msg) sent as one text frame. reply should answer {"id": msg["id"], "type": "result", "success": True,
   "result": …}, which is what hl's hass_ws waits for. A list (or a
-  generator, which may never end) is sent as one text frame each. With ws_hold True the
-  connection then stays open, silent, until the client closes it.
+  generator, which may never end) is sent as one text frame each. With ws_hold True the connection then stays open,
+  silent, until the client closes it.
 
 Gateway(tmpdir, yaml_text, secrets, plugins=False): hl installed under tmpdir/gw as install.sh lays it out (hl, lib/,
 labgate.yaml 0644 beside it; dirs 0755, files 0644), HOME tmpdir/home, and secrets (a dict) written to the

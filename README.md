@@ -210,6 +210,10 @@ What's installed where: [docs/design.md](docs/design.md#whats-installed-where). 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
 you made it). It keeps your config, keys and secrets.
 
+If a script of yours reads labgate's answers, check it when you upgrade from 0.4.0 or older: since 0.5.0 a `--jq`
+filter that fails exits 5 with its error on stderr (it used to exit 0 with the error in the answer), and the line that
+says an answer was cut short is on stderr too, not at the end of the answer.
+
 **Checking a release** (optional): its tarball's provenance attestation, pinned to the release workflow on `main`
 (why the pins matter, and checking the signed tag: [docs/verify-release.md](docs/verify-release.md)). For the guided
 installer, put `labgate-install.sh` in place of the tarball's name as the file to check; the bundle is the same.

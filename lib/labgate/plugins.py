@@ -39,9 +39,9 @@ CORE_OPTIONS = {"--jq", "--max", "--raw", "--binary", "--help", "--slack-flush",
 CORE_KINDS = frozenset({"admin", "refused", "write"})   # the core's own group kinds, which timer_posts may name
 SECRET_KEY = re.compile(r"[A-Z][A-Z0-9_]{0,63}")        # a secrets.env key, or a prefix of some when it ends in _
 # A plugin's SECRET_KEYS line: any that sets the name, then the one form it may have (a tuple or list, over lines too)
-SECRET_LINE = re.compile(r"^SECRET_KEYS[ \t]*[^\w\s=:]{0,2}[=:](?!=)", re.M)
+SECRET_LINE = re.compile(r"^SECRET_KEYS[ \t]*[^\w\s=:]{0,2}[=:](?!=)", re.MULTILINE)
 SECRET_LIST = re.compile(r"^SECRET_KEYS[ \t]*=[ \t]*(\((?:[^()#]|#[^\n]*\n)*\)|\[(?:[^\[\]#]|#[^\n]*\n)*\])[ \t]*(?:#.*)?\r?$",
-                         re.M)
+                         re.MULTILINE)
 # What such a line and the lines that go on from it say, and the names in quotes there (declared_secrets)
 SECRET_TEXT = re.compile(r"[^\n]*(?:\n(?:[ \t)\]}#\r][^\n]*)?(?=\n|\Z))*")
 SECRET_QUOTED = re.compile(r"""["']([A-Z][A-Z0-9_]{0,63})["']""")

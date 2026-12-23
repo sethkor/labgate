@@ -446,6 +446,9 @@ install_webhook() {
 # code_version FILE: the X.Y.Z in a lib/labgate/__init__.py, or nothing.
 code_version() { sed -n 's/^__version__ = "\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' "$1"; }
 
+# say_lines < text: each line of it, said.
+say_lines() { local line; while IFS= read -r line; do say "$line"; done; }
+
 # upgrade_config: replacing another version and keeping its labgate.yaml, take that file through each later version's
 # step with tools/upgrade-config.py (docs/upgrading.md): lines that would start to matter are commented out, so the
 # gateway goes on allowing what it allowed, and other changes are only told. It only prepares a copy, which becomes this
@@ -454,22 +457,26 @@ code_version() { sed -n 's/^__version__ = "\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' "
 # The same version again: nothing to do, nothing said.
 UPGRADED="" OLD_KEPT=""
 upgrade_config() {
-  local conf=$INSTALL_DIR/labgate.yaml was=$INSTALL_DIR/lib/labgate/__init__.py old new said line
+  local conf=$INSTALL_DIR/labgate.yaml was=$INSTALL_DIR/lib/labgate/__init__.py old new said
   [[ $SKIP_CODE == 0 && -f $conf && -f $was ]] || return 0
   old=$(code_version "$was") new=$(code_version "$SRC/lib/labgate/__init__.py")
-  [[ -n $old && -n $new && $old != "$new" ]] || return 0
+  if [[ -z $old ]]; then   # not a release's version: no step runs, so an old line could take effect; at least say so
+    say "warning: can't tell which version this replaces, so ${CONFIG:-$conf} isn't checked for lines that changed (docs/upgrading.md)"
+    return 0
+  fi
+  [[ -n $new && $old != "$new" ]] || return 0
   python3 -c 'import yaml' 2>/dev/null || return 0   # a dry run on a bare machine: conf_paths says so and stops
   if [[ -n $CONFIG ]]; then
     # a file it can't use is conf_paths's to refuse, with the reason
     if said=$(HOME=$HOME_DIR python3 -I "$SRC/tools/upgrade-config.py" --from "$old" --given "$CONFIG" 2>&1) &&
        [[ -n $said ]]; then
-      while IFS= read -r line; do say "$line"; done <<<"$said"
+      say_lines <<<"$said"
     fi
     return 0
   fi
   UPGRADED=$(mktemp)
   trap 'rm -f "$UPGRADED"' EXIT
-  HOME=$HOME_DIR python3 -I "$SRC/tools/upgrade-config.py" --from "$old" "$conf" > "$UPGRADED" ||
+  HOME=$HOME_DIR python3 -I "$SRC/tools/upgrade-config.py" --from "$old" "$conf" 2>&1 > "$UPGRADED" | say_lines ||
     die "$conf needs a change by hand before this upgrade (above): nothing changed"
   if cmp -s "$conf" "$UPGRADED"; then rm -f "$UPGRADED"; UPGRADED=""; return 0; fi
   CONFIG=$UPGRADED OLD_KEPT=$conf.before-$new

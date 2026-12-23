@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Takes a labgate.yaml through what changed since an older labgate, one step per version that needs one, oldest first.
+"""Takes a labgate.yaml through what changed since an older labgate, one step per version that needs one.
 A step runs only if the version being replaced is older than the step's, and the new one isn't. It does one of two:
 
 - convert: comments out lines that would start to matter, so the gateway goes on allowing what it allowed. A step only
   says which lines; commenting out is all that can be done to them, so choose lines that can only take permissions away;
 - tell: changes nothing, and names the targets a change affects.
+
+The convert steps run first, oldest first, then the tell steps.
 
     python3 tools/upgrade-config.py --from 0.6.0 /etc/labgate/labgate.yaml > labgate-new.yaml
 
@@ -141,15 +143,12 @@ def comment_out(text, path, ver, find):
 
 
 def upgrade(text, path, old, new, given=False):
-    """(the new text, [what to say]) after each step that's due. given: the text stays as it is, and what a convert step
-    would have commented out is a warning. ByHandError or config.ConfigError when there's no usable result."""
-    said = []
-    for ver, kind, step in STEPS:
-        if not old < version(ver) <= new:
-            continue
-        if kind == "tell":   # on what the steps before left: a target they made read-only isn't named
-            said += [f"note: {s} (docs/upgrading.md)" for s in step(config.parse(text, path, later=True).targets)]
-        elif given:
+    """(the new text, [what to say]) after the steps that are due: every convert first, so the new version's loader only
+    sees the finished file, then every tell. given: the text stays as it is, and what a convert step would have
+    commented out is a warning. ByHandError or config.ConfigError when there's no usable result."""
+    due, said = [s for s in STEPS if old < version(s[0]) <= new], []
+    for ver, _, step in (s for s in due if s[1] == "convert"):
+        if given:
             try:
                 found = comment_out(text, path, ver, step)[1]
             except ByHandError as e:
@@ -158,15 +157,17 @@ def upgrade(text, path, old, new, given=False):
         else:
             text, found = comment_out(text, path, ver, step)
             said += [f"commented out, {f}" for f in found]
-    if not given:
-        config.parse(text, path, later=True)   # the new version's own loader
+    targets = config.parse(text, path, later=True).targets   # the new version's own loader
+    for _, _, step in (s for s in due if s[1] == "tell"):   # a target a convert step made read-only isn't named
+        said += [f"note: {s} (docs/upgrading.md)" for s in step(targets)]
     return text, said
 
 
 def main(argv):
     ap = argparse.ArgumentParser(prog=argv[0], description="Prepares an older labgate.yaml for this version.")
     ap.add_argument("--from", dest="old", type=version, required=True, metavar="X.Y.Z", help="the version you had")
-    ap.add_argument("--to", dest="new", type=version, default=__version__, metavar="X.Y.Z", help="default: this release")
+    ap.add_argument("--to", dest="new", type=version, default=__version__, metavar="X.Y.Z",
+                    help="default: this release")
     ap.add_argument("--given", action="store_true", help="only warn; print no file")
     ap.add_argument("file", metavar="labgate.yaml")
     args = ap.parse_args(argv[1:])

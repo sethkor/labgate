@@ -340,10 +340,11 @@ upgrade() {  # upgrade <installed version> <labgate.yaml text> [<--config file>]
   printf '__version__ = "%s"\n' "$1" > "$INSTALL_DIR/lib/labgate/__init__.py"
   printf '%s\n' "$2" > "$INSTALL_DIR/labgate.yaml"; cp "$INSTALL_DIR/labgate.yaml" "$t/was"
   put() { cat > "$3"; }
+  [[ -z ${EARLIER:-} ]] || echo earlier > "$INSTALL_DIR/labgate.yaml.before-0.7.0"
   upgrade_config
   save_upgraded
 }
-hook=$'targets:\n  home-assistant:\n    url: https://ha.home.arpa\n    writes:\n      rules:\n        - POST /webhook/{id}'
+hook=$'targets:\n  home-assistant:\n    url: https://ha.home.arpa\n    writes:\n      rules:\n        - POST /webhook/porch'
 same() { cmp -s "$t/was" "$t/inst/labgate.yaml" && ! compgen -G "$t/inst/labgate.yaml.before-*" > "$t/kept"; }
 converted() { cmp -s "$t/was" "$t/inst/labgate.yaml.before-$NEW" && grep -q '# 0.7.0: ' "$t/inst/labgate.yaml"; }
 if python3 -c 'import yaml' 2>/dev/null; then
@@ -382,6 +383,16 @@ if python3 -c 'import yaml' 2>/dev/null; then
   check ok "upgrade_config: 0.7.0 to 0.8.0" upgrade 0.7.0 "$open"
   verdict "upgrade_config: 0.7.0 to 0.8.0: tells" tells
   verdict "upgrade_config: 0.7.0 to 0.8.0: changes nothing" same
+  printf 'targets:\n  proxmox-ve:\n    url: https://pve.home.arpa\n    writes: open\n' > "$t/open.yaml"
+  check ok "upgrade_config: 0.7.0 to 0.8.0, --config" upgrade 0.7.0 "$hook" "$t/open.yaml"
+  verdict "upgrade_config: 0.7.0 to 0.8.0, --config: tells too" tells
+  EARLIER=1
+  check ok "upgrade_config: an earlier upgrade's old file is there" upgrade 0.6.0 "$hook"
+  verdict "upgrade_config: an earlier upgrade's old file is kept" grep -qx earlier "$t/inst/labgate.yaml.before-0.7.0"
+  verdict "upgrade_config: and this one's beside it" converted
+  EARLIER=""
+  check ok "upgrade_config: a version it can't read" upgrade 0.6.0-rc1 "$hook"
+  verdict "upgrade_config: a version it can't read: warns" grep -q "warning: can't tell which version" "$t/out"
   check ok "upgrade_config: 0.8.0 again" upgrade 0.8.0 "$open"
   verdict_not "upgrade_config: 0.8.0 again: says nothing" grep -q . "$t/out"
   verdict "upgrade_config: 0.8.0 again: changes nothing" same

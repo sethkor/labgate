@@ -87,6 +87,47 @@ with stubhttp.Stub() as h:
     check("hass ws: audited as hass, only the message type", any("method=WS" in l and "path=type:get_states" in l
           for l in audit_lines(log, "hass")), log)
 
+    # render_template: an empty result first, the text in an event after it
+    def render(*frames, **msg):
+        """hass ws render_template, answered with an accepting result and then frames (each a dict, id 1 if not given)."""
+        h.ws_messages.clear()
+        h.ws(lambda m: [{"id": 1, **f} for f in ({"type": "result", "success": True, "result": None},) + frames])
+        return gw.run("hass", "ws", json.dumps({"type": "render_template", "template": "{{ 1+1 }}", **msg}),
+                      env=bundle(h), stub=h)
+
+    def event(**e):
+        return {"type": "event", "event": e}
+
+    TEXT = event(result=2, listeners={"all": False})
+    rc, out, err, _ = render(TEXT)
+    check("hass ws render_template: the event's text, not the empty result", rc == 0 and answer(out) == 2, (rc, out, err))
+    check("... and it asks for a failing template's reason", h.ws_messages[0].get("report_errors") is True, h.ws_messages)
+    rc, out, err, _ = render(TEXT, report_errors=False)
+    check("... unless the caller says not to", rc == 0 and h.ws_messages[0].get("report_errors") is False, h.ws_messages)
+    rc, out, err, _ = render(dict(event(result="another's"), id=7), event(error="'x' is undefined", level="WARNING"), TEXT)
+    check("... another id's event and a warning are passed over", rc == 0 and answer(out) == 2, (rc, out, err))
+    rc, out, err, _ = render(event(result=None))
+    check("... a template that renders to nothing is an answer", rc == 0 and answer(out) is None, (rc, out, err))
+    rc, out, err, log = render(event(error="ZeroDivisionError: division by zero", level="ERROR"))
+    check("... an error event fails the call and says why", rc == 1 and "HTTP 400" in err and answer(out) ==
+          {"code": "template_error", "message": "ZeroDivisionError: division by zero"} and "status=400" in log,
+          (rc, out, err, log))
+    h.ws(lambda m: {"id": 1, "type": "result", "success": False, "error": {"code": "template_error", "message": "no"}})
+    rc, out, err, _ = gw.run("hass", "ws", '{"type":"render_template","template":"{{"}', env=bundle(h), stub=h)
+    check("... so does a failed result", rc == 1 and "HTTP 400" in err and answer(out).get("message") == "no", (rc, out, err))
+    src = os.path.join(gw.dir, "lib", "labgate", "targets", "home_assistant.py")
+    with open(src) as f:
+        text = f.read()
+    check("(the wait to shorten is there)", "\nRENDER_WAIT = 30 " in text)
+    with open(src, "w") as f:   # this gateway's own copy
+        f.write(text.replace("\nRENDER_WAIT = 30 ", "\nRENDER_WAIT = 1 "))
+    h.ws_hold = True
+    rc, out, err, log = render()
+    check("... no event at all: an error once the wait is over, not an empty answer", rc == 1 and out == ""
+          and "no rendered text came within 1 s" in err and "Traceback" not in err and "status=error:TimeoutError" in log,
+          (rc, out, err, log))
+    h.ws_hold = False
+
 # --- proxmox-ve: a list of nodes, the dead first one skipped; PVEAPIToken from the two slots; data unwrapped --------
 with stubhttp.Stub() as p:
     p.answer("GET", r"/api2/json/version", body={"data": {"version": "9.1", "release": "9.1"}})

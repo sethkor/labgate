@@ -13,7 +13,8 @@ to the CA, which ssl.create_default_context() reads (-I ignores only PYTHON* var
 - ws(reply): GET /api/websocket upgrades and speaks Home Assistant's protocol once: auth_required, the client's auth
   frame (its access_token kept in ws_auth), auth_ok, one client frame (its JSON kept in ws_messages), then
   reply(msg) sent as one text frame. reply should answer {"id": msg["id"], "type": "result", "success": True,
-  "result": …}, which is what hl's hass_ws waits for.
+  "result": …}, which is what hl's hass_ws waits for. A list is sent as one text frame each. With ws_hold True the
+  connection then stays open, silent, until the client closes it.
 
 Gateway(tmpdir, yaml_text, secrets, plugins=False): hl installed under tmpdir/gw as install.sh lays it out (hl, lib/,
 labgate.yaml 0644 beside it; dirs 0755, files 0644), HOME tmpdir/home, and secrets (a dict) written to the
@@ -32,6 +33,7 @@ logged unreported: a write's start line carries reason=unnotified and the write 
 reads under <install dir> (instance, targets, secret-refs, setkey-keys) and /run/labgate aren't on a test slot,
 so: no instance (id -), every listed target with a url enabled, no boot fetch.
 """
+import contextlib
 import hashlib
 import http.server
 import json
@@ -96,6 +98,7 @@ class Stub:
     def __init__(self):
         self.requests, self.routes, self.ws_auth, self.ws_messages = [], [], [], []
         self.ws_control, self.ws_pongs = None, []   # "ping" or "close": sent before the reply; each pong's payload
+        self.ws_hold = False
         self._ws_reply = None
         self._dir = None
         self._server = None
@@ -173,7 +176,12 @@ class Stub:
                     b1, b2 = self.rfile.read(2)   # masked, under 126 bytes
                     mask, p = self.rfile.read(4), self.rfile.read(b2 & 0x7F)
                     stub.ws_pongs.append((b1 & 0x0F, bytes(c ^ mask[i % 4] for i, c in enumerate(p))))
-                self.wfile.write(_ws_frame(stub._ws_reply(msg))); self.wfile.flush()
+                reply = stub._ws_reply(msg)
+                for r in reply if isinstance(reply, list) else [reply]:
+                    self.wfile.write(_ws_frame(r)); self.wfile.flush()
+                if stub.ws_hold:
+                    with contextlib.suppress(OSError):
+                        self.rfile.read(1)
                 self.close_connection = True
 
             do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = _handle

@@ -25,7 +25,7 @@ flowchart LR
   first label of its host name, or `labgate` when that isn't 2 to 16 letters and digits starting with a
   letter), as `help --json` reports it. It isn't the SSH alias you pass to `--host`. The target part is the target's
   name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
-  Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_fetch_write`, 12): some clients and model
+  Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_listen_write`, 13): some clients and model
   APIs cap a tool name at 64 characters including the client's prefix, which is 29 for this plugin in Claude Code
   (`mcp__plugin_labgate_labgate__`). The adapter warns on stderr about any name over 35, and still offers it.
 - **Reads and writes are separate tools.** A REST `call` becomes `<gw>_<target>_call` (only what the gateway

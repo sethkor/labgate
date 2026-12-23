@@ -22,8 +22,11 @@ rule with `files: raw`.
   `x-ndjson`, each under both `application/` and `text/`. `install.sh` names the targets with such a rule. If your
   agent sends one of these types, what to do instead is the same as [from 0.8.0](#from-080-to-090).
 - **`check`'s line about `writes: open`** now says that file uploads are included, if a script reads it.
+- **New, and off: [listening to a device's events](design.md#listen-a-devices-events-for-a-while).** Set
+  `gateway.max_listeners` to turn it on.
 
-**Going back to 0.9.0:** there's nothing to take out of `labgate.yaml` first.
+**Going back to 0.9.0:** first take out `max_listeners`, `max_listen_seconds` and `max_listen_events`, if you used them.
+An older version refuses every call when it finds a line it doesn't know.
 
 ## From 0.8.0 to 0.9.0
 

@@ -126,6 +126,11 @@ def listen_open(env, t, msg, deadline):
         raise listen.NotOpened(401, str(e)) from None
     except websocket.NotUpgraded as e:
         raise listen.not_opened(e) from None
+    except OSError as e:
+        bad = http.not_verified(hass_url(env, t), http.VERIFIED, e)
+        if bad:
+            raise http.CertNotVerified(bad) from None
+        raise
     try:
         ws.send(dict(msg, id=1))
         while True:

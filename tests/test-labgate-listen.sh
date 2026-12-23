@@ -172,6 +172,9 @@ with stubhttp.Stub() as stub:
     check("hass: no WebSocket at all: the status it gave", rc == 1 and "HTTP 502" in err
           and "didn't open the feed" in str(out) and ended(log).get("status") == "502", (rc, out, err, log))
     stub.ws(reply)
+    rc, out, err, log = listen(gw, "hass", DOOR, env={"SSL_CERT_FILE": os.devnull})
+    check("hass: a certificate that doesn't verify: said, with the host", rc == 1 and "certificate doesn't verify" in err
+          and "127.0.0.1" in err and ended(log).get("status") == "error:CertNotVerified", (rc, out, err, log))
     TRIGGER = {"type": "subscribe_trigger", "trigger": {"platform": "state", "entity_id": "x.y"}, "events": 1}
     ALL = {"type": "subscribe_events"}
     WRITES = (ALL, dict(ALL, event_type="*"), dict(ALL, event_type="call_service"),

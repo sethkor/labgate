@@ -79,6 +79,15 @@ class ScanSiteData(unittest.TestCase):
         for t in ("xo" + "xb-" + "1" * 12, "github" + "_pat_" + "B" * 30, "op" + "s_" + "eyJ" + "C" * 30):
             self.assertHit(f"{t}\n", "token" if "pat" not in t else "github-pat")
 
+    def test_1password_token_starts_a_word(self):
+        tok = "op" + "s_" + "eyJ" + "C" * 30
+        for before in ("", " ", "=", '"', "'", ":", "/", "-"):
+            with self.subTest(before=before):
+                self.assertHit(f"x{before}{tok}\n" if before else f"{tok}\n", "1password-token")
+        for name in ("test_a_cancel_stop" + "s_the_call_on_its_own_gateway", "the_" + "ops_" + "e" * 30):
+            with self.subTest(name=name):
+                self.assertClean(f"def {name}(self):\n")
+
     def test_site_denylist(self):
         with tempfile.NamedTemporaryFile("w", suffix=".deny", delete=False) as f:
             f.write("# comment\n" + r"\bgw-" + "lab" + r"\b" + "\n")

@@ -40,7 +40,8 @@ PATTERNS = [
     ("slack-webhook", re.compile(r"hooks\.slack\.com/services/T[0-9A-Z]{6,}/B[0-9A-Z]{6,}/[0-9A-Za-z]{16,}"), True),
     ("github-token", re.compile(r"gh[pousr]_[0-9A-Za-z]{30,}"), True),
     ("github-pat", re.compile(r"github_pat_[0-9A-Za-z_]{20,}"), True),
-    ("1password-token", re.compile(r"ops_[0-9A-Za-z_-]{20,}"), True),
+    # A token starts a word: not "ops_" inside a name (a test called ..._stops_the_call_...)
+    ("1password-token", re.compile(r"(?<![0-9A-Za-z_])ops_[0-9A-Za-z_-]{20,}"), True),
     ("aws-access-key", re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}"), True),
     ("proxmox-token", re.compile(r"[\w.-]+@[\w.-]+![\w.-]+=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
      True),

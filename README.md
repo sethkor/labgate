@@ -92,6 +92,20 @@ claude plugin install labgate@labgate --config gateway_host=gw
 
 Updates, pinning a release, permissions, Claude Desktop and other clients: [mcp/README.md](mcp/README.md).
 
+### MCP or SSH?
+
+Both make the same calls with the same key, and the gateway checks them the same way, so this is about convenience and
+your client's permissions, not about what the gateway allows.
+
+| Use | When |
+|---|---|
+| MCP | Your client has no shell (Claude Desktop), or you want it to allow reads and ask you before each write. A good default for single calls |
+| SSH | Scripts, pipes and loops, sending one call's answer to another program, or an agent or machine without the MCP server set up |
+
+An agent that has both can use both: MCP for most calls, and `ssh gw …` when it needs a pipeline or the MCP server
+isn't answering. If you rely on your client to ask before each write, make its rules for `ssh gw …` just as strict:
+over SSH, reads and writes are the same command to it.
+
 ## Install
 
 On Proxmox VE, the guided installer, `labgate-install.sh`, does it all: it makes a small Debian container on a node,

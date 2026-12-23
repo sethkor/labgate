@@ -182,6 +182,16 @@ class Steps(Case):
                 else:
                     self.assertNotIn(said, err)
 
+    def test_files_from_0_11_name_open_writes_and_skip_a_target_that_is_off(self):
+        text = ("targets:\n  unifi-network:\n    url: https://unifi.home.arpa\n    writes: open\n"
+                "  net-b:\n    type: unifi-network\n    url: https://unifi.home.arpa\n"
+                "  net-c:\n    type: unifi-network\n    url: https://unifi.home.arpa\n    writes: open\n    downloads: none\n"
+                "  home-assistant:\n    writes: open\n")
+        rc, out, err = self.run_on(text, "0.10.0", "0.11.0")
+        self.assertEqual((rc, out), (0, text), err)
+        self.assertIn("turns it off): unifi-network, net-b (docs/upgrading.md)\n", err)
+        self.assertIn("the console's backup file, which holds its secrets: unifi-network (docs/upgrading.md)\n", err)
+
     def test_bad_versions_are_usage(self):
         for old in ("0.6", "x", "0.6.0-rc1", ""):
             with self.subTest(old=old):

@@ -263,7 +263,9 @@ class Rule:
             return ("the rule takes a form's file (--form-file), not a raw body" if body.raw else
                     "the rule takes a file as the whole body (--upload), not a form")
         if body.raw:
-            return None
+            ctype = body.files[0].ctype
+            return (f"the rule takes a file, and --upload-type {ctype} is for parameters, which it can't check"
+                    if re.fullmatch(uploads.PARAMS, ctype) else None)
         named = {f.field: f.name for f in body.files}
         extra = sorted(set(named) - self.files)
         if extra:

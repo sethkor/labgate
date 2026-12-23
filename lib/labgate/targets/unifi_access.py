@@ -7,7 +7,7 @@ call. Every import at the top: install.sh swaps lib/ under running calls.
 from urllib.parse import urlparse
 
 from labgate import help as helpdoc   # not the builtin help
-from labgate import http, policy, targets
+from labgate import http, listen, policy, targets
 from labgate.targets import Target
 
 # UniFi Access's developer API is its own server on the console's port 12445, with a certificate Access makes itself
@@ -54,6 +54,19 @@ def access_doc(w, role):
                      + [{"methods": ["POST"], "path": p} for p in ACCESS_READ_POSTS],
             "writes": helpdoc.writes_doc(w, role)}
 
+# Its one feed (section 11.1 of Ubiquiti's reference; the token needs view:device). It only sends, so listening is
+# always a read
+FEED = "/devices/notifications"
+
+
+def feed_problem(msg):
+    return f"besides {', '.join(listen.OPTIONS)} it takes nothing" if msg else None
+
+
+LISTEN = {"description": "Access's notifications (doorbell calls, remote unlocks) for a while: up to seconds (default "
+                         "30) or events, whichever is first",
+          "message": "seconds, events and match, or {}"}
+
 TYPE = "unifi-access"
 
 
@@ -65,10 +78,22 @@ def make(t):
     once its token is in secrets.env (needs)."""
     key = t.key("token")
     w = targets.writes_for(t, PRESETS)
+
+    def base(env):
+        return access_url(env, t) + "/api/v1/developer"
+
+    def auth(env):
+        return {"Authorization": f"Bearer {env.get(key, '')}"}
+
+    def ctx(env):
+        return http.pinned_tls(t.cert_sha256, t.name, urlparse(access_url(env, t)).port or 443)
     return Target(
-        base=lambda env: access_url(env, t) + "/api/v1/developer",
-        auth=lambda env: {"Authorization": f"Bearer {env.get(key, '')}"},
-        ctx=lambda env: http.pinned_tls(t.cert_sha256, t.name, urlparse(access_url(env, t)).port or 443),
+        base=base,
+        auth=auth,
+        ctx=ctx,
+        listen=listen.Listen(target=t.name, problem=feed_problem, read=lambda msg: True, label=lambda msg: FEED,
+                             open=lambda env, msg, deadline: listen.feed(base(env) + FEED, auth(env), ctx(env),
+                                                                         deadline), doc=LISTEN),
         probe=("GET", "/doors"),
         read_posts=ACCESS_READ_POSTS,
         allowed=access_allowed,

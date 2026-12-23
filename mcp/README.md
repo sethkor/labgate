@@ -216,8 +216,8 @@ loads.
   for the rest.
 - **Limits and order are for each gateway** ([below](#several-calls-at-once)): four calls at once on each, and writes
   to different gateways don't wait for each other. `labgate_refresh_tools` doesn't wait for a free place, so that calls
-  stuck on one gateway can't hold it up: while it runs, a busy gateway can have a fifth connection. If a write on one must come after a write on another, wait for the
-  first one's answer before you send the second.
+  stuck on one gateway can't hold it up: while it runs, a busy gateway can have a fifth connection. If a write on one
+  must come after a write on another, wait for the first one's answer before you send the second.
 
 ## Read-only
 

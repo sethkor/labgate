@@ -114,7 +114,7 @@ command the agent can, including `ssh` with the agent key.
 
 | Can | Can't |
 |---|---|
-| Make any read on an enabled target, quietly (it shows in the journal only), including data the device holds that is itself secret: Wi-Fi passphrases in a network controller's settings, passwords in a VM's cloud-init, Home Assistant configuration | Read a device credential, the secrets file, the webhook or the journal |
+| Make any read on an enabled target, quietly (it shows in the journal only), including data the device holds that is itself secret: Wi-Fi passphrases in a network controller's settings, passwords in a VM's cloud-init, Home Assistant configuration, the addresses of a camera's live video. Where `downloads:` allows them, pictures and files too | Read a device credential, the secrets file, the webhook or the journal |
 | Make the writes each target's `writes:` allows. With the Slack notifier, each is posted before it is sent (but see bursts, the next row) | Make a write `writes:` doesn't allow: it is refused before anything is sent, and the refusal posts |
 | Make a short burst of writes: at most `gateway.max_writes_per_window` (default 30) from its key's role and address in 5 minutes from the first. The first write of each 5-minute window posts at once; the rest go through and are listed in one summary posted when the window ends, each distinct `who: target method path` (up to 20; any more are counted). The window is shared by every caller, so a harmless write just before (anyone's) takes the one immediate post | Get a shell, a port forward or an agent forward (`@file` bodies are refused, and a `--jq` filter can't load a module, read a file or see the environment) |
 | | Make more writes than its budget: past it a write is refused `write-budget` before anything is sent (posted to the alerts channel, exit 3) until 5 minutes after its first write |
@@ -283,6 +283,18 @@ credentials. The second is up to the agent platform, not the gateway.
 - **Device answers are capped, not streamed.** An answer over `gateway.max_response_mib` (default 32, 1 to 999) is
   refused unread past that size (`ResponseTooLarge`), Home Assistant's WebSocket (`hass ws`) included. The request
   was sent, so a write it carried still happened. An answer under the cap is read whole before `--jq` and `--max`.
+  A file asked for with `--binary` is the exception: it's streamed, up to `gateway.max_download_mib`.
+- **`downloads:` hands over files, and nobody is told.** It's off unless you set it. What it allows goes to whoever
+  holds the agent's key, or controls the agent, and a download that counts as a read is in the journal only (its path,
+  size and type), never posted. Think about what the files hold:
+  - **Camera pictures show people's homes**, and who is there.
+  - **Files from a guest's backup can hold anything the guest had**, passwords and keys included.
+  - **A UniFi Network backup file holds the console's secrets.** It needs a `writes:` rule as well, but with both lines
+    set to `open` nothing stops it.
+  - **A UniFi Access visitor's QR code opens doors.** It's a working credential, not a picture of one.
+
+  Prefer rules that name one camera or one path to `downloads: open`. The file then goes to the agent's machine and,
+  if the agent looks at it, to its model provider.
 - **No rate limits on reads.** Apart from the write budget, nothing limits how many calls a key makes. A busy or
   hostile agent can load the gateway. It can't use up a secrets manager's request budget: calls read the boot
   fetch's copy, never the manager.

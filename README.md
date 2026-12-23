@@ -53,6 +53,7 @@ and makes it. labgate has no list of supported API calls: it can pass on almost 
 things decide what works for you:
 
 - **Your `writes:` lines** in `labgate.yaml`: which changes the agent may make. Without them it can only look.
+- **Your `downloads:` lines** there: which pictures and other files the agent may fetch. Without them, none.
 - **The key you gave labgate:** a device refuses what its key has no permission for.
 - **The kind of call:** a few kinds aren't built yet ([below](#what-it-cant-do-yet)).
 
@@ -97,6 +98,16 @@ one](docs/design.md#writes-the-write-allowlist)) and a key with the permission:
 - Home Assistant: *"Create an automation that turns off the garage light if it's been on for 30 minutes."* ([how](#example-create-an-automation))
 - Proxmox VE: *"Restart the test container."*
 - Proxmox Backup Server: *"Start a verify job on the main datastore."*
+
+**These fetch a picture or a file,** so each needs a `downloads:` line that allows it ([how to write
+one](docs/design.md#downloads-which-files-may-be-returned), and [what to think about
+first](docs/threat-model.md#residual-risks)) and a key with the permission:
+
+- UniFi Protect: *"Show me the driveway camera."* ([how](docs/devices.md#8-pictures-from-a-camera))
+- Home Assistant: *"Is there a parcel at the front door? Look at the camera."*
+  ([how](docs/devices.md#8-pictures-from-a-camera-1))
+- Proxmox VE: *"Get this file out of last night's backup of the web server."*
+  ([how](docs/devices.md#8-files-from-a-backup))
 
 If something is refused, ask the agent why: labgate's answer says whether it was the gateway or the device.
 
@@ -181,7 +192,6 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 
 | You might ask | What happens today | Plan |
 |---|---|---|
-| *"Show me the driveway camera"* (UniFi Protect or Home Assistant), *"Get this file out of last night's backup"* (Proxmox), or any other picture, video or file | Unless the file is plain text, the answer fails with a `UnicodeDecodeError`, or with `ResponseTooLarge` if it's over 32 MiB. Downloading a UniFi Network backup counts as a write, so without `writes:` it's refused | [Downloads](https://github.com/sethkor/labgate/issues/105) |
 | *"Unlock the front door"*, or any other change in UniFi Access | Refused, and not sent | [Access writes](https://github.com/sethkor/labgate/issues/106) |
 | *"Upload this ISO from my computer to Proxmox"*, or to send any other file | Not possible: labgate only sends JSON. Proxmox VE can fetch the file itself from a web address, which works today with a `writes:` line | [Uploads](https://github.com/sethkor/labgate/issues/107) |
 | *"Tell me the moment someone rings the doorbell"* or *"when the washing machine stops"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works where the device keeps a history: UniFi Access and Home Assistant do | [Live events](https://github.com/sethkor/labgate/issues/108) |
@@ -189,7 +199,7 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 
 Four limits that are easy to trip over:
 
-- **Slow calls:** labgate stops waiting for a device after 30 seconds (taking a UniFi Network backup gets longer). A
+- **Slow calls:** labgate stops waiting for a device after 30 seconds (a UniFi Network backup or a file gets longer). A
   change may still have been made, so have the agent check before it tries again.
 - **A `%` in a path:** even a call that only looks counts as a write if its path has a `%` in it, such as a Home
   Assistant history call with an encoded time (`T00%3A00`). Plain characters work (`T00:00`), and a `%` after the `?`

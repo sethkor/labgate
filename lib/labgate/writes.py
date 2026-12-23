@@ -16,6 +16,9 @@ note}. Reads never come here (policy.is_read decides them); admin isn't limited 
   be there and whose value (a string, number or true/false, as JSON writes it) fully matches.
 - roles: the roles a rule allows (absent: the gateway's caller role).
 
+downloads: (which files --binary may return) is here too: absent, open, or rules: of the same shape, with query: (the
+query parameters a call may have) in place of body: and values: (DownloadRule, Downloads).
+
 Stdlib only, nothing from labgate: config.py parses with it, the target modules resolve with it. Every import at the
 top (install.sh swaps lib/ under running calls).
 """
@@ -39,6 +42,7 @@ UNKNOWN_BODY = object()
 _MATCH_BANNED = ("inline flags (?…)", "anchors inside it (^, $, \\A, \\Z, \\z, \\b, \\B)",
                  "backreferences, named groups or conditionals", "lookarounds ((?=, (?!, (?<=, (?<!)")
 WS_KEYS = {"type", "values", "roles", "note"}
+DOWNLOAD_KEYS = {"method", "path", "match", "query", "roles", "note"}
 
 
 class RuleError(ValueError):
@@ -237,6 +241,29 @@ class Rule:
         return _values_refusal(body, self.values)
 
 
+class DownloadRule(Rule):
+    """One downloads: rule: a Rule's method, path, match, roles and note, and query, the query parameters a call may have
+    (names, as they're sent; absent: no query string). It never looks at a body: whether a POST may be sent at all is
+    the read allowlist's and writes:'s to say, before this."""
+
+    def __init__(self, method, path, match=None, query=None, roles=None, note=None, line=None, where="rule"):
+        super().__init__(method, path, match=match, roles=roles, note=note, line=line, where=where)
+        if method == "HEAD":
+            raise RuleError(f"{where}: a HEAD's answer has no file to download", line)
+        if query is not None and (not isinstance(query, list) or
+                                  not all(isinstance(k, str) and KEY.fullmatch(k) for k in query)):
+            raise RuleError(f"{where}.query: a list of the query parameters a call may have", line)
+        self.query = frozenset(query or ())
+
+    def download_refusal(self, method, segs, names, role):
+        """None when this rule allows the download (names: the call's query parameters), else why not."""
+        why = self.refusal(method, segs, UNKNOWN_BODY, role)
+        if why:
+            return why
+        extra = sorted(set(names) - self.query)
+        return f"query parameter {extra[0][:40]} isn't one the rule allows (query:)" if extra else None
+
+
 class WsRule:
     """One WebSocket rule (home-assistant): type, values {key: pattern} (every other key of the message goes as it is),
     roles, note, line."""
@@ -276,6 +303,23 @@ def rule(spec, line=None, where="rule"):
     if "method" not in spec or "path" not in spec:
         raise RuleError(f"{where}: the full form needs method: and path:", line)
     return Rule(line=line, where=where, **spec)
+
+
+def download_rule(spec, line=None, where="rule"):
+    """A DownloadRule from a one-line string ("GET /path/{name}") or a full-form dict."""
+    if isinstance(spec, str):
+        parts = spec.split()
+        if len(parts) != 2:
+            raise RuleError(f"{where}: one line is METHOD /path (the full form for more)", line)
+        return DownloadRule(parts[0], parts[1], line=line, where=where)
+    if not isinstance(spec, dict):
+        raise RuleError(f"{where}: METHOD /path, or a mapping with method: and path:", line)
+    unknown = sorted(set(spec) - DOWNLOAD_KEYS)
+    if unknown:
+        raise RuleError(f"{where}: unknown key {unknown[0][:40]} (known: {', '.join(sorted(DOWNLOAD_KEYS))})", line)
+    if "method" not in spec or "path" not in spec:
+        raise RuleError(f"{where}: the full form needs method: and path:", line)
+    return DownloadRule(line=line, where=where, **spec)
 
 
 def ws_rule(spec, line=None, where="ws rule"):
@@ -333,9 +377,60 @@ class Writes:
         return None if None in why else next((w for w in why if w != "no rule"), "no ws rule in writes: allows it")
 
 
+class Downloads:
+    """A target's resolved downloads: open (any file), rules, or neither (off: no downloads: line, or one that lists no
+    rule), when nobody can download, role admin included."""
+
+    def __init__(self, open=False, rules=()):
+        self.open, self.rules = open, tuple(rules)
+        self.off = not self.open and not self.rules
+
+    def refusal(self, method, path, role):
+        """None when a call may return a file, else why not (one short clause; the caller names the call)."""
+        if self.off:
+            return "downloads are off (no downloads: line, or one that lists nothing)"
+        if self.open:
+            return None
+        path, _, query = path.partition("?")
+        if "%" in path or "\\" in path or "//" in path or ";" in query:   # some servers split a query at ; too
+            return "no %, \\ or // in a download's path, nor ; in its query string"
+        segs = path.split("/")[1:] if path.startswith("/") else None
+        if segs is None or any(s in (".", "..") for s in segs):
+            return "no . or .. in a download's path"
+        names = {p.split("=", 1)[0] for p in query.split("&") if p}
+        why = [r.download_refusal(method, segs, names, role) for r in self.rules]
+        return None if None in why else next((w for w in why if w != "no rule"), "no rule in downloads: allows it")
+
+
 EMPTY = "writes: allows nothing here (its presets and rules come to no rule), so the target is read-only"
 READ_ONLY = Writes()
 OPEN = Writes(open=True)
+DOWNLOADS_OFF = Downloads()
+DOWNLOADS_OPEN = Downloads(open=True)
+
+
+def _fill_roles(rules, roles, caller_role, where, setting):
+    """Copies of rules (the Spec's own stay as loaded) with caller_role where a rule names no role; RuleError for role
+    admin (setting:, writes or downloads, doesn't limit it) or one that isn't in roles (None: any name)."""
+    rules = [copy.copy(r) for r in rules]
+    for r in rules:
+        if r.roles is None:
+            r.roles = frozenset({caller_role})
+        if "admin" in r.roles:
+            raise RuleError(f"{where}: role admin isn't limited by {setting}: (leave it out)", r.line)
+        bad = sorted(r.roles - set(roles)) if roles is not None else []
+        if bad:
+            raise RuleError(f"{where}: role {bad[0]} isn't one this gateway has ({', '.join(sorted(roles))})", r.line)
+    return rules
+
+
+def resolve_downloads(downloads, roles, caller_role, where="downloads"):
+    """A target's Downloads from config.Target.downloads (None, "open" or a Spec); roles and caller_role as resolve's."""
+    if downloads is None:
+        return DOWNLOADS_OFF
+    if downloads == "open":
+        return DOWNLOADS_OPEN
+    return Downloads(rules=_fill_roles(downloads.rules, roles, caller_role, where, "downloads"))
 
 
 def resolve(writes, presets, roles, caller_role, where="writes", ws=False):
@@ -358,13 +453,5 @@ def resolve(writes, presets, roles, caller_role, where="writes", ws=False):
         wss += [ws_rule(s, line, f"{where} preset {name}") for s in p.get("ws", ())]
     if wss and not ws:
         raise RuleError(f"{where}: ws rules are for a target with a WebSocket method (home-assistant)", writes.line)
-    rules, wss = [copy.copy(r) for r in rules], [copy.copy(r) for r in wss]   # the Spec's own rules stay as loaded
-    for r in rules + wss:
-        if r.roles is None:
-            r.roles = frozenset({caller_role})
-        if "admin" in r.roles:
-            raise RuleError(f"{where}: role admin isn't limited by writes: (leave it out)", r.line)
-        bad = sorted(r.roles - set(roles)) if roles is not None else []
-        if bad:
-            raise RuleError(f"{where}: role {bad[0]} isn't one this gateway has ({', '.join(sorted(roles))})", r.line)
+    rules, wss = (_fill_roles(rs, roles, caller_role, where, "writes") for rs in (rules, wss))
     return Writes(rules=rules, ws=wss, empty=not rules and not wss)

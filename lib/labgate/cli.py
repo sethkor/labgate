@@ -3,6 +3,7 @@ Proxmox VE, Proxmox Backup Server), run on the gateway that holds their keys.
 
 Usage:
   labgate-api <target> <METHOD> <path> [body] [--jq FILTER] [--max N] [--raw] [--]
+  labgate-api <target> <METHOD> <path> [body] --binary   # the answer's bytes as they come: a picture, any file
   labgate-api <home-assistant target> ws '<json message>' [--jq FILTER]  # Home Assistant WebSocket API
   labgate-api check                                  # test every credential and every certificate
   labgate-api help [--json]                          # what this role may run here (--json: labgate-help version 1)
@@ -25,6 +26,8 @@ targets: labgate.yaml's, by the names it gives them (by default their types: uni
 body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgate-ssh)
 --jq:    filter the output with jq before printing (saves tokens)
 --max:   truncate output to N chars (default 20000, 0 = no limit); the "…[truncated" line goes to stderr
+--binary: the answer as a file's bytes on stdout, for the calls labgate.yaml's downloads: allows (off without one);
+         its type and size, or the device's error, go to stderr. Not with --jq or --max
 --:      ends the options: every word after it is a path, body or argument, even one starting with -
 exit:    0 done, 1 HTTP 400 or more or the device couldn't be reached, 2 usage, 3 refused (nothing sent),
          5 the call was made but --jq failed on its answer
@@ -160,6 +163,12 @@ def check(env, ts):
     for name, unknown in policy.UNKNOWN_RULE_ROLES.items():   # loaded only while a plugin is left out
         print(f"writes WARNING: targets.{name}.writes names role {' '.join(sorted(unknown))}, which nothing has (a "
               "left-out plugin may add it; else a typo, refused once nothing is left out)")
+    files = [n for n in ts if policy.TARGETS[n].downloads is not None and policy.TARGETS[n].downloads.open]
+    if files:
+        print(f"downloads open: {' '.join(files)}: any file a call returns, in the audit log only")
+    for name, unknown in policy.UNKNOWN_DOWNLOAD_ROLES.items():
+        print(f"downloads WARNING: targets.{name}.downloads names role {' '.join(sorted(unknown))}, which nothing has "
+              "(a left-out plugin may add it; else a typo, refused once nothing is left out)")
     for line in secrets.source_check(env):
         print(line)
     conns = {}
@@ -335,7 +344,9 @@ TYPE_MODULES = typemap.TYPE_MODULES
 for _name, _t in gateway.CFG.targets.items():
     try:
         policy.TARGETS[_name] = TYPE_MODULES[_t.type].make(_t)
-    except writes.RuleError as e:   # writes: names a preset its module hasn't, or a role this gateway hasn't
+        policy.TARGETS[_name].downloads = targets.downloads_for(_t)   # the same for every type
+    except writes.RuleError as e:   # writes: names a preset its module hasn't, or a role (downloads: too) this
+        # gateway hasn't
         gateway.CONFIG_ERROR = gateway.CONFIG_ERROR or f"{gateway.CONFIG_FILE}:{e.line}: {e}"
 policy.TARGETS.update(policy.PLUGINS.targets)
 policy.SECURITY_REFUSALS |= policy.PLUGINS.refusals
@@ -412,7 +423,7 @@ def _main(argv):
         policy.plugins_report()
     target_opts = {o: (n, fn) for n, t in policy.TARGETS.items() for o, fn in t.options.items()}   # a plugin target's --box, say
     opts = {"--jq": None, "--max": str(gateway.DEFAULT_MAX), **{o: None for o in target_opts}}
-    raw, args, i, given = False, [], 0, set()
+    raw, binary, args, i, given = False, False, [], 0, set()
     ended = len(argv)   # where the options ended: at a -- the loop took as one (not an option's value), else the end
     while i < len(argv):
         a = argv[i]
@@ -428,12 +439,16 @@ def _main(argv):
             break
         if a == "--raw":
             raw = True
+        elif a == "--binary":
+            binary = True
         elif a in ("-h", "--help"):
             print(usage()); return 0
         else:
             args.append(a)
         i += 1
     refuse_bad_jq(opts["--jq"])   # before anything is read or sent; posted, so it never hides a later refusal
+    if binary:   # only for a REST call: nothing else answers with a file; posted, as bad-jq is
+        refuse_bad_binary(args, given)
     # The plugins' roles, before anything reads secrets.env: a role with a prefix runs its commands and nothing else;
     # then another role's prefix is that role's alone (`vm …` from the caller role: vm-role); then a role without one
     # runs its commands or a REST call to its plugin's own targets, nothing else
@@ -455,7 +470,7 @@ def _main(argv):
         limit = int(opts["--max"]) if "--max" in given else 0
         who = (gateway.role() if role is not None else gateway.role("") if gateway.restricted()
                else gateway.CALLER_ROLE, role)   # the role this run's calls are judged as
-        return emit(*helpdoc.answer(args, names, who, opts["--jq"]), opts["--jq"], limit, raw)
+        return emit(*helpdoc.answer(args, names, who, opts["--jq"], binary), opts["--jq"], limit, raw)
     if role is not None:
         done = _role_call(role, args, argv, opts, raw)
         if done is not None:
@@ -554,6 +569,8 @@ def _main(argv):
             policy.check_write(target, "WS", "", msg=json.loads(path))
         except json.JSONDecodeError:
             pass
+    if binary:   # labgate.yaml's downloads:, after writes: (a download that counts as a write needs both)
+        policy.check_download(target, method, sent)
     # its credentials first (the boot fetch's copy for a secret-refs key): a failure refuses before anything is sent
     conn = targets.connect(ts, target)
     owner = policy.TARGETS[target].owner
@@ -568,6 +585,8 @@ def _main(argv):
             path = "/" + path
         logged = (target, method.upper(), policy.path_only(path))
         policy.announce_call(*logged)
+        if binary:
+            return download(conn, method, path, body, logged, raw)
         with policy.no_hangup():
             try:
                 status, out = http.rest(*ts[target], method, path, body)
@@ -576,6 +595,58 @@ def _main(argv):
                 sys.exit(f"{gateway.PROG}: {type(e).__name__}: {e}")
             policy.audit("call", *logged, status=status)
     return emit(status, out, opts["--jq"], int(opts["--max"]), raw)
+
+
+def refuse_bad_binary(args, given):
+    """--binary where it means nothing: bad-binary, before anything is read or sent. Exit 2 but posted through
+    labgate-ssh, for refuse_bad_jq's reason: it's checked before every other refusal, so a journal-only one would let a
+    caller add --binary to silence the post of whatever it would otherwise have been refused."""
+    if args[:1] == ["classify"]:   # answers with JSON, about the call --binary would make
+        return
+    if given & {"--jq", "--max"}:
+        policy.refuse("bad-binary", f"{gateway.PROG}: --binary gives the file as it is: not with --jq or --max "
+                                    "(refused, nothing sent)")
+    t = policy.TARGETS.get(args[0]) if len(args) > 2 else None
+    if t is None or t.words or args[1].upper() not in set(writes.METHODS) - {"HEAD"}:
+        policy.refuse("bad-binary", f"{gateway.PROG}: --binary is for a REST call that can return a file: "
+                                    "<target> <METHOD> <path> --binary (any method but HEAD; refused, nothing sent)")
+
+
+def _to_stdout(data):
+    """data straight to stdout, unbuffered: a client that went away fails here (BrokenPipeError), not at exit."""
+    view = memoryview(data)
+    while view:
+        view = view[os.write(sys.stdout.fileno(), view):]
+
+
+def download(conn, method, path, body, logged, raw):
+    """A --binary call, once it's allowed and announced: the file's bytes on stdout as they come, and on stderr its
+    type and size (not with --raw) or why it failed; stdout then has nothing, or the part that came. Its audit line has
+    the type and size, never the content. Exit 0 for a whole file, or for one whose size the device never gave: that
+    can't be checked, so stderr says it, with --raw too."""
+    base, headers, _, ctx = conn
+    with policy.no_hangup():
+        try:
+            status, size, ctype, sized, error = http.download(base, headers, ctx, method, path, body, _to_stdout)
+        except http.DownloadStopped as e:
+            policy.audit("call", *logged, status="error:DownloadStopped", size=e.size, ctype=e.ctype)
+            sys.exit(f"{gateway.PROG}: DownloadStopped: {e}")
+        except Exception as e:
+            policy.audit("call", *logged, status=f"error:{type(e).__name__}")
+            sys.exit(f"{gateway.PROG}: {type(e).__name__}: {e}")
+        if error is not None:
+            policy.audit("call", *logged, status=status)
+        else:
+            policy.audit("call", *logged, status=status, size=size, ctype=ctype)
+    if error is not None:   # never on stdout: it would be saved as the file
+        print(f"HTTP {status}\n{error[:gateway.DEFAULT_MAX]}".rstrip(), file=sys.stderr)
+        return 1
+    if not raw:
+        print(f"{ctype}, {size} bytes", file=sys.stderr)
+    if not sized:
+        print(f"{gateway.PROG}: the device didn't say how big the file is, so it can't be checked that all of it came",
+              file=sys.stderr)
+    return 0
 
 
 def _role_call(role, args, argv, opts, raw):

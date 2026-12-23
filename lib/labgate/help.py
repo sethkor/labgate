@@ -89,6 +89,20 @@ def writes_doc(w, role):
                            **({} if r.body is None else {"body_keys": sorted(r.body)})) for r in rules]}
 
 
+def downloads_doc(t, role):
+    """A target's downloads for this role, as access.downloads, or None when it has none (then the key is left out, so
+    a gateway whose labgate.yaml has no downloads: answers as before): mode open, or allowlist with the rules this role
+    is in (query: the query parameters a call may have). flag: the option that asks for a file."""
+    d = t.downloads
+    if d is None or d.off:
+        return None
+    if d.open or role == "admin":
+        return {"flag": "--binary", "mode": "open"}
+    rules = [{"methods": [r.method], "path": rule_path(r), "guards": [DOTDOT], "query": sorted(r.query)}
+             for r in d.rules if role in r.roles]
+    return {"flag": "--binary", "mode": "allowlist", "allow": rules} if rules else None
+
+
 def default_access(t, role):
     """A device target's access: policy.is_read's rules (GET and HEAD anywhere, but a GET with one of get_denied's
     segments; each read_posts regex, guarded against .. and //) and its writes. A target with read_encoded
@@ -144,6 +158,9 @@ def target_doc(name, t, role, prole):
     access = h.get("access")
     access = access(role) if callable(access) else access or default_access(t, role)
     call = call_text(t)
+    files = downloads_doc(t, role) if call else None
+    if files:
+        access = dict(access, downloads=files)
     verbs = [call_verb(name, access["methods"], call)] if call else []
     if prole is None:
         calls = h.get("write_calls", {})
@@ -225,6 +242,12 @@ def text(doc):
             sent_as = "sent and posted" if set(r["methods"]) <= {"GET", "HEAD"} else "write allowed"
             lines.append(f"  {sent_as}: {' '.join(r['methods'])} {r['path']}"
                          + (f" (body keys: {', '.join(r['body_keys'])})" if r.get("body_keys") else ""))
+        files = a.get("downloads")
+        if files and files["mode"] == "open":
+            lines.append("  downloads: any call's answer as a file, with --binary")
+        for r in (files or {}).get("allow", ()):
+            lines.append(f"  downloads: {' '.join(r['methods'])} {r['path']} --binary"
+                         + (f" (query: {', '.join(r['query'])})" if r["query"] else ""))
     lines.append("")
     lines.append("commands:")
     for v in doc["commands"]:
@@ -240,9 +263,21 @@ def text(doc):
     return "\n".join(lines)
 
 
-def classify(names, target, method, path):
+def classify(names, target, method, path, binary=False):
     """classify's answer, {"effect", "allowed", "why"}: the gateway's own verdict on <target> <METHOD> <path>, no
-    body (a write rule's body keys and values, and a plugin target's own check, are checked when the call is sent)."""
+    body (a write rule's body keys and values, and a plugin target's own check, are checked when the call is sent).
+    binary: on the same call with --binary, which downloads: must allow as well."""
+    out = _classify(names, target, method, path)
+    if binary and out["allowed"]:
+        why = ("a HEAD's answer has no file to download" if method.upper() == "HEAD" else
+               policy.download_refusal(target, method, path if path.startswith("/") else "/" + path))
+        if why:
+            return dict(out, allowed=False, why=why)
+    return out
+
+
+def _classify(names, target, method, path):
+    """classify's verdict on the call itself."""
     role, prole = caller()
     shown = visible(names, role, prole)
     t = policy.TARGETS.get(target) if target in shown else None
@@ -294,11 +329,11 @@ def _word(w):
     return w if w in policy.TARGETS or WORD.fullmatch(w) else "?"
 
 
-def answer(args, names, who=None, jq=None):
+def answer(args, names, who=None, jq=None, binary=False):
     """labgate-api help [--json] and labgate-api classify <target> <METHOD> <path>: (status, out) for cli.emit (help's text a str).
     who: (role name, Role or None) as cli.main decided them (a local HL_ROLE of a plugin's role gets that plugin's
     targets alone, as its calls do). One journal line each; an admin call posts first (policy.announce_admin). jq: --jq's filter, usage with the
-    text help (there's no JSON to filter)."""
+    text help (there's no JSON to filter). binary: classify's --binary."""
     _WHO[0] = who
     _, prole = caller()
     refuse_if_hidden(prole)
@@ -320,7 +355,7 @@ def answer(args, names, who=None, jq=None):
     m = method.upper() if re.fullmatch(r"[A-Za-z]{1,10}", method) else "?"
     logged = policy.path_only(path if path.startswith("/") else "/" + path)   # as a call's: no query, no webhook id
     policy.announce_admin("classify", m, logged)
-    out = classify(names, target, method, path)
+    out = classify(names, target, method, path, binary)
     policy.audit("call", target="classify", method=m, path=logged,
                  status=f"{_word(target)}:{out['effect']}:{'allowed' if out['allowed'] else 'refused'}")
     return 200, out

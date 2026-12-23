@@ -43,6 +43,9 @@ class Target:
     writes: the device write allowlist (labgate.writes.Writes, from labgate.yaml's writes: by writes_for), checked by
     policy.check_write before anything is read or sent; None for a target it doesn't govern (a plugin's
     keep their rules in allowed).
+    downloads: which calls may return a file (--binary; labgate.writes.Downloads, from labgate.yaml's downloads: by
+    downloads_for, set by labgate.cli), checked by policy.check_download. None: none may (a plugin's target, unless it
+    sets one).
     title and help: what help --json says of it (labgate.help): title, a few words (its
     type's, never a URL or host); help, {"call": the REST call's description (absent: no REST call),
     "verbs": [the schema's verb entries for its commands and methods, argv after the target's name], "hidden":
@@ -51,7 +54,7 @@ class Target:
     def __init__(self, base, auth, ctx, probe, unwrap=False, get_denied=(), read_posts=(), ws_read=None,
                  commands=None, methods=None, allowed=None, opt_in=False, owner=None, probe_fn=None, reads=False,
                  pin=None, needs=None, options=None, precheck=None, writes=None, title="", help=None, words=None,
-                 read_encoded=()):
+                 read_encoded=(), downloads=None):
         self.base, self.auth, self.ctx, self.probe, self.unwrap, self.pin = base, auth, ctx, probe, unwrap, pin
         self.needs = needs
         self.probe_fn, self.reads = probe_fn, reads
@@ -60,12 +63,30 @@ class Target:
         self.commands, self.methods = dict(commands or {}), dict(methods or {})
         self.allowed, self.opt_in, self.owner = allowed, opt_in, owner
         self.options, self.precheck, self.words = dict(options or {}), precheck, words
-        self.writes = writes
+        self.writes, self.downloads = writes, downloads
         self.title, self.help = title, dict(help or {})
 
     def connect(self, env):
         """(base, headers, unwrap, ctx), the arguments rest() takes first."""
         return self.base(env), self.auth(env), self.unwrap, self.ctx(env)
+
+
+def _known_roles():
+    """(the roles a rule may name but admin, whether any other name loads too): writes_for's docstring."""
+    p = policy.PLUGINS
+    return (policy.ROLES | set(p.role_claims if p else ())) - {"admin"}, p is not None and bool(p.blind)
+
+
+def downloads_for(t):
+    """The Downloads for labgate.yaml's entry t (a config.Target): absent is off, open any file. writes.RuleError and
+    the roles as writes_for's."""
+    known, blind = _known_roles()
+    d = writes.resolve_downloads(t.downloads, None if blind else known, gateway.CALLER_ROLE,
+                                 f"targets.{t.name}.downloads")
+    unknown = {n for r in d.rules for n in r.roles} - known
+    if unknown:
+        policy.UNKNOWN_DOWNLOAD_ROLES[t.name] = unknown
+    return d
 
 
 def writes_for(t, presets):
@@ -76,9 +97,7 @@ def writes_for(t, presets):
     its role grants nothing while it's out, and a left-out plugin never fails every call). While a plugin whose
     register never ran is out (PLUGINS.blind: what it would have added isn't known) any name loads, and the ones
     nothing has are kept in policy.UNKNOWN_RULE_ROLES for check's warning."""
-    p = policy.PLUGINS
-    known = (policy.ROLES | set(p.role_claims if p else ())) - {"admin"}
-    blind = p is not None and bool(p.blind)
+    known, blind = _known_roles()
     w = writes.resolve(t.writes, presets, None if blind else known, gateway.CALLER_ROLE,
                        f"targets.{t.name}.writes", ws="ws" in config.TYPES[t.type])
     unknown = {n for r in w.rules + w.ws for n in r.roles} - known

@@ -46,6 +46,76 @@ are in daily use too, with code that differs more from the plugins here.
 labgate's own automated tests use stand-ins for the devices (see [Tested with](#tested-with)), so reports from other
 setups are welcome, a UDR or Cloud Gateway most of all.
 
+## What it can and can't do
+
+You ask your agent in plain words. The agent works out which calls to make, and labgate decides whether each one may go
+and makes it. labgate has no list of supported API calls: it can pass on almost any call the device's API has. Three
+things decide what works for you:
+
+- **Your `writes:` lines** in `labgate.yaml`: which changes the agent may make. Without them it can only look.
+- **The key you gave labgate:** a device refuses what its key has no permission for.
+- **The kind of call:** a few kinds aren't built yet ([below](#what-it-cant-do-yet)).
+
+### What it can do
+
+| Device | It can look at | With `writes:` and a key that allows it, it can also |
+|---|---|---|
+| UniFi Network | Connected devices, access points and switches, networks, Wi-Fi, port forwards, firewall rules, logs, the list of backups | Change those settings, restart equipment, take a backup |
+| UniFi Protect | Cameras, sensors and lights: names, settings, whether they're connected | Change their settings |
+| UniFi Access | Doors, readers, who opened which door and when; users and visitors if the token allows | Nothing yet |
+| Home Assistant | Every entity's state, areas, devices, automations | Turn things on and off, run scripts, edit automations |
+| Proxmox VE | Nodes, virtual machines, containers, storage, tasks, backup jobs | Start, stop, move and change guests |
+| Proxmox Backup Server | Datastores, backups, how full they are, whether jobs worked | Start verify, prune and other jobs |
+
+The AWS and GitHub gateways have fixed lists of their own: [docs/aws.md](docs/aws.md), [docs/github.md](docs/github.md).
+
+### Prompts to try
+
+**These only look,** so they need no `writes:`. Change the names to yours:
+
+- UniFi Network: *"What's using the most bandwidth right now?"*
+- UniFi Network: *"List my port forwards and tell me which ones look risky."*
+- UniFi Network: *"Does any of my UniFi equipment need a firmware update?"*
+- UniFi Protect: *"Are all my cameras connected?"*
+- UniFi Access: *"Who opened the front door today?"* (the token needs `view:system_log`)
+- Home Assistant: *"Which batteries are below 20%?"*
+- Home Assistant: *"Which devices are unavailable, and what do they have in common?"*
+- Proxmox VE: *"Which virtual machines and containers aren't in any backup job?"*
+- Proxmox VE: *"Which guests use the most memory, and is any node close to full?"*
+- Proxmox Backup Server: *"Did last night's backups work, and how full is the datastore?"*
+- Several at once: *"The TV keeps dropping off the Wi-Fi. Check UniFi and Home Assistant and tell me when it happens."*
+
+**These change something,** so each needs a `writes:` line that allows it ([how to write
+one](docs/design.md#writes-the-write-allowlist)) and a key with the permission:
+
+- UniFi Network: *"Give the printer a fixed IP address."*
+- UniFi Protect: *"Rename the camera called G5 Bullet to Driveway."*
+- Home Assistant: *"Turn off all the lights downstairs."*
+- Proxmox VE: *"Restart the test container."*
+- Proxmox Backup Server: *"Start a verify job on the main datastore."*
+
+If something is refused, ask the agent why: labgate's answer says whether it was the gateway or the device.
+
+### What it can't do yet
+
+No setting turns these on today. Those with a link are planned: the aim is for labgate to carry any call, with your
+`labgate.yaml` deciding which ones your agent may make.
+
+| You might ask | What happens today | Plan |
+|---|---|---|
+| *"Show me the driveway camera"*, or to download any picture, video or backup file | The call is made, but the answer fails with a `UnicodeDecodeError`: labgate only returns text | [Downloads](https://github.com/sethkor/labgate/issues/105) |
+| *"Unlock the front door"*, or any other change in UniFi Access | Refused, and not sent | [Access writes](https://github.com/sethkor/labgate/issues/106) |
+| *"Upload this ISO to Proxmox"*, or to send any other file | Not possible: labgate only sends JSON | [Uploads](https://github.com/sethkor/labgate/issues/107) |
+| *"Tell me the moment someone rings the doorbell"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works | [Live events](https://github.com/sethkor/labgate/issues/108) |
+
+Two limits that are easy to trip over:
+
+- **Slow calls:** labgate stops waiting for a device after 30 seconds (taking a UniFi Network backup gets longer). A
+  change may still have been made, so have the agent check before it tries again.
+- **A `%` in a path:** even a call that only looks counts as a write if its path has a `%` in it, such as the `%2F` in
+  the name of a file on Proxmox storage. A target without `writes:` refuses it, and only `writes: open` allows it; UniFi
+  Access always refuses it. [Why, and the one exception](docs/design.md#the-read-allowlist).
+
 ## Why
 
 An agent machine runs code and text it didn't write: tool output, web pages, DHCP host names, device names. If

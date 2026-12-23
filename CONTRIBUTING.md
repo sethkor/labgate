@@ -44,10 +44,13 @@ When they do open:
 People run labgate with a `labgate.yaml` they wrote for an older version. **After an upgrade, what worked before should
 still work, and what's new should work too.**
 
+**labgate has to be easy to use.** Someone who isn't a network person should be able to upgrade and just ask their agent
+for the new thing. So a new feature needs no set-up, its defaults suit most people, and a setting is only for changing
+that. When labgate refuses a call, it says in plain words what to change.
+
 **Something new is on by default**, within what the file already allows. A new kind of read works wherever reads do. A
 new kind of write needs `writes: open` or a rule that allows it, so a read-only target stays read-only. This holds for
-sensitive things too, such as files, pictures or unlocking a door. (`downloads:` came before this rule, and stays off
-until it's set.) Each new feature comes with:
+sensitive things too, such as files, pictures or unlocking a door. Each new feature comes with:
 
 - a setting that turns it off, if someone may want that;
 - a note in `docs/upgrading.md` that says it's on, what it lets an agent do, and how to turn it off;

@@ -11,8 +11,9 @@ minutes](../README.md#try-it-in-10-minutes-docker-try-only).
 - [Proxmox VE](#proxmox-ve)
 - [Proxmox Backup Server](#proxmox-backup-server)
 
-labgate's code for these five is tested against stubs (small stand-ins for the devices), not against other people's real
-ones: see [Tested with](../README.md#tested-with). The steps on the devices were checked against the documentation
+All five are in daily use on the maintainer's own gateway, which labgate grew out of: see [In daily
+use](../README.md#in-daily-use). labgate's automated tests use stubs (small stand-ins for the devices), not real ones:
+see [Tested with](../README.md#tested-with). The steps on the devices were checked against the documentation
 linked in each section in December 2026. Menu names may move between versions, so follow the vendor's page if a label
 differs.
 

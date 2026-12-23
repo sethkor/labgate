@@ -20,19 +20,31 @@ context stays small). No shell, no forwarding, no free-form access: every SSH ke
 
 | Device | Target type | Agent writes | Docs |
 |---|---|---|---|
-| UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | Documented end to end (the [try](#try-it-in-10-minutes-docker-try-only) uses it) |
-| UniFi Protect | `unifi-protect` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#unifi-protect) |
-| UniFi Access | `unifi-access` | None (read-only) | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#unifi-access) |
-| Home Assistant | `home-assistant` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#home-assistant) |
-| Proxmox VE | `proxmox-ve` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#proxmox-ve) |
-| Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#proxmox-backup-server) |
-| AWS, read-only (a gateway of its own) | the `aws` plugin | None (read-only) | [docs/aws.md](docs/aws.md); tested against a stand-in AWS CLI |
-| GitHub, as a bot account (a gateway of its own) | the `gh` plugin | A few fixed writes: issues, comments, labels, its own pull requests | [docs/github.md](docs/github.md); tested against a stand-in GitHub API |
+| UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | [In daily use](#in-daily-use) with a Dream Machine; UDR and Cloud Gateway not tried yet. Documented end to end (the [try](#try-it-in-10-minutes-docker-try-only) uses it) |
+| UniFi Protect | `unifi-protect` | Only those `writes:` allows | [In daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-protect) |
+| UniFi Access | `unifi-access` | None (read-only) | [In daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-access) |
+| Home Assistant | `home-assistant` | Only those `writes:` allows | [In daily use](#in-daily-use); [setup guide](docs/devices.md#home-assistant) |
+| Proxmox VE | `proxmox-ve` | Only those `writes:` allows | [In daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-ve) |
+| Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | [In daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-backup-server) |
+| AWS, read-only (a gateway of its own) | the `aws` plugin | None (read-only) | [docs/aws.md](docs/aws.md); tested against a stand-in AWS CLI (see [In daily use](#in-daily-use)) |
+| GitHub, as a bot account (a gateway of its own) | the `gh` plugin | A few fixed writes: issues, comments, labels, its own pull requests | [docs/github.md](docs/github.md); tested against a stand-in GitHub API (see [In daily use](#in-daily-use)) |
 
 Every target but UniFi Access is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it
 may make (or `open`). Each one's settings are in [the example config](packaging/config/labgate.yaml.example).
 A second device of a type above, or a device labgate doesn't know yet (a plugin, with a worked TrueNAS example):
 [docs/extending.md](docs/extending.md).
+
+### In daily use
+
+labgate grew out of the gateway in its maintainer's own homelab, which works every day with real equipment: a UniFi
+Dream Machine Pro, UniFi Protect and UniFi Access on a UniFi NVR, Home Assistant, a Proxmox VE cluster and Proxmox
+Backup Server. The agent is Claude Code on a Mac, over plain SSH and, since labgate 0.5.0, through labgate's own
+[plugin and MCP server](#use-it-from-claude-desktop-claude-code-or-another-mcp-client). The gateway shares labgate's
+design and its device code, but it's a private build, not a labgate release. The maintainer's AWS and GitHub gateways
+are in daily use too, with code that differs more from the plugins here.
+
+labgate's own automated tests use stand-ins for the devices (see [Tested with](#tested-with)), so reports from other
+setups are welcome, a UDR or Cloud Gateway most of all.
 
 ## Why
 
@@ -79,6 +91,20 @@ claude plugin install labgate@labgate --config gateway_host=gw
 ```
 
 Updates, pinning a release, permissions, Claude Desktop and other clients: [mcp/README.md](mcp/README.md).
+
+### MCP or SSH?
+
+Both make the same calls with the same key, and the gateway checks them the same way, so this is about convenience and
+your client's permissions, not about what the gateway allows.
+
+| Use | When |
+|---|---|
+| MCP | Your client has no shell (Claude Desktop), or you want it to allow reads and ask you before each write. A good default for single calls |
+| SSH | Scripts, pipes and loops, sending one call's answer to another program, or an agent or machine without the MCP server set up |
+
+An agent that has both can use both: MCP for most calls, and `ssh gw …` when it needs a pipeline or the MCP server
+isn't answering. If you rely on your client to ask before each write, make its rules for `ssh gw …` just as strict:
+over SSH, reads and writes are the same command to it.
 
 ## Install
 
@@ -345,10 +371,11 @@ Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Tested with
 
 Debian 12 and 13 as the gateway (CI installs it on both, as root, twice), with Debian's own python3 and
-python3-yaml. The test suite runs the device modules against local HTTPS stubs, never a real device, and fuzzes the
-`labgate.yaml` loader and the `writes:` rule matching with generated input (Debian's python3-hypothesis). The MCP
-server's tests use a stand-in `ssh` that never connects. If you run labgate against a device or setup the docs don't
-name yet, an issue or a discussion saying whether it worked helps others.
+python3-yaml. The test suite runs the device modules against local HTTPS stubs, never a real device (for those, see
+[In daily use](#in-daily-use)), and fuzzes the `labgate.yaml` loader and the `writes:` rule matching with generated
+input (Debian's python3-hypothesis). The MCP server's tests use a stand-in `ssh` that never connects. If you run
+labgate against a device or setup the docs don't name yet, an issue or a discussion saying whether it worked helps
+others.
 
 ## AI assistance
 

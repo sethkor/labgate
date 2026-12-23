@@ -286,9 +286,9 @@ def _logged_as(path):
     if len(path) > 200:
         return "a logged field was cut at 200 characters, so it isn't the one sent"
     if path.endswith("?…"):
-        return "it had a query string (not logged; a write's rules take none)"
+        return "it had a query string (not logged): write the rule by hand, naming its parameters in query:"
     if "/webhook/…" in path:
-        return "a webhook id (not logged: it works as a credential)"
+        return "a webhook id (not logged: it works as a credential): write the rule by hand, with the id in its path"
     return None
 
 

@@ -115,7 +115,9 @@ A picture or other file: add `--binary` and redirect it to a file, e.g.
 - `POST /template` with `{"template": "…"}` renders Jinja server-side: often the cheapest way to answer a question,
   and a read.
 - A camera's picture: `GET /camera_proxy/<entity_id>` with `<gw>_home-assistant_fetch`, where the gateway allows it.
-- Service calls are writes: `POST /services/<domain>/<service>` with `{"entity_id": "…"}`.
+- Service calls are writes: `POST /services/<domain>/<service>` with `{"entity_id": "…"}`. Three only return data and are
+  reads, each with `?return_response` after the path: `weather/get_forecasts` (add `"type": "daily"`, `hourly` or
+  `twice_daily`), `calendar/get_events` (add `"start_date_time"` and `"end_date_time"`) and `todo/get_items`.
 - Automations: `GET|POST /config/automation/config/<id>`, then `POST /services/automation/reload`.
 - WebSocket (`<gw>_home-assistant_ws`): `{"type": "config/entity_registry/list"}`, `config/device_registry/list`,
   `config/area_registry/list`, `config_entries/get`; `config/entity_registry/update` (`entity_id`, `name`,

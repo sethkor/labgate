@@ -5,8 +5,8 @@ What they check is what the modules' docstrings promise:
 - config.parse and config.load refuse with ConfigError, never another exception, whatever the text, bytes or
   YAML structure; a valid file loads into the settings it says.
 - a writes: rule's parser raises only RuleError; a target with no writes: line refuses every write and open allows
-  any; with rules, a path with .., ., //, %, \\, a query string or a webhook segment is refused before any rule is
-  looked at, so a traversal or encoded variant of an allowed path never matches; and an allowed call is one a rule
+  any; with rules that name no query: or webhook, a path with .., ., //, %, \\, a query string or a webhook segment
+  is refused, so a traversal or encoded variant of an allowed path never matches; and an allowed call is one a rule
   names (its method, its fixed segments, a {name} value its match: takes, a body it allows).
 
 Hypothesis comes from Debian's python3-hypothesis in CI (ci.yml's tests job), like python3-yaml. Without it the file
@@ -380,6 +380,17 @@ class WritesMatching(unittest.TestCase):
             variants.append("/" + "/".join(segs[:at] + [segs[at] + bad] + segs[at + 1:]))
         for variant in variants:   # no subTest: Hypothesis makes it a no-op inside @given
             self.assertIsNotNone(w.refusal(method, variant, None, "agent"), variant)
+
+    @FUZZ
+    @given(rule_and_call(), st.lists(st.from_regex(writes.KEY, fullmatch=True), min_size=1, max_size=3),
+           st.text(max_size=20))
+    def test_a_query_has_only_the_parameters_a_rule_names(self, case, named, query):
+        w, method, path = case
+        w.rules[0].query = frozenset(named)
+        self.assertIsNone(w.refusal(method, path + "?" + "&".join(k + "=1" for k in named), None, "agent"))
+        if w.refusal(method, path + "?" + query, None, "agent") is None:
+            self.assertNotIn(";", query)
+            self.assertLessEqual({p.split("=", 1)[0] for p in query.split("&") if p}, set(named))
 
     @FUZZ
     @given(rule_and_call(), st.text(max_size=8), paths, st.one_of(st.none(), json_values), st.text(max_size=8))

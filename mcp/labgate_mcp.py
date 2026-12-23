@@ -198,7 +198,7 @@ class Rule:
     deny_segments: list[str] = field(default_factory=list)
     guards: list[str] = field(default_factory=list)
     body_keys: list[str] | None = None
-    query: list[str] = field(default_factory=list)  # a downloads rule's: the query parameters a call may have
+    query: list[str] = field(default_factory=list)  # downloads', allow_query's: the query parameters a call may have
 
 
 @dataclass
@@ -216,6 +216,8 @@ class Access:
     reads: list[Rule]
     write_mode: str
     allow: list[Rule]
+    # The allow rules that take a query string, again, with its parameters. None: the gateway doesn't say
+    allow_query: list[Rule] | None = None
     downloads: Downloads | None = None
 
 
@@ -375,8 +377,23 @@ def _access(a, where: str) -> Access:
     if mode not in ("announced", "allowlist", "none"):
         raise HelpError(f"{where}.writes: bad mode {mode!r}")
     allow = [_rule(r, f"{where}.writes.allow[{i}]") for i, r in enumerate(writes.get("allow", []))]
+    asks = writes.get("allow_query")
+    if asks is not None:
+        asks = _query_rules(_req(writes, "allow_query", list, where + ".writes"), where + ".writes.allow_query")
     downloads = _downloads(a["downloads"], where + ".downloads") if a.get("downloads") is not None else None
-    return Access(methods=methods, path_guards=guards, reads=reads, write_mode=mode, allow=allow, downloads=downloads)
+    return Access(methods=methods, path_guards=guards, reads=reads, write_mode=mode, allow=allow, allow_query=asks,
+                  downloads=downloads)
+
+
+def _query_rules(rules: list, where: str) -> list[Rule]:
+    """Rules that also name the query parameters a call may have."""
+    out = []
+    for i, r in enumerate(rules):
+        at = f"{where}[{i}]"
+        rule = _rule({k: v for k, v in r.items() if k != "query"} if isinstance(r, dict) else r, at)
+        rule.query = _str_list(r.get("query", []), at + ".query")
+        out.append(rule)
+    return out
 
 
 def _downloads(d, where: str) -> Downloads:
@@ -389,13 +406,7 @@ def _downloads(d, where: str) -> Downloads:
         return Downloads(flag, None)
     if mode != "allowlist":
         raise HelpError(f"{where}: bad mode {mode!r}")
-    allow = []
-    for i, r in enumerate(_req(d, "allow", list, where)):
-        at = f"{where}.allow[{i}]"
-        rule = _rule({k: v for k, v in r.items() if k != "query"} if isinstance(r, dict) else r, at)
-        rule.query = _str_list(r.get("query", []), at + ".query")
-        allow.append(rule)
-    return Downloads(flag, allow)
+    return Downloads(flag, _query_rules(_req(d, "allow", list, where), f"{where}.allow"))
 
 
 def _verb(v, where: str) -> Verb:
@@ -787,6 +798,10 @@ def tool_description(t: Tool) -> str:
         if t.target.access.write_mode == "allowlist":
             rules = "; ".join(f"{'/'.join(r.methods)} {r.path.pattern}" for r in t.target.access.allow)
             parts.append(f"Only these writes are allowed ({rules})")
+            asks = "; ".join(f"{'/'.join(r.methods)} {r.path.pattern}: {', '.join(r.query)}"
+                             for r in t.target.access.allow_query or ())
+            if asks:
+                parts.append(f"Query parameters allowed ({asks})")
     elif v.effect == "write":
         parts.append("Changes state")
     if t.read_only and t.doc_posts_all:
@@ -919,6 +934,7 @@ def build_call(doc: HelpDoc, t: Tool, args: Any, default_timeout: int) -> Call:
             rule = next((r for r in access.allow if rule_matches(r, access, method, path)), None)
             if rule is None:
                 raise ArgError(f"{method} {path} isn't on {t.target.name}'s write allowlist")
+            check_write_query(t, method, path)
             body = next((values[p.name] for p in t.params if p.encoding == "stdin-json" and p.name in values), None)
             if rule.body_keys is not None:
                 if not isinstance(body, dict):
@@ -985,9 +1001,21 @@ def check_download(t: Tool, method: str, path: str) -> None:
     rules = [r for r in access.downloads.allow if rule_matches(r, access, method, path)]
     if not rules:
         raise ArgError(f"{method} {path_only(path)} isn't one of {t.target.name}'s downloads")
+    _check_query(rules, path)
+
+
+def _check_query(rules: list[Rule], path: str) -> None:
     names = {p.split("=", 1)[0] for p in path.partition("?")[2].split("&") if p}
     if not any(names <= set(r.query) for r in rules):
-        raise ArgError(f"only these query parameters are allowed here: {', '.join(rules[0].query) or 'none'}")
+        allowed = ", ".join(rules[0].query) if rules else ""
+        raise ArgError(f"only these query parameters are allowed here: {allowed or 'none'}")
+
+
+def check_write_query(t: Tool, method: str, path: str) -> None:
+    """ArgError for a write's query string that no allow_query rule takes. A gateway that lists none decides itself."""
+    access = t.target.access
+    if "?" in path and access.allow_query is not None:
+        _check_query([r for r in access.allow_query if rule_matches(r, access, method, path)], path)
 
 
 def has_classify(doc: HelpDoc) -> bool:

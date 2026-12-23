@@ -18,7 +18,16 @@ READ_WS_TYPES = {"get_states", "get_config", "get_services", "get_panels", "rend
                  # reads too (each was seen posted as a write before it was added)
                  "trace/list", "lovelace/config", "lovelace/dashboards/list", "recorder/info",
                  "config_entries/flow/progress",
+                 # answered from what Home Assistant holds in memory (checked in its source, 2026.12). Not
+                 # validate_config: it can install the packages of an integration the message names
+                 "extract_from_target", "get_triggers_for_target", "config/entity_registry/list_for_display",
+                 "homeassistant/expose_entity/list",
                  "backup/info"}   # the list of backups; the other backup/* types write
+
+# Services that only return data (registered SupportsResponse.ONLY in Home Assistant's source, 2026.12), so a POST to one
+# is a read. A service call can do anything, so each is named in full, never matched by pattern. Not
+# POST /config/core/check_config: it can install the packages an integration in configuration.yaml needs.
+READ_SERVICES = ("weather/get_forecasts", "calendar/get_events", "todo/get_items")
 
 def hass_url(env, t):
     """t's URL (t a config.Target of this type): targets.<name>.url (never secrets.env's), https only (device_url's
@@ -159,7 +168,7 @@ def make(t):
         auth=lambda env: {"Authorization": f"Bearer {env.get(key, '')}"},
         ctx=lambda env: http.VERIFIED,   # no override for Home Assistant
         probe=("GET", "/"),
-        read_posts=(r"/template",),
+        read_posts=(r"/template",) + tuple("/services/" + s for s in READ_SERVICES),
         ws_read=hass_ws_read,
         methods={"ws": lambda env, arg: hass_ws_call(env, arg, t)},
         writes=targets.writes_for(t, PRESETS),

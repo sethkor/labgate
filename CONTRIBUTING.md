@@ -39,6 +39,28 @@ When they do open:
   by the gateway. Without Hypothesis that file is skipped, outside CI only (in CI a missing import fails the job).
   `LABGATE_FUZZ_EXAMPLES` (default 150 per test) runs more examples for a longer local run.
 
+## Changes that affect an upgrade
+
+People run labgate with a `labgate.yaml` they wrote for an older version. **An upgrade should leave what that file
+allows and refuses as it was.** So before you change what an existing line does:
+
+1. **Look for a way that breaks nothing.** Add a new, optional setting, say, or leave the old behaviour alone. A small
+   tidy-up isn't worth a break: note it in an issue, to go with the next change that has to break something.
+2. **If it has to break, batch it.** Breaking changes wait for one minor release together, not one release each. A fix
+   for a security hole doesn't wait.
+3. **Ask the owner before the merge** if an upgrade would let an existing file do something new, even when that fits the
+   setting's name. The default is that it stays off until someone turns it on.
+
+A pull request that does change what an existing file allows, refuses or means has all of these in it:
+
+- **A step in `tools/upgrade-config.py`** for the version it will be released in, with tests in
+  `tests/test_upgrade_config.py`. `install.sh` runs it. A `convert` step comments out lines that would start to allow
+  more; a `tell` step names the targets affected. An earlier version's step doesn't cover a later change: it doesn't run
+  for someone who already has that version.
+- **A note in `docs/upgrading.md`**: what changes, what to use instead, and what to take out before going back. Changes to
+  output or logs that a script may read go there too.
+- **A line in README.md's "Upgrading".**
+
 ## Releasing (maintainers)
 
 Versions follow [semver](https://semver.org/), where only a major version may break something from 1.0. For 0.x, where
@@ -56,8 +78,9 @@ rest. A tag push on its own releases nothing.
    (`__version__`), `mcp/labgate_mcp.py` and `plugin/server/labgate_mcp.py` (`SERVER_VERSION`) and
    `plugin/.claude-plugin/plugin.json` (`version`), and `vX.Y.Z` in `.claude-plugin/marketplace.json` (`ref`, the tag
    Claude Code installs the plugin from), which the tests check match. Until step 2 pushes that tag, a new plugin
-   install or an update fails (an installed plugin keeps working), so do step 2 soon after the merge. Say what
-   upgrading needs, if anything, in README.md's "Upgrading".
+   install or an update fails (an installed plugin keeps working), so do step 2 soon after the merge. What
+   upgrading needs is in README.md's "Upgrading" by then ([above](#changes-that-affect-an-upgrade)). Settle every open
+   question about the release before this PR: nothing else merges between it and the published release.
 2. On your own machine, tag `main`'s head (that merge, with nothing merged after it) with an SSH key listed in
    `.github/allowed_signers`, and push the tag:
    `git -c gpg.format=ssh -c user.signingkey=<your key> tag -s vX.Y.Z -m "labgate vX.Y.Z" -m "<summary>" <merge>`,

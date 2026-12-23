@@ -41,22 +41,42 @@ When they do open:
 
 ## Changes that affect an upgrade
 
-People run labgate with a `labgate.yaml` they wrote for an older version. **An upgrade should leave what that file
-allows and refuses as it was.** So before you change what an existing line does:
+People run labgate with a `labgate.yaml` they wrote for an older version. **After an upgrade, what worked before should
+still work, and what's new should work too.**
+
+**labgate has to be easy to use.** Someone who isn't a network person should be able to upgrade and just ask their agent
+for the new thing. So a new feature needs no set-up, its defaults suit most people, and a setting is only for changing
+that. When labgate refuses a call, it says in plain words what to change.
+
+**Something new is on by default**, within what the file already allows. A new kind of read works wherever reads do. A
+new kind of write needs `writes: open` or a rule that allows it, so a read-only target stays read-only. This holds for
+sensitive things too, such as unlocking a door. Which files a call may return is up to
+[`downloads:`](docs/design.md#downloads-which-files-may-be-returned), whatever kind of read it is. Each new feature
+comes with:
+
+- a setting that turns it off, if someone may want that;
+- a note in `docs/upgrading.md` that says it's on, what it lets an agent do, and how to turn it off;
+- a `tell` step in `tools/upgrade-config.py`, with its tests, if a target can now do more with the file as it is.
+  `install.sh` then names the targets, as it does for uploads.
+
+Ask the owner before the merge if you think it should be off by default, or if it would go beyond what the file already
+allows.
+
+Before you change what an existing line does:
 
 1. **Look for a way that breaks nothing.** Add a new, optional setting, say, or leave the old behaviour alone. A small
    tidy-up isn't worth a break: note it in an issue, to go with the next change that has to break something.
 2. **If it has to break, batch it.** Breaking changes wait for one minor release together, not one release each. A fix
    for a security hole doesn't wait.
-3. **Ask the owner before the merge** if an upgrade would let an existing file do something new, even when that fits the
-   setting's name. The default is that it stays off until someone turns it on.
 
-A pull request that does change what an existing file allows, refuses or means has all of these in it:
+A pull request that changes what an existing line allows, refuses or means has all of these in it:
 
 - **A step in `tools/upgrade-config.py`** for the version it will be released in, with tests in
-  `tests/test_upgrade_config.py`. `install.sh` runs it. A `convert` step comments out lines that would start to allow
-  more; a `tell` step names the targets affected. An earlier version's step doesn't cover a later change: it doesn't run
-  for someone who already has that version.
+  `tests/test_upgrade_config.py`. `install.sh` runs it. A `convert` step comments out lines that did nothing before and
+  would start to matter, and only lines whose removal takes permissions away; a `tell` step names the targets
+  affected. A line that did nothing before isn't something the file already allows, so it gets a `convert` step, not a
+  `tell` one. An earlier version's step doesn't cover a later change: it doesn't run for someone who already has that
+  version.
 - **A note in `docs/upgrading.md`**: what changes, what to use instead, and what to take out before going back. Changes
   to output or logs that a script may read go there too.
 - **A line in README.md**, under ["Upgrading and checking a release"](README.md#upgrading-and-checking-a-release).

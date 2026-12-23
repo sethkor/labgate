@@ -22,6 +22,10 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   - It can fetch any file the device's key can read: camera pictures, UniFi Access's door videos, and files from backups
     if the key may read those. These are reads, so they're only in the log. A target with no `writes:` line stays
     read-only.
+  - **A UniFi Access token with `view:credential` can now fetch a visitor's QR code, which opens doors.** Take that
+    scope off the token if you don't need it.
+  - **A Home Assistant administrator's token can now fetch its backups**, which hold its secrets. Use [a user that isn't
+    an administrator](devices.md#home-assistant).
   - **`writes: open` on UniFi Network now also allows its backup files**, which hold the console's secrets.
   - **To turn it off** for a target, add `downloads: none` to it. To allow only some files, give it
     [rules](design.md#downloads-which-files-may-be-returned). A `downloads:` line you already have works as before.

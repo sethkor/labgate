@@ -96,7 +96,7 @@ flowchart LR
   refused; nothing skips the check (no trust on first use, no override). The pin is only as good as the path you read
   it over, so read it on a LAN you trust. Whether every Access install ships the same certificate isn't known: if a
   vendor certificate were shared across installs, the pin would prove only "an Access server", not yours, which is
-  one reason the Access token must be view-only. A redirect to another
+  one reason to keep the Access token view-only unless you use `writes:`. A redirect to another
   host or to plain HTTP is followed without the credential headers. Device URLs come from `labgate.yaml` only (a
   reviewed change): a `*_URL` in the secrets file is ignored, and `setkey`/`delkey` refuse the name.
 - **B3, device output back to the agent:** responses pass through unchanged, apart from `--jq` filtering and a size
@@ -295,6 +295,11 @@ credentials. The second is up to the agent platform, not the gateway.
 
   Prefer rules that name one camera or one path to `downloads: open`. The file then goes to the agent's machine and,
   if the agent looks at it, to its model provider.
+- **`writes:` on a UniFi Access target can open doors.** It's off until you set it, and opening a door also needs a
+  token with an `edit:` scope. After that, a misled agent, or anyone who controls it, can use whatever the rule allows.
+  A Slack post tells you but doesn't stop it, and without Slack it's in the journal only. Access has no scope for a single door, so the rule is the only thing that keeps
+  the agent to the one you chose, and a stolen token isn't held to it. The admin key isn't either. Name one door, never
+  `open`, and see [what to think about first](devices.md#6-writes-unlocking-a-door).
 - **No rate limits on reads.** Apart from the write budget, nothing limits how many calls a key makes. A busy or
   hostile agent can load the gateway. It can't use up a secrets manager's request budget: calls read the boot
   fetch's copy, never the manager.

@@ -4,14 +4,15 @@
 # hass and udm. Absent refuses every write (REST, hass ws, udm backup) before anything is sent and allows every read;
 # open allows any write; one-line and full-form rules ({name} one segment, match, body, values, roles); .., ., //, %,
 # \ and a query refused first; an unknown preset or role, roles: [admin] and ws: on a type without WebSocket refuse
-# every call; a hass ws rule; check's writes line. Parsing details on labgate.writes directly. No network beyond
+# every call; a hass ws rule; check's writes line; every writes: example in the docs (UniFi Access end to end is in
+# test-labgate-targets-unifi.sh). Parsing details on labgate.writes directly. No network beyond
 # 127.0.0.1. Needs python3-yaml and openssl. Run: tests/test-labgate-writes.sh
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 timeout 600 python3 -I - "$PWD/tests" "$PWD/lib" "$T" <<'PY'
-import json, os, sys
+import glob, json, os, re, sys, textwrap
 sys.dont_write_bytecode = True
 TESTS, LIB, T = sys.argv[1:4]
 sys.path.insert(0, TESTS)
@@ -321,6 +322,48 @@ bad("a ws rule's values on type", "      ws:\n        - {type: x, values: {type:
     prefix="targets:\n  home-assistant:\n    writes:\n")
 bad("an unquoted {name} in a flow mapping isn't YAML", "      rules:\n        - {method: POST, path: /a/{x}}\n",
     "f.yaml:5: not valid YAML")
+
+# --- every writes: example in the docs loads, and allows the call beside it and not its neighbour ----------------------
+REPO = os.path.dirname(TESTS)
+documented = {}   # {type: [(file, Writes), …]}
+for f in [os.path.join(REPO, "README.md"), *sorted(glob.glob(os.path.join(REPO, "docs", "*.md")))]:
+    for block in re.findall(r"^ *```yaml\n(.*?)^ *```", open(f).read(), re.M | re.S):
+        if not re.search(r"^\s*writes:", block, re.M) or re.search(r"^\s*plugins:", block, re.M):
+            continue   # a plugin's own writes: (docs/extending.md) is its plugin's to read: test_extending.py
+        text = textwrap.dedent(block).replace("<64 hex digits>", "ab" * 32)
+        if not re.search(r"^(targets|gateway):", text, re.M):
+            text = "targets:\n" + textwrap.indent(text, "  ")
+        try:
+            loaded = [(t.type, writes.resolve(t.writes, {}, {"agent"}, "agent", ws="ws" in config.TYPES[t.type]))
+                      for t in config.parse(text, os.path.basename(f)).targets.values() if t.writes is not None]
+            why = None if loaded else "no writes: in it"
+        except (config.ConfigError, writes.RuleError) as e:
+            loaded, why = [], e
+        check(f"the docs' example loads: {os.path.basename(f)}: {' '.join(t for t, _ in loaded)}", why is None, (why, text))
+        for typ, w in loaded:
+            documented.setdefault(typ, []).append(w)
+DOOR = "/doors/11111111-2222-3333-4444-555555555555/"
+V1 = "/proxy/network/integration/v1/sites/s1/"
+AP = V1 + "devices/11111111-2222-3333-4444-555555555555/actions"
+for typ, yes, no in (
+        ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", "/doors/d2/unlock", None)),
+        ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", DOOR + "lock_rule", None)),
+        ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", DOOR + "unlock", {"actor_id": "x", "actor_name": "y"})),
+        ("unifi-access", ("PUT", DOOR + "unlock", None), ("PUT", "/doors/settings/emergency", {"evacuation": True})),
+        ("unifi-protect", ("PATCH", "/proxy/protect/integration/v1/cameras/c1", {"name": "Driveway"}),
+         ("PATCH", "/proxy/protect/integration/v1/cameras/c1", {"micVolume": 0})),
+        ("unifi-network", ("POST", AP, {"action": "RESTART"}), ("POST", AP, {"action": "OTHER"})),
+        ("unifi-network", ("POST", V1 + "firewall/policies", {"name": "x", "enabled": False}),
+         ("POST", V1 + "firewall/policies", {"name": "x", "enabled": True})),
+        ("home-assistant", ("POST", "/services/light/turn_on", {"entity_id": "light.porch"}),
+         ("POST", "/services/light/turn_on", {"entity_id": "light.hall"})),
+        ("home-assistant", ("POST", "/config/automation/config/a1", {"alias": "x"}),
+         ("DELETE", "/config/automation/config/a1", None)),
+        ("proxmox-ve", ("POST", "/nodes/pve-a/qemu/101/status/start", None), ("DELETE", "/nodes/pve-a/qemu/101", None)),
+        ("proxmox-backup", ("POST", "/admin/datastore/store1/gc", None), ("POST", "/admin/datastore/store2/gc", None))):
+    ws = documented.get(typ, [])
+    check(f"the docs' {typ} examples: {yes[0]} {yes[1]} allowed", any(w.refusal(*yes, "agent") is None for w in ws), len(ws))
+    check(f"... and {no[0]} {no[1]} {no[2]} by none", ws and all(w.refusal(*no, "agent") for w in ws))
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)

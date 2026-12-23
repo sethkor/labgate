@@ -22,15 +22,15 @@ context stays small). No shell, no forwarding, no free-form access: every SSH ke
 |---|---|---|---|
 | UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | Device code [in daily use](#in-daily-use) with a Dream Machine; UDR and Cloud Gateway not tried yet. Documented end to end (the [try](#try-it-in-10-minutes-docker-try-only) uses it) |
 | UniFi Protect | `unifi-protect` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-protect) |
-| UniFi Access | `unifi-access` | None (read-only) | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-access) |
+| UniFi Access | `unifi-access` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-access) |
 | Home Assistant | `home-assistant` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#home-assistant) |
 | Proxmox VE | `proxmox-ve` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-ve) |
 | Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-backup-server) |
 | AWS, read-only (a gateway of its own) | the `aws` plugin | None (read-only) | [docs/aws.md](docs/aws.md); tested against a stand-in AWS CLI (see [In daily use](#in-daily-use)) |
 | GitHub, as a bot account (a gateway of its own) | the `gh` plugin | A few fixed writes: issues, comments, labels, its own pull requests | [docs/github.md](docs/github.md); tested against a stand-in GitHub API (see [In daily use](#in-daily-use)) |
 
-Every target but UniFi Access is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it
-may make (or `open`). Each one's settings are in [the example config](packaging/config/labgate.yaml.example).
+Every device target is read-only for the agent until its `writes:` in `labgate.yaml` lists the writes it may make (or
+`open`). Each one's settings are in [the example config](packaging/config/labgate.yaml.example).
 A second device of a type above, or a device labgate doesn't know yet (a plugin, with a worked TrueNAS example):
 [docs/extending.md](docs/extending.md).
 
@@ -63,7 +63,7 @@ things decide what works for you:
 |---|---|---|
 | UniFi Network | Connected devices, access points and switches, networks, Wi-Fi, port forwards, firewall rules, logs, the list of backups | Change those settings, restart equipment, take a backup |
 | UniFi Protect | Cameras, sensors and lights: names, settings, whether they're connected | Change their settings, move cameras that can turn, arm and disarm the alarm |
-| UniFi Access | Doors, readers, who opened which door and when; users and visitors if the token allows | Nothing yet |
+| UniFi Access | Doors, readers, who opened which door and when; users and visitors if the token allows | Unlock doors, manage users, visitors and who may open what. [Read this first](docs/devices.md#6-writes-unlocking-a-door) |
 | Home Assistant | Every entity's state, areas, devices, automations | Turn things on and off, run scripts, create and edit automations |
 | Proxmox VE | Nodes, virtual machines, containers, storage, tasks, backup jobs | Start, stop, move and change guests |
 | Proxmox Backup Server | Datastores, backups, how full they are, whether jobs worked | Start verify, prune and other jobs |
@@ -94,6 +94,7 @@ one](docs/design.md#writes-the-write-allowlist)) and a key with the permission:
   ([how](#example-draft-a-firewall-rule-that-you-switch-on))
 - UniFi Network: *"Give the printer a fixed IP address."*
 - UniFi Protect: *"Rename the camera called G5 Bullet to Driveway."*
+- UniFi Access: *"Unlock the front door."* ([how, and what to think about first](docs/devices.md#6-writes-unlocking-a-door))
 - Home Assistant: *"Turn off all the lights downstairs."*
 - Home Assistant: *"Create an automation that turns off the garage light if it's been on for 30 minutes."* ([how](#example-create-an-automation))
 - Proxmox VE: *"Restart the test container."*
@@ -192,7 +193,6 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 
 | You might ask | What happens today | Plan |
 |---|---|---|
-| *"Unlock the front door"*, or any other change in UniFi Access | Refused, and not sent | [Access writes](https://github.com/sethkor/labgate/issues/106) |
 | *"Upload this ISO from my computer to Proxmox"*, or to send any other file | Not possible: labgate only sends JSON. Proxmox VE can fetch the file itself from a web address, which works today with a `writes:` line | [Uploads](https://github.com/sethkor/labgate/issues/107) |
 | *"Tell me the moment someone rings the doorbell"* or *"when the washing machine stops"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works where the device keeps a history: UniFi Access and Home Assistant do | [Live events](https://github.com/sethkor/labgate/issues/108) |
 | *"Open a console on this virtual machine"* (Proxmox VE or Backup Server) | Not possible: a console is a live connection | None yet |

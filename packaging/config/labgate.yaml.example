@@ -83,7 +83,7 @@ targets:
     # site: default
   # unifi-protect:              # Protect on the same console: same url
   #   url: https://unifi.home.arpa
-  # unifi-access:               # Access's developer API on the console's port 12445 (read-only)
+  # unifi-access:               # Access's developer API on the console's port 12445 (its writes: can open doors)
   #   url: https://unifi.home.arpa:12445
   #   # Required, no default: Access's certificate can't verify by chain and name, so it's pinned by its SHA-256,
   #   # your console's own. Without it every Access call is refused. Read it from a machine you trust on the LAN:

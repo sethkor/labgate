@@ -5,7 +5,8 @@ and check's lines for them.
 A name's patch point (tests) is this module's attribute, read at each
 call. Every import at the top: install.sh swaps lib/ under running calls.
 """
-import contextlib, ctypes, hashlib, json, os, re, resource, selectors, signal, stat, subprocess, sys, tempfile, time
+import contextlib, ctypes, hashlib, json, os, re, resource, selectors, signal, socket, stat, subprocess, sys, tempfile
+import time
 from datetime import datetime
 
 from labgate import common, config, gateway, policy
@@ -18,14 +19,18 @@ def load_env(path=None):
     labgate.yaml defines. References go only in the secret-refs file, so neither is ever sent as a key."""
     _refuse_legacy()
     env = {}
+    path = path or gateway.SECRETS
     try:   # the mode is checked on the file that was opened (fstat), not on the path before it's opened
-        f = open(path or gateway.SECRETS)
+        f = open(path)
     except FileNotFoundError:
         f = None
+    except OSError as e:   # there, but not a file this user can read: said plainly, never a traceback
+        sys.exit(f"{gateway.PROG}: {path} can't be read ({type(e).__name__}): "
+                 "it must be a file of its user's, chmod 600")
     if f is not None:
         with f:
             if os.fstat(f.fileno()).st_mode & 0o077:
-                sys.exit(f"{gateway.PROG}: {gateway.SECRETS} must be chmod 600")
+                sys.exit(f"{gateway.PROG}: {path} must be chmod 600")
             for line in f:
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
@@ -343,7 +348,7 @@ def _audit(src, key, status):
 
 # References fetched at boot: the secret-refs file beside labgate.yaml (REFS_FILE, root 0644, one
 # <NAME>=<source>:<ref> line each, at most config.MAX_REFS; install.sh doesn't write it) names the references that a
-# boot unit (not shipped: a deployment's own, here called labgate-secrets.service, KillMode=control-group) fetches with
+# boot unit (not shipped: a deployment's own, named in gateway.units.secrets, KillMode=control-group) fetches with
 # `labgate-api --fetch-secrets` as the gateway user at boot, when the file changes and daily: one source read per
 # reference into CACHE_FILE (tmpfs, 0600). A call reads a key from there and never runs a source; a key the latest
 # fetch didn't give (failed, not run yet, an older reference or source definition) refuses the calls that need it
@@ -352,15 +357,21 @@ def _audit(src, key, status):
 # served or kept KEEP_MAX_S or more after it was fetched (a revoked or expired token makes every read fail, so
 # without a limit the kept copy would outlive it: 48 hours), so revoking a source's token stops every credential it
 # gives within 48 hours. No REFS_FILE: nothing here runs and nothing changes.
-REFS_FILE = os.path.join(gateway.INSTALL, "secret-refs")
+REFS_FILE = os.path.join(gateway.INSTALL, gateway.CFG.refs_file)   # gateway.refs_file, secret-refs by default
 LEGACY_KEYS_FILE = os.path.join(gateway.INSTALL, "hl-keys")   # the refs file's old name (op:// lines): refused
 SETKEY_KEYS_FILE = os.path.join(gateway.INSTALL, "setkey-keys")   # the only names setkey takes, where it exists
 SOURCE_KEYS_FILE = os.path.join(gateway.INSTALL, "source-keys")   # --import-keys' names: setkey and delkey refuse them
 SOURCE_KEYS_MAX = 4096   # characters of that file: --import-keys refuses a longer list, source_keys() fails closed
-CACHE_FILE = "/run/labgate/secrets"   # the boot fetch unit's RuntimeDirectory (the gateway user's 0700)
+UNIT = gateway.CFG.units["secrets"]   # its name, for messages
+CACHE_FILE = os.path.join(gateway.CFG.run_dir, "secrets")   # the unit's RuntimeDirectory (the gateway user's 0700)
 CACHE_VERSION = 2
 CACHE_MAX = 8 * 1024 * 1024   # bytes: MAX_REFS values of MAX_VALUE, JSON-escaped (at most twice), fit in it
 KEEP_MAX_S = 48 * 3600   # a value fetched this long ago is refused and not kept; fixed, not config
+# The boot fetch can start before DNS answers (a container's network-online.target doesn't wait for it), and then every
+# read fails and is posted. So a source's wait_for host is looked up every DNS_POLL_S until it resolves, for at most
+# DNS_WAIT_S in all (plus one resolver timeout); then the reads run anyway, and their own errors say what's wrong.
+DNS_WAIT_S = 60
+DNS_POLL_S = 2
 CLOCK_SLACK_S = 3600   # a fetch time this far ahead of the clock is refused (a time that would never expire)
 KEY_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 
@@ -368,7 +379,7 @@ KEY_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 def _refuse_legacy():
     """Every call refused while the refs file's old name exists: its op:// lines are no longer read, and serving its
     keys from secrets.env instead would be a silent change."""
-    if os.path.lexists(LEGACY_KEYS_FILE):
+    if REFS_FILE != LEGACY_KEYS_FILE and os.path.lexists(LEGACY_KEYS_FILE):   # named so on purpose: its lines are checked
         policy.refuse("secret-unavailable",
                       f"{gateway.PROG}: {LEGACY_KEYS_FILE} exists: that's the secret-refs file's old name, and its "
                       f"lines are no longer read. Every call refused until an admin moves them to {REFS_FILE} as "
@@ -479,7 +490,7 @@ def read_cache():
     try:
         fd = os.open(CACHE_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        return SecretUnavailable("not fetched since the gateway started (labgate-secrets.service)")
+        return SecretUnavailable(f"not fetched since the gateway started ({UNIT})")
     except OSError as e:
         return SecretUnavailable(f"{CACHE_FILE} can't be read ({type(e).__name__}): not used")
     with os.fdopen(fd, "rb") as f:
@@ -528,7 +539,7 @@ class Env(dict):
         return self[key] if key in self else default
 
     def boot_keys(self):
-        """The refs file's references, fetched by labgate-secrets.service, sorted."""
+        """The refs file's references, fetched by the boot fetch, sorted."""
         return sorted(self._boot)
 
     def shadowed(self):
@@ -555,7 +566,7 @@ class Env(dict):
         e = c["keys"].get(key)
         if not _entry_current(e, self._boot[key]):
             raise SecretUnavailable(f"{key}: not fetched for the secret-refs file's current reference and source "
-                                    "definition (labgate-secrets.service runs at boot, when the file changes, and "
+                                    f"definition ({UNIT} runs at boot, when the file changes, and "
                                     "daily)")
         v = e.get("value")
         if e.get("status") != "ok" or not isinstance(v, str) or not v or not v.isprintable():
@@ -576,6 +587,32 @@ def source_of(value):
     return got[0].name if got else "?"
 
 
+def _resolves(host):
+    """True when host resolves (any address), False on any resolver error. The resolver's own timeout bounds it."""
+    try:
+        return bool(socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM))
+    except (OSError, UnicodeError):
+        return False
+
+
+def wait_for_dns(hosts, clock=time.monotonic, sleep=time.sleep):
+    """Wait until every one of hosts resolves, at most DNS_WAIT_S in all. True when they do, False when not in time; the
+    unit's journal gets a line either way when it had to wait. It only delays the fetch, never skips it. clock and
+    sleep are the tests'."""
+    start = clock()
+    for host in hosts:
+        while not _resolves(host):
+            waited = clock() - start
+            if waited >= DNS_WAIT_S:
+                print(f"{gateway.PROG}: --fetch-secrets: {host} didn't resolve within {DNS_WAIT_S} s; fetching anyway")
+                return False
+            sleep(min(DNS_POLL_S, max(0.0, DNS_WAIT_S - waited)))
+    waited = clock() - start
+    if waited >= 1:
+        print(f"{gateway.PROG}: --fetch-secrets: waited {int(waited)} s for {', '.join(hosts)} to resolve")
+    return True
+
+
 def fetch_secrets():
     """labgate-api --fetch-secrets, the boot unit's (as the gateway user: at boot, when REFS_FILE changes,
     daily): each of the refs file's references read once from its source into CACHE_FILE, written whole (a key that
@@ -589,7 +626,7 @@ def fetch_secrets():
     again. Exit 1 when any key failed (the unit retries, backing off).
     Refused through labgate-ssh: no client starts a fetch. No REFS_FILE: removes any copy left and does nothing else."""
     if gateway.restricted():   # defence in depth: cli.main refuses it through labgate-ssh before it gets here
-        policy.refuse("fetch-secrets-restricted", f"{gateway.PROG}: --fetch-secrets is for labgate-secrets.service only")
+        policy.refuse("fetch-secrets-restricted", f"{gateway.PROG}: --fetch-secrets is for {UNIT} only")
     # systemd stops a fetch that runs past TimeoutStartSec (or a restart, a stop) with SIGTERM; a hangup sends SIGHUP,
     # Ctrl-C SIGINT. Each becomes an exception here (STOP_SIGNALS), so the cleanup runs (Python's default would end
     # the run without it): the running source's process group is killed (_collect), and the reads that finished are
@@ -621,6 +658,8 @@ def fetch_secrets():
             os.unlink(CACHE_FILE)
         print(f"{gateway.PROG}: no references in the secret-refs file: nothing to fetch")
         return 0
+    # Before the try: a stop while it waits (Stopped) leaves the copy as it was, as no read has run
+    wait_for_dns(sorted({s.wait_for for s, _ in map(parse_reference, refs.values()) if s.wait_for}))
     keep, expired = None, False
     try:   # any way out before the new copy is in place removes the old one (but a stop's, above): no older value
         env = load_env()
@@ -692,7 +731,7 @@ def fetch_secrets():
                 raise
         except OSError as e:   # no RuntimeDirectory (not run by the unit): nothing written, the calls stay refused
             sys.exit(f"{gateway.PROG}: --fetch-secrets: can't write {CACHE_FILE} ({type(e).__name__}); "
-                     f"labgate-secrets.service makes {d}")
+                     f"{UNIT} makes {d}")
     except Stopped as s:   # before any read finished (or while writing): nothing new learned
         if not keep:
             with contextlib.suppress(OSError):
@@ -720,8 +759,8 @@ def fetch_secrets():
             "reads, so the calls that need these keys are refused until a fetch works"
             + (f" (every finished read failed too, so the copy fetched {_when(kept.get('at'))} is kept until it "
                f"expires)" if kept else "")
-            + f":\n```{lines}```\nIs labgate-secrets.service's TimeoutStartSec long enough for its sources? "
-            f"`{gateway.hint('log_unit', unit='labgate-secrets.service')}`")
+            + f":\n```{lines}```\nIs {UNIT}'s TimeoutStartSec long enough for its sources? "
+            f"`{gateway.hint('log_unit', unit=UNIT)}`")
     elif kept and errors != was:
         lines = "\n".join(policy.slack_text(f"{k}: {v}") for k, v in sorted(errors.items()))
         served = sorted(k for k, e in out["keys"].items() if e.get("status") == "ok")
@@ -733,16 +772,16 @@ def fetch_secrets():
             f"working on it until a fetch works or it expires at {_when(until)} ({KEEP_MAX_S // 3600} h after it was "
             f"fetched; then they're refused)"
             + (f" ({', '.join(still)} still refused: not in that copy)" if still else "")
-            + f", and a value rotated since then isn't picked up:\n```{lines}```\nlabgate-secrets.service "
+            + f", and a value rotated since then isn't picked up:\n```{lines}```\n{UNIT} "
             f"tries again in 5 minutes, then less often (at most 2 hours apart): "
-            f"`{gateway.hint('log_unit', unit='labgate-secrets.service')}`")
+            f"`{gateway.hint('log_unit', unit=UNIT)}`")
     elif errors and errors != was:
         lines = "\n".join(policy.slack_text(f"{k}: {v}") for k, v in sorted(errors.items()))
         policy.post_or_spool(
             f":warning: {gateway.GW}: secret-source keys not fetched, so the calls that need them are refused until a "
-            f"fetch works (no older value is used):\n```{lines}```\nlabgate-secrets.service tries again in 5 "
+            f"fetch works (no older value is used):\n```{lines}```\n{UNIT} tries again in 5 "
             f"minutes, then less often (at most 2 hours apart), daily and at each change of "
-            f"the secret-refs file: `{gateway.hint('log_unit', unit='labgate-secrets.service')}`")
+            f"the secret-refs file: `{gateway.hint('log_unit', unit=UNIT)}`")
     elif was and not errors:
         policy.post_or_spool(
             f":white_check_mark: {gateway.GW}: secret-source keys fetched again: {', '.join(sorted(refs))}")
@@ -764,8 +803,8 @@ def _post_expired(prev, refs, errors):
             f":no_entry: {gateway.GW}: the secrets copy fetched {_when(prev.get('at'))} expired "
             f"({KEEP_MAX_S // 3600} h with no fetch working since: a revoked or expired token, or a long outage?), so "
             f"it's dropped and {gateway.GW} now refuses {', '.join(sorted(refs))} (secret-unavailable) until a fetch "
-            f"works" + (f":\n```{lines}```\n" if lines else ". ") + "labgate-secrets.service tries again, at most 2 hours "
-            f"apart: `{gateway.hint('log_unit', unit='labgate-secrets.service')}`") == "lost":
+            f"works" + (f":\n```{lines}```\n" if lines else ". ") + f"{UNIT} tries again, at most 2 hours "
+            f"apart: `{gateway.hint('log_unit', unit=UNIT)}`") == "lost":
         print(f"{gateway.PROG}: the expiry couldn't be posted or spooled (unreported)")
 
 
@@ -808,7 +847,7 @@ def source_check(env):
     lines = []
     c = env.cache()
     lines.append(f"secrets fetch: {c}" if isinstance(c, SecretUnavailable) else
-                 f"secrets fetch {_when(c.get('at'))} (labgate-secrets.service)")
+                 f"secrets fetch {_when(c.get('at'))} ({UNIT})")
     failed = c.get("failed") if isinstance(c, dict) else None
     if isinstance(failed, dict):   # every read of a later run failed, so this copy was kept
         # The times a served value depends on, as the ⚠️ post's and the calls' checks: the copy's and each

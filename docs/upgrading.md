@@ -13,6 +13,20 @@ what changed in every version since yours, so you can skip versions. For each on
 It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
 `--config` is never changed: you only get the warnings.
 
+## From 0.10.0 to 0.11.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
+
+- **New settings, if you want them:** `refs_file`, `run_dir` and `units` under `gateway:`, for an install that uses other
+  names ([configuration](design.md#configuration)), and `wait_for` on a secret source
+  ([secret sources](design.md#secret-sources)). Without them everything is where it was.
+- **With Slack:** `--actions` tried with a key that may not run it is now posted. Before, only the log had it.
+- **If a script reads errors:** a failed `--jq`'s error is now cut at `--max` (20,000 characters unless you set it, and never
+  under 1,000). `--max 0` gives all of it. A secrets file that can't be opened gives one plain line.
+
+**Going back to 0.10.0:** first take out `refs_file`, `run_dir`, `units` and `wait_for`, if you used them. An older version
+refuses every call when it finds a line it doesn't know.
+
 ## From 0.9.0 to 0.10.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml` unless your agent uploads JSON under a

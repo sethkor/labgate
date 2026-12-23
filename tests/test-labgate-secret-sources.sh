@@ -87,7 +87,7 @@ EOF
 chmod 755 "$S/fake-source"
 
 HOME=$T timeout 600 python3 -I - "$PWD/tests" "$T" "$S" <<'PY'
-import contextlib, io, json, os, shutil, signal, stat, subprocess, sys, time
+import contextlib, functools, io, json, os, shutil, signal, stat, subprocess, sys, time
 sys.dont_write_bytecode = True
 TESTS, T, S = sys.argv[1:4]
 sys.path.insert(0, TESTS)
@@ -877,6 +877,68 @@ rc, out, log = run("setkey", "OP_SERVICE_ACCOUNT_TOKEN", role="admin")
 check("setkey: the token passes the list (then needs a terminal, as before)", "reason=setkey-no-terminal" in log
       and "setkey-not-allowed" not in log, log)
 os.unlink(secrets.SETKEY_KEYS_FILE)
+
+# --- gateway.refs_file: hl-keys, the old name on purpose: its lines are read as any refs file's ------------------------
+name = secrets.REFS_FILE
+refs({"HASS_TOKEN": GH, "PBS_TOKEN_SECRET": MAIL}); fetch()
+os.rename(name, secrets.LEGACY_KEYS_FILE)
+secrets.REFS_FILE = secrets.LEGACY_KEYS_FILE
+rc, out, log = hass()
+check("refs_file: hl-keys: the calls read it, not refused as the old file", rc == 0 and auth() == "Bearer s3cret-gh", (rc, out))
+os.rename(secrets.LEGACY_KEYS_FILE, name)
+secrets.REFS_FILE = name
+
+# --- wait_for: the fetch waits for a source's host to resolve, then reads ----------------------------------------------
+resolved, sleeps, answers, clock = [], [], [], [1000.0]
+def fake_resolves(host):
+    resolved.append((host, len(srclog())))   # with how many reads had run by then: none
+    return answers.pop(0) if answers else True
+def fake_sleep(s):
+    sleeps.append(s); clock[0] += s
+real_dns = (secrets._resolves, secrets.wait_for_dns)
+def waits(*ans):
+    """A fetch in which the host's lookups answer ans, then True."""
+    resolved.clear(); sleeps.clear(); answers[:] = ans
+    return fetch()
+secrets._resolves = fake_resolves   # a fake clock for the wait alone
+secrets.wait_for_dns = functools.partial(real_dns[1], clock=lambda: clock[0], sleep=fake_sleep)
+src = secrets.SOURCES["1password"]
+rc, out, log = waits()
+check("wait_for not set: no lookup, no wait", rc == 0 and resolved == [] and sleeps == [] and len(srclog()) == 2, (out, resolved))
+src.wait_for = "vault.example.com"
+rc, out, log = waits()
+check("wait_for: resolves at once: one lookup, no wait, no line", rc == 0 and resolved == [("vault.example.com", 0)] and sleeps == []
+      and "resolve" not in out, (out, resolved))
+rc, out, log = waits(False, False, False)
+check("wait_for: resolves later: polled until it does, then the reads, none before", rc == 0
+      and resolved == [("vault.example.com", 0)] * 4 and sleeps == [2, 2, 2] and len(srclog()) == 2
+      and "waited 6 s for vault.example.com to resolve" in out, (out, resolved, sleeps))
+rc, out, log = waits(*[False] * 1000)
+check("wait_for: never resolves: 60 s, then it reads anyway", rc == 0 and sum(sleeps) == secrets.DNS_WAIT_S == 60 and len(srclog()) == 2
+      and "vault.example.com didn't resolve within 60 s; fetching anyway" in out, (out, sum(sleeps)))
+secrets.SOURCES["vault"].wait_for = "unused.example.com"
+waits()
+check("wait_for: only the sources the refs file uses are waited for", [h for h, _ in resolved] == ["vault.example.com"], resolved)
+secrets.SOURCES["vault"].wait_for = None
+kept = cache()
+def stopped(host):
+    os.kill(os.getpid(), signal.SIGTERM); time.sleep(5); return True
+secrets._resolves = stopped
+rc, out, log = fetch()
+for s in secrets.STOP_SIGNALS:
+    signal.signal(s, signal.SIG_DFL)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, secrets.STOP_SIGNALS)
+check("wait_for: stopped while waiting: the copy as it was, no read run", rc not in (0, 1) and cache() == kept and srclog() == []
+      and "stopped (SIGTERM)" in str(out), (rc, out))
+refs(None)
+secrets._resolves = fake_resolves
+waits()
+check("wait_for: no refs file: no lookup", resolved == [], resolved)
+secrets._resolves, secrets.wait_for_dns = real_dns
+src.wait_for = None
+check("_resolves: a name that can't exist is False, never an error", secrets._resolves("no-such-host.invalid") is False
+      and secrets._resolves("a" * 64 + ".invalid") is False)
+check("_resolves: localhost is True", secrets._resolves("localhost") is True)
 
 print("All secret-source checks passed" if not fails else f"{fails} secret-source check(s) failed")
 sys.exit(1 if fails else 0)

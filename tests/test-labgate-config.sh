@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 timeout 120 python3 -I - "$PWD/lib" "$PWD/labgate-api" "$PWD/tests/fixtures/labgate.yaml" "$T" <<'PY'
-import importlib.machinery, importlib.util, json, os, shutil, subprocess, sys
+import importlib.machinery, importlib.util, json, os, re, shutil, subprocess, sys
 from datetime import datetime, timedelta, timezone
 sys.dont_write_bytecode = True
 LIB, HL, OURS, T = sys.argv[1:5]
@@ -39,6 +39,9 @@ check("defaults: no name (the caller's: the host name), role agent, labgate's ow
       and d.state_dir == os.path.expanduser("~/.local/state/labgate"))
 check("defaults: UTC, the cert check at 10 with 14 days, no secret sources",
       d.tz is timezone.utc and d.tz_name == "UTC" and (d.check_hour, d.min_days) == (10, 14) and d.secret_sources == {})
+check("defaults: the refs file, the boot fetch's directory and the units have the names they always had",
+      (d.refs_file, d.run_dir) == ("secret-refs", "/run/labgate")
+      and d.units == {"secrets": "labgate-secrets.service", "actions": "labgate-actions.service"}, vars(d))
 check("defaults: journalctl hints, ssh {name} and {name}-admin",
       d.hint("log", name="gw", id="9") == "journalctl -t gw" and d.hint("log_unit", unit="u.service") == "journalctl -u u.service"
       and d.hint("client_ssh", name="gw") == "ssh gw" and d.hint("admin_ssh", name="gw") == "ssh -t gw-admin")
@@ -136,6 +139,24 @@ check("secrets_file and state_dir under the home, as ~/ or spelled out",
       (c.secrets_file, c.state_dir) == (H + "/s/secrets.env", H + "/st"), (c.secrets_file, c.state_dir))
 refused("op_bin is gone (secret_sources instead)", "gateway: {op_bin: /usr/local/bin/op}\n",
         "f.yaml:1: unknown key gateway.op_bin")
+# refs_file, run_dir, units: the names an install already uses
+g = parse("gateway: {refs_file: key-refs, run_dir: /run/gateway, units: {secrets: gw-fetch.service}}\n")
+check("refs_file, run_dir and units load; a unit left out keeps its default", (g.refs_file, g.run_dir) == ("key-refs", "/run/gateway")
+      and g.units == {"secrets": "gw-fetch.service", "actions": "labgate-actions.service"}, vars(g))
+check("units: one file's setting doesn't change the defaults", parse("").units["secrets"] == "labgate-secrets.service")
+check("run_dir: deeper under /run", parse("gateway: {run_dir: /run/a/b}\n").run_dir == "/run/a/b")
+for bad in ("instance", "targets", "max-writes-per-window", "setkey-keys", "source-keys", "slack-webhook",
+            "slack-webhook-routine", "lib", "labgate-api", "labgate-ssh", "labgate.yaml", "../key-refs", "/etc/key-refs",
+            "a/b", "Keys", "-keys", "", "a", "x" * 33):
+    refused(f"refs_file {bad[:24]!r}: one of labgate's own, or not a plain name", f"gateway: {{refs_file: '{bad}'}}\n",
+            "f.yaml:1: gateway.refs_file")
+for bad in ("/run", "/run/", "/run/../etc", "/run/x/..", "/run//x", "/run/./x", "/run/x/", "/runx", "/tmp/x", "/", "~/x", "run/x", ""):
+    refused(f"run_dir {bad!r}: not a directory under /run", f"gateway: {{run_dir: '{bad}'}}\n", "f.yaml:1: gateway.run_dir")
+for bad in ("gw-fetch", "gw-fetch.timer", "-x.service", "a b.service", "../x.service", "$(id).service", ".service",
+            "x" * 101 + ".service"):
+    refused(f"units {bad[:24]!r}: not a service's name", f"gateway:\n  units: {{secrets: '{bad}'}}\n", "f.yaml:2: gateway.units.secrets")
+refused("units: one labgate doesn't name", "gateway:\n  units: {slack: x.service}\n", "f.yaml:2: unknown key gateway.units.slack")
+refused("units: not a mapping", "gateway: {units: x.service}\n", "f.yaml:1: gateway.units: expected a mapping")
 refused("a webhook file under ~", "notify:\n  slack: {webhook_file: ~/hook}\n", "f.yaml:2: notify.slack.webhook_file: an absolute path")
 refused("a hint naming a field it doesn't take", "gateway:\n  hints:\n    client_ssh: 'ssh {id}'\n", "f.yaml:3: gateway.hints.client_ssh: {id}")
 refused("a hint reaching for an attribute", "gateway:\n  hints:\n    log: '{name.__class__}'\n", "f.yaml:3: gateway.hints.log")
@@ -236,6 +257,17 @@ check("refs: no spaces unless ref_spaces; ref_pattern narrows",
 check("a source's definition changes with its command, env, token and reference rules",
       len({repr(src.definition()) for src in s.values()}) == 3)
 SRC = "secret_sources:\n  v:\n"
+CMD = "    command: [/usr/bin/bao, '{ref}']\n"
+w = {h: parse(SRC + CMD + (f"    wait_for: {h}\n" if h else "")).secret_sources["v"]
+     for h in (None, "vault.example.com", "vault", "a-b.example", "x" * 63 + ".example")}
+check("wait_for: a host name, none unless it's set", [s.wait_for for s in w.values()] == list(w), [s.wait_for for s in w.values()])
+check("wait_for isn't part of a source's definition: adding it doesn't drop the values already fetched",
+      len({repr(s.definition()) for s in w.values()}) == 1)
+for bad in ("https://vault.example.com", "vault.example.com:8200", "vault.example.com/x", "a b", "-a.example", "a-.example",
+            "a..example", "a.example.", "", "a_b.example", "[2001:db8::1]", "x" * 64 + ".example", "a." * 127 + "com"):
+    refused(f"wait_for {bad[:24]!r}: not a host name", SRC + CMD + f"    wait_for: '{bad}'\n",
+            "f.yaml:4: secret_sources.v.wait_for: a host name")
+refused("wait_for: a list", SRC + CMD + "    wait_for: [a.example]\n", "f.yaml:4: secret_sources.v.wait_for: expected a single value")
 for name, body, want in (
         ("no command", "    token: T\n", "f.yaml:2: secret_sources.v: command is required"),
         ("a command that isn't a list", "    command: /usr/bin/bao kv get {ref}\n", "f.yaml:3: secret_sources.v.command: a list"),
@@ -468,5 +500,30 @@ except SystemExit as e:
 check("hl: public defaults for what the file leaves out (no Slack: no webhook, post() says no)",
       sub.WEBHOOK_FILE is None and sub.ROUTINE_WEBHOOK_FILE is None and sub.post("x") is False and sub.CALLER_ROLE == "agent"
       and "agent" in sub.ROLES and "claude" not in sub.ROLES)
+
+# The names in use: the defaults', then an install's own
+def names():
+    sec, pol = sys.modules["labgate.secrets"], sys.modules["labgate.policy"]
+    pol.TIMER_KINDS.add("write")   # as a plugin's timed action does
+    return (os.path.relpath(sec.REFS_FILE, os.path.realpath(gw)), sec.CACHE_FILE, sec.UNIT,
+            re.findall(r"[a-z-]+[.]service", pol._group_summary("write", 3)))
+got = names()
+check("hl: by default the refs file, the copy and the units are where they always were",
+      got == ("secret-refs", "/run/labgate/secrets", "labgate-secrets.service", ["labgate-actions.service"]), got)
+open(cfgf, "w").write("gateway:\n  refs_file: key-refs\n  run_dir: /run/gateway\n"
+                      "  units: {secrets: gw-fetch.service, actions: gw-timer.service}\n")
+load_hl(os.path.join(gw, "hl"), "hl_names")
+got = names()
+check("hl: ... and labgate.yaml's when it sets them, the Slack summary's too",
+      got == ("key-refs", "/run/gateway/secrets", "gw-fetch.service", ["gw-timer.service"]), got)
+# plugins/ is looked for beside the labgate package, wherever that is
+def plugin_dir(lib):
+    return subprocess.run([sys.executable, "-I", "-c", "import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); "
+                           "from labgate import gateway; print(gateway.PLUGIN_DIR)", lib], capture_output=True, text=True).stdout.strip()
+other = os.path.join(os.path.realpath(T), "elsewhere")
+shutil.copytree(LIB, other)
+check("the plugin directory is lib/plugins in a normal install", plugin_dir(LIB) == os.path.join(os.path.realpath(LIB), "plugins"),
+      plugin_dir(LIB))
+check("... and beside the package when it's installed somewhere else", plugin_dir(other) == os.path.join(other, "plugins"), plugin_dir(other))
 sys.exit(1 if fails else 0)
 PY

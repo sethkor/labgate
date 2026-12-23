@@ -89,6 +89,8 @@ The AWS and GitHub gateways have fixed lists of their own: [docs/aws.md](docs/aw
 one](docs/design.md#writes-the-write-allowlist)) and a key with the permission:
 
 - UniFi Network: *"Restart the downstairs Wi-Fi access point."* ([how](#example-restart-one-access-point))
+- UniFi Network: *"Draft a firewall rule that stops the cameras reaching the internet."*
+  ([how](#example-draft-a-firewall-rule-that-you-switch-on))
 - UniFi Network: *"Give the printer a fixed IP address."*
 - UniFi Protect: *"Rename the camera called G5 Bullet to Driveway."*
 - Home Assistant: *"Turn off all the lights downstairs."*
@@ -122,6 +124,30 @@ downstairs Wi-Fi access point, and tell me when it's back online."*
 
 Wi-Fi from that access point drops while it restarts. If your agent's own computer is connected through it, the agent may
 lose the gateway for a few minutes too.
+
+### Example: draft a firewall rule that you switch on
+
+A wrong firewall rule can cut you off or let something in. With this rule the agent can create firewall rules only
+switched off. You read each one in UniFi and turn it on yourself:
+
+```yaml
+targets:
+  unifi-network:
+    url: https://unifi.home.arpa
+    writes:
+      rules:
+        - method: POST
+          path: /proxy/network/integration/v1/sites/{site}/firewall/policies
+          body: [name, description, enabled, action, source, destination, ipProtocolScope, connectionStateFilter,
+                 ipsecFilter, loggingEnabled, reportFlowEnabled, schedule]
+          values: {enabled: "false"}
+```
+
+Then ask: *"Draft a firewall rule that stops the cameras reaching the internet. Check my existing rules first, and tell me
+in plain words what it would block."*
+
+To let the agent create rules that work straight away, leave the `values:` line out. Take a UniFi backup first, and make
+sure a mistake can't lock you out of the console.
 
 ### Example: create an automation
 

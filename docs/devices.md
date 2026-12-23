@@ -86,7 +86,10 @@ For the last two rows, delete the key on the device when the project ends, and p
 
 **On the day,** the device refuses the key. The agent's calls to it fail with HTTP 401 (not authorised), and `check`
 shows which device: `proxmox-ve HTTP 401`, for example. Nothing warns you beforehand, so set a calendar reminder for a
-week earlier. Then move the date, or make a new key and save it with `setkey`, which replaces the old one.
+week earlier. Then:
+
+- On Proxmox VE and Proxmox Backup Server, move the date. (A new token there would need its role given again.)
+- On the others, make a new key and save it with `setkey`, which replaces the old one.
 
 ## UniFi Protect
 
@@ -379,7 +382,7 @@ pveum user token modify labgate@pve agent --expire "$(date -d '+1 year' +%s)"
 ```
 
 The secret stays the same, so there's nothing to change on the gateway. `pveum user token list labgate@pve` shows the
-date, in the same seconds: `date -d @<number>` turns it back into a date.
+date, in the same seconds: `date -d @1830000000`, with your number, turns it back into a date.
 
 **To catch every forgotten token, not only labgate's,** Proxmox VE 9.3 and later can set a longest lifetime for all new
 tokens, under **Datacenter → Options → API Token Policy**. For example, 90 days (7776000 seconds):
@@ -389,8 +392,9 @@ pvesh set /cluster/options --token-policy max-lifetime=7776000,default-to-max-li
 ```
 
 - A token made with no end date then gets the longest one allowed. Without `default-to-max-lifetime=1` it's refused.
-- A date beyond the limit is refused, so with this example use `'+90 days'` or less in the commands above.
+- A date beyond the limit is refused, so with this example use `'+89 days'` or less in the commands above.
 - Tokens you already have aren't changed.
+- The command sets the whole policy. If you already have one, put its other settings in the list too.
 - In a cluster, upgrade every node first: an older node ignores the policy, and can remove it.
 
 From Proxmox's [User Management](https://pve.proxmox.com/pve-docs/chapter-pveum.html) chapter ("Token Policy").
@@ -509,7 +513,7 @@ a token. To move the date, edit the token under **Configuration → Access Contr
 backup server:
 
 ```sh
-proxmox-backup-debug api set access/users/labgate@pbs/token/agent --expire "$(date -d '+1 year' +%s)"
+proxmox-backup-debug api set /access/users/labgate@pbs/token/agent --expire "$(date -d '+1 year' +%s)"
 ```
 
 The secret stays the same. `proxmox-backup-manager user list-tokens labgate@pbs` shows the date.

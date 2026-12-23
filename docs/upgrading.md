@@ -15,10 +15,15 @@ It never adds a permission to your file. Installing the same version again chang
 
 ## From 0.9.0 to 0.10.0
 
-Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml` unless your agent uploads JSON under a
+rule with `files: raw`.
 
-- **A rule with `files: raw` refuses a few more JSON content types** in `--upload-type`: `application/x-json`,
-  `text/x-json`, `application/x-ndjson` and `application/ndjson`.
+- **A rule with `files: raw` refuses a few more JSON content types** in `--upload-type`: `x-json`, `ndjson` and
+  `x-ndjson`, each under both `application/` and `text/`. `install.sh` names the targets with such a rule. If your
+  agent sends one of these types, what to do instead is the same as [from 0.8.0](#from-080-to-090).
+- **`check`'s line about `writes: open`** now says that file uploads are included, if a script reads it.
+
+**Going back to 0.9.0:** there's nothing to take out of `labgate.yaml` first.
 
 ## From 0.8.0 to 0.9.0
 
@@ -45,7 +50,11 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   none until you add one with `files:`. If you'd rather your agent didn't send files, replace `open` with rules
   ([uploads](design.md#uploads-sending-a-file)).
   If you skip 0.8.0 for a later release, `install.sh` names the targets this affects:
-  ``note: `writes: open` now also allows sending files: proxmox-ve``.
+
+  ```text
+  labgate-install: note: `writes: open` now also allows sending files: proxmox-ve (docs/upgrading.md)
+  ```
+
 - **If you wrote a plugin:** `--upload`, `--upload-type`, `--form-file` and `--form-field` are labgate's own options now,
   so a plugin that adds one of those names is left out. On a target that takes its own words, such as an AWS gateway's,
   put a word like that after `--`.

@@ -153,6 +153,27 @@ Python's (3.11 or later), and add `"--ssh", "/path/to/ssh"` to `args` if it can'
 Restart Desktop; the tools appear under the server's name and Desktop asks before each call unless you
 allow it.
 
+## Several calls at once
+
+- **Reads run side by side**, at most four calls at a time, writes included. Each is its own SSH connection, and the
+  installer's sshd starts dropping new ones when five are still logging in (`MaxStartups`), other clients' included.
+- **Writes run one at a time, in the order they were sent.** A write and a read of the same target keep their order
+  too: a read sent after a write waits for it and shows its result, and a write waits for the reads sent before it.
+  Reads of other targets don't wait, so a backup (up to ten minutes) holds only its own target's calls and other
+  writes. Two targets that are one device (a UniFi console's apps, for example) count as two.
+- What's sent after `<gw>_refresh_tools` waits for it and gets the new tools.
+- **Cancelling** (`notifications/cancelled`) stops that call's ssh, or drops the call if it was still waiting its
+  turn, and nothing more is sent for it. **A cancelled write may have been made all the same**: stopping ssh doesn't
+  undo what the gateway already passed on. The same goes for a write that timed out or lost its connection. Read the
+  current state before repeating one. A cancel is logged on stderr, with whether the call had been sent.
+- **Progress:** a call whose request has a `progressToken` gets a `notifications/progress` about every 5 seconds until
+  its answer, with the seconds so far and whether it's running or waiting its turn. How far the device has got isn't
+  known.
+- **When the client leaves:** closing the adapter's input alone doesn't stop anything, since a script may pipe its
+  requests and close; everything asked is answered, then the adapter exits. When its output is closed too, or it gets
+  a `SIGTERM`, it exits at once: running reads are stopped, waiting calls are never sent, and a write that's running is
+  left to finish on its own, with its answer lost.
+
 ## Security notes
 
 - **Why stdio, not a remote MCP server on the gateway:** a network MCP server needs HTTP, TLS, OAuth and code that
@@ -177,9 +198,6 @@ allow it.
   the network can set. The adapter returns output as plain text content and never acts on it; the server's
   instructions tell the model the same. The defence against prompt injection is the gateway's allowlist and its
   write announcements, and your permission prompts on `_write` tools.
-- Calls run one at a time, in the order they were sent; a slow call (a backup waits up to ten minutes) holds the
-  others. `ping` is answered meanwhile. When the client closes the adapter's input, what it had already asked is
-  still answered before the adapter exits.
 - **Cached tool lists stay with one user:** the results that carry cache hints say `cacheScope: private`, because the
   tools depend on your key's role.
 

@@ -21,8 +21,8 @@ Usage:
   labgate-api allow suggest <target> --since <when>  # on the gateway only: writes: rules for the writes the journal saw
 
 targets: labgate.yaml's, by the names it gives them (by default their types: unifi-network, unifi-protect,
-         unifi-access (read-only), home-assistant, proxmox-ve, proxmox-backup), then the plugins'; HL_TARGETS in
-         secrets.env can enable fewer
+         unifi-access, home-assistant, proxmox-ve, proxmox-backup), then the plugins'; HL_TARGETS in secrets.env can
+         enable fewer
 body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgate-ssh)
 --jq:    filter the output with jq before printing (saves tokens)
 --max:   truncate output to N chars (default 20000, 0 = no limit); the "…[truncated" line goes to stderr

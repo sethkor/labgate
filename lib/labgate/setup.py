@@ -236,7 +236,9 @@ def _questions(ask):
         if "cert_sha256" in config.TYPES[typ]["keys"]:   # unifi-access: without its pin every connection is refused
             t["cert_sha256"] = _ask(ask, f"{n}'s certificate SHA-256 (openssl x509 -noout -fingerprint -sha256)",
                                     _matching(config.CERT_SHA256, "64 hex digits, or 32 colon-separated pairs"))
-        t["writes"] = _ask(ask, f"{n}'s writes (absent: read-only; open: any write)", _choice(WRITES_CHOICES),
+        doors = ", unlocking every door included: a rule for one door is safer, docs/devices.md" \
+            if typ == "unifi-access" else ""
+        t["writes"] = _ask(ask, f"{n}'s writes (absent: read-only; open: any write{doors})", _choice(WRITES_CHOICES),
                            "absent")
         try:   # the file so far, with this target, as the gateway would load it (key slots, clashes): else ask again
             validate(render({**a, "targets": a["targets"] + [t]}), "labgate.yaml")

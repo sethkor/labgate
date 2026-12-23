@@ -29,8 +29,8 @@ targets:
 ```
 
 A name is 2 to 31 lower-case letters, digits and `-`, starting with a letter. Each target has its own URL, its own keys,
-its own `writes:` (read-only until you add one: [design.md](design.md#writes-the-write-allowlist); UniFi Access stays
-read-only whatever `writes:` says) and its own lines in the audit log.
+its own `writes:` (read-only until you add one: [design.md](design.md#writes-the-write-allowlist)) and its own lines in
+the audit log.
 
 **Its keys** are named after the target: the name in capitals, `-` becoming `_`, then the type's suffix.
 

@@ -6,7 +6,8 @@
 # the target, and the device's JSON on stdout. Access is pinned to the stub's own certificate (labgate.yaml's
 # cert_sha256), and its pin is tested on its own: unset, wrong, or right as the documented openssl one-liner
 # (http.fingerprint_command) prints it, with and without ACCESS_TLS_INSECURE=1 (which never skips it); the port the
-# error names behind a CONNECT proxy; two Access targets on one endpoint, each pin checked. Needs python3-yaml and
+# error names behind a CONNECT proxy; two Access targets on one endpoint, each pin checked. Access's writes: absent, a
+# rule for one door and open, for the agent and admin roles, with classify and help --json. Needs python3-yaml and
 # openssl (without openssl, the one-liner's case is skipped, or fails when CI is set).
 # Run: tests/test-labgate-targets-unifi.sh
 set -uo pipefail
@@ -120,6 +121,76 @@ targets:
     check("access PUT unlock: nothing reached the device", len(stub.requests) == n, stub.requests[n:])
     check("access PUT unlock: the refusal is audited against access",
           audit_has(audit, "event=refused", "target=access", "reason=not-allowed"), audit)
+
+    # --- access's writes: absent (read-only), a rule for one door, open; its path checks for every role; the log export a
+    # read. Each case sent (or refused, nothing sent), and classify and help --json (matched as the MCP adapter does)
+    # say the same ---
+    sys.path.insert(0, os.path.join(os.path.dirname(TESTS), "mcp"))
+    import labgate_mcp
+    csv = 'time,actor,door\n2026-01-01,"A, B",Front\n'
+    API = "/api/v1/developer"
+    stub.answer("POST", API + r"/system/logs", body={"code": "SUCCESS", "data": {"hits": []}})
+    stub.answer("POST", API + r"/system/logs/export", body=csv.encode(), headers={"Content-Type": "text/csv"})
+    for m in ("PUT", "POST", "PATCH", "DELETE"):
+        stub.answer(m, API + r"/(doors|visitors|users|webhooks)/.*", body={"code": "SUCCESS"})
+    stub.answer("GET", API + r"/webhook/x", body={"code": "SUCCESS"})
+    stub.answer("GET", API + r"/webhooks/endpoints", body={"code": "SUCCESS", "data": []})
+    def door_gw(name, writes=""):
+        d = os.path.join(T, f"writes-{name}")
+        os.mkdir(d)
+        return stubhttp.Gateway(d, f"gateway: {{name: gw}}\nnotify: none\ntargets:\n  door:\n    type: unifi-access\n"
+                                f"    url: {stub.url}\n    cert_sha256: {stub.cert_sha256}\n{writes}", {"DOOR_TOKEN": "tok"})
+    GWS = {"absent": door_gw("absent"),
+           "a rule": door_gw("rule", "    writes:\n      rules:\n        - method: PUT\n          path: /doors/{door}/unlock\n"
+                                     "          match: {door: d1}\n"),
+           "open": door_gw("open", "    writes: open\n")}
+    UNLOCK, OTHER = ("PUT", "/doors/d1/unlock"), ("PUT", "/doors/d2/unlock")
+    LOCK, EVERY, GONE = ("PUT", "/doors/d1/lock_rule"), ("PUT", "/doors/settings/emergency"), ("DELETE", "/visitors/v1")
+    BY_QUERY = ("DELETE", "/visitors/v1?is_force=true")
+    HOOK = ("GET", "/webhook/x")   # a webhook segment is a write, as on every target; Access's own is webhooks
+    READS = [("GET", "/doors"), ("POST", "/system/logs?page_num=1&page_size=5"), ("POST", "/system/logs/export"),
+             ("GET", "/webhooks/endpoints")]
+    WRITES = [UNLOCK, OTHER, LOCK, EVERY, GONE, BY_QUERY, HOOK, ("POST", "/system/logs/export/x")]
+    BAD = [(m, p) for m in ("GET", "PUT") for p in (
+        "/doors/%64%31/unlock", "/doors/../users/u1", "/doors//d1/unlock", "/doors/d1\\unlock", "/system/logs/../logs")]
+    goes = {("absent", "agent"): [], ("a rule", "agent"): [UNLOCK], ("open", "agent"): WRITES}
+    goes["absent", "admin"] = WRITES   # writes: doesn't limit admin, as on every device target
+    stub.answer("POST", API + r"/system/logs/export/x", body={"code": "SUCCESS"})
+    for (k, role), allowed in goes.items():
+        g = GWS[k]
+        doc = json.loads(g.run("help", "--json", stub=stub, role=role)[1])
+        access = labgate_mcp.parse_help(doc).targets[0].access
+        mode = "announced" if role == "admin" or k == "open" else "none" if k == "absent" else "allowlist"
+        check(f"access writes: {k}, {role}: help --json's mode is {mode}", access.write_mode == mode, access.write_mode)
+        for m, p in READS + WRITES + BAD:
+            effect = "read" if (m, p) in READS else "write"
+            ok = effect == "read" or (m, p) in allowed
+            n = len(stub.requests)
+            rc, out, err, audit = g.run("door", m, p, stub=stub, role=role)
+            got = [(r["method"], r["path"].split("?")[0]) for r in stub.requests[n:]]
+            check(f"access writes: {k}, {role}: {m} {p}: " + ("sent" if ok else "refused, nothing sent"),
+                  (rc == 0 and got == [(m, API + p.split("?")[0])]) if ok else
+                  (rc == 3 and not got and audit_has(audit, "event=refused", "target=door", "reason=not-allowed")),
+                  (rc, err, got, audit))
+            if ok and effect == "write":
+                check("... logged before it's sent", audit_has(audit, "event=call", "target=door", "status=start"), audit)
+            v = json.loads(g.run("classify", "door", m, p, stub=stub, role=role)[1])
+            listed = labgate_mcp.is_read_call(access, m, p) or any(
+                labgate_mcp.rule_matches(r, access, m, p) for r in access.allow)
+            check("... classify and help --json agree", (v["effect"], v["allowed"]) == (effect, ok)
+                  and labgate_mcp.is_read_call(access, m, p) == (effect == "read")
+                  # a path's query string isn't in help's rules: the gateway refuses it (BY_QUERY isn't in a rule here)
+                  and (mode == "announced" or listed == ok), (v, listed))
+    rc, out, err, audit = GWS["a rule"].run("door", *UNLOCK, '{"actor_id": "x", "actor_name": "Someone"}', stub=stub)
+    check("access writes: a rule without body: takes no body, so no name for the door log",
+          rc == 3 and "allows no body" in err, (rc, err))
+    n = len(stub.requests)
+    q = {"topic": "door_openings", "since": 1767225600, "until": 1769817600, "timezone": "Europe/London"}
+    rc, out, err, audit = GWS["absent"].run("door", "POST", "/system/logs/export", "@-", "--max", "0", stub=stub,
+                                            stdin=json.dumps(q))
+    check("access log export: a read on a read-only target, its JSON body sent, the CSV as it came",
+          rc == 0 and out == csv + "\n" and json.loads(stub.requests[n]["body"]) == q
+          and not audit_has(audit, "status=start"), (rc, out, err, audit))
 
     # --- access's pin (cert_sha256): fail closed. Unset or wrong: refused after the handshake, before a byte of the
     # request (the token) is sent; ACCESS_TLS_INSECURE=1 never skips it. Right, as the one-liner prints it: the call

@@ -202,23 +202,37 @@ set up streams for that camera.
 
 ### 1. Make a view-only API token
 
+A view-only token is the one to start with. If you want the agent to unlock doors or change anything, read
+[Writes](#6-writes-unlocking-a-door) first: that takes a token with an `edit:` scope too.
+
 1. Sign in to the console that runs Access and open **Access → Settings → General → Advanced**.
 2. Under **API Token**, select **Create New**.
 3. Enter a name, such as `labgate`, and how long it's valid. Pick the end of your project, or about a year for a gateway
    you mean to keep ([why](#give-each-key-an-end-date)).
-4. For the permission scopes (what the token may do), pick only ones that view:
-   - `view:space`: doors and door groups. Needed, because `check` reads the doors.
-   - `view:device`: Access's hubs and readers. Optional.
-   - `view:system_log`: who opened which door, and when. Optional.
+4. For the permission scopes (what the token may do), pick only ones that view. Every scope but the first is optional,
+   and whatever it shows, the agent can read:
+
+   | Scope | What the agent can then see |
+   |---|---|
+   | `view:space` | Doors, door groups and whether each door is locked. Needed, because `check` reads the doors |
+   | `view:device` | Access's hubs and readers, and their settings |
+   | `view:system_log` | Who opened which door, and when |
+   | `view:user` | The people who can open doors: names, email addresses, phone numbers, number plates, the codes that identify their cards, and a scrambled form (a hash) of their PINs |
+   | `view:visitor` | The same for visitors, and when they're expected |
+   | `view:policy` | Who may open which doors, and at what times |
+   | `view:credential` | Cards and phone passes. It also covers visitors' QR codes, which open doors ([below](#8-pictures-and-videos-of-door-events)) |
+   | `view:webhook` | The web addresses Access sends events to, **with each one's secret** |
+
 5. Select **Create** and copy the token. It's shown only once.
 
 The screen may word the scopes differently: these are the names in Ubiquiti's [UniFi Access API
 reference](https://assets.identity.ui.com/unifi-access/api_reference.pdf) (PDF, section 1.1 and each call's
 "Permission Key").
 
-- **Pick no `edit:` scope.** `edit:space` can unlock doors. labgate refuses those calls anyway, but a view-only token
-  can't make them even if someone steals it.
-- **Leave out `view:webhook`.** What it reads includes each webhook's secret.
+- **Pick no `edit:` scope unless you use `writes:`.** `edit:space` can unlock doors. labgate refuses those calls until a
+  `writes:` line allows them, but a view-only token can't make them even if someone steals it.
+- **Leave out `view:webhook`** unless you need it. labgate counts `GET /webhooks/endpoints` as an ordinary read, so with
+  that scope the agent sees the secrets, whatever `writes:` says.
 - **Make the token in Access**, not on the console's own Integrations page. [Access rejects a key made
   there](https://www.home-assistant.io/integrations/unifi_access/).
 
@@ -264,6 +278,16 @@ Paths start after `/api/v1/developer`, which labgate adds. The second needs `vie
 `view:system_log`. The third is a `POST`, but it only fetches logs, so labgate counts it as a read. `@-` means "the
 call's data comes from standard input", here the `echo`.
 
+The same log can come as a CSV file, for a spreadsheet. This needs `view:system_log` as well, and is a read too:
+
+```sh
+echo '{"topic":"door_openings","since":1767225600,"until":1769817600,"timezone":"Europe/London"}' \
+  | ssh gw "unifi-access POST /system/logs/export @- --max 0" > door-openings.csv
+```
+
+`since` and `until` are times in seconds since 1970 (`date +%s` prints the time now), at most a month apart. `--max 0`
+stops labgate cutting a long answer short. (Section 9.3 of Ubiquiti's reference.)
+
 ### 5. Certificate
 
 The pin replaces the usual check. Without `cert_sha256`, or if the certificate isn't that one, every Access call is
@@ -271,11 +295,55 @@ refused, and no override skips it. If calls stop with "not the pinned certificat
 change the pin. Reinstalling Access can be a reason. More: [why Access is
 pinned](names-and-certificates.md#why-it-matters-for-labgate).
 
-### 6. Writes
+### 6. Writes: unlocking a door
 
-None, ever. labgate sends Access only `GET`, `HEAD` and the log fetch above. `writes:` can't open more, and your admin
-key is held to the same limit. A refused call is posted to Slack's alerts channel, so an attempt to unlock a door shows
-there.
+None by default. **What you allow here can open your doors**, and it takes two changes, both yours: a `writes:` line, and
+a token with an `edit:` scope. This lets the agent unlock one door and change nothing else:
+
+```yaml
+  unifi-access:
+    url: https://unifi.home.arpa:12445
+    cert_sha256: <64 hex digits>
+    writes:
+      rules:
+        - method: PUT
+          path: /doors/{door}/unlock
+          match: {door: 11111111-2222-3333-4444-555555555555}
+```
+
+Replace the `door` ID with your door's, from `ssh gw "unifi-access GET /doors --jq '.data[]|{id,name}'"`. Then make a
+token with `edit:space` and the `view:` scopes you had, save it with `setkey` as in step 3, and delete the old one in
+Access. The call is:
+
+```sh
+ssh gw "unifi-access PUT /doors/11111111-2222-3333-4444-555555555555/unlock"
+```
+
+Think about these before you allow it:
+
+- **A misled agent can use whatever you allow.** Text it reads, such as a visitor's name, could trick it into unlocking
+  that door ([prompt injection](threat-model.md#prompt-injection)), and so could anyone who controls the agent. Choose a
+  door where that would do the least harm.
+- **Set up [Slack](slack.md) first.** Without it nobody is told that a door was unlocked: it's only in the gateway's log.
+  With it you're told, but nothing is stopped.
+- **`edit:space` isn't limited to one door.** Access has no scope for a single door or for unlocking alone, so only
+  labgate's rule keeps the agent to yours. The same scope can keep a door unlocked (`/doors/{door}/lock_rule`) and
+  unlock every door at once (`/doors/settings/emergency`). If the token is stolen, it can do all of that.
+- **Leave `body:` out, as above.** The unlock call can carry a name to show in Access's log. Without `body:` the agent
+  can't send one, so the log shows the token's name and not a person's.
+- **`writes: open` allows everything the token can do**: with `edit:user`, `edit:visitor` or `edit:credential`, that
+  includes giving someone a card or a PIN. With `edit:policy` it can change who may open which doors. With
+  `edit:webhook` it can send your door events to any address.
+- **Your admin key isn't limited by `writes:`**, as for every device. With an `edit:` scope on the token, it can unlock
+  doors without a rule.
+
+A rule takes no query string, so a call that needs one (deleting a visitor for good, with `?is_force=true`) works only
+with `open`. Files can't be sent yet, such as a person's picture
+([planned](https://github.com/sethkor/labgate/issues/107)). Allowed and refused writes are posted to Slack [as
+above](#before-you-start). (Sections 1.1 and 7.9 to 7.12 of Ubiquiti's reference.)
+
+**Upgrading from labgate 0.6.0 or older?** Those versions ignored `writes:` for UniFi Access and held the admin key to
+reads. If your target already has a `writes:` line, it takes effect when you upgrade.
 
 ### 7. Text other people can influence
 

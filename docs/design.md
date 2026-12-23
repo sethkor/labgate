@@ -134,7 +134,7 @@ A role is the forced command's argument on the key line. The client can't choose
 | Role | May | With Slack |
 |---|---|---|
 | The caller role (`agent` by default: `gateway.caller_role`) | Calls to the enabled targets (reads, and the writes each target's `writes:` allows), `check`, `help`, `classify` | Writes post before they are sent, to the routine channel if there is one (the first of each 5-minute window, then a count). Reads stay in the journal |
-| `admin` | Everything, plus `setkey <NAME>` and `delkey <NAME>` (with `ssh -t`). `writes:` doesn't limit it, but a target's own gate (a read-only target type) still does | Admin calls, reads included, post before they act, grouped like writes. Every `setkey`/`delkey` posts "starting" and is **refused if that post fails** |
+| `admin` | Everything, plus `setkey <NAME>` and `delkey <NAME>` (with `ssh -t`). `writes:` doesn't limit it, but a target's own gate (UniFi Access's path checks, a plugin's own rules) still does | Admin calls, reads included, post before they act, grouped like writes. Every `setkey`/`delkey` posts "starting" and is **refused if that post fails** |
 | Narrow roles (from plugins) | One or two fixed verbs for one job, with their own `from=` | Refusals post |
 
 A narrow role lets a script have one capability without the caller role's reach. A new role is added in code with
@@ -146,8 +146,8 @@ its own rules, and a role nothing defines is refused. It never falls back to the
 
 `GET` and `HEAD` are reads, with exceptions per target. For example, a UniFi Network `GET` with a `dl` path segment
 is a write, because such a download can be a backup that contains the console's secrets. A few `POST`s that only
-query are reads (Home Assistant's template render, some UniFi report queries), and so is a short list of Home
-Assistant WebSocket message types. Everything else is a write, including:
+query are reads (Home Assistant's template render, some UniFi report queries, UniFi Access's log fetch and log export),
+and so is a short list of Home Assistant WebSocket message types. Everything else is a write, including:
 
 - any path with `%`, because encoding could hide the checks below. The one exception is a `GET` or `HEAD` of a Proxmox
   Backup Server task, its `/log` or its `/status`: a task's id can hold an escaped character (`%5Cx3a` for a `:`), so
@@ -156,6 +156,9 @@ Assistant WebSocket message types. Everything else is a write, including:
 - any non-GET path with `..` or `//`;
 - any path with a `webhook` segment, whatever the method;
 - unknown WebSocket message types and unknown methods.
+
+UniFi Access is stricter about paths: one with `%`, `..`, `//` or `\` is refused outright, a read's too, for every role
+and whatever `writes:` says. Its API has no such paths.
 
 A new read is added with a test, never inferred.
 

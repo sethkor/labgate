@@ -151,7 +151,8 @@ Assistant WebSocket message types. Everything else is a write, including:
 
 - any path with `%`, because encoding could hide the checks below. The one exception is a `GET` or `HEAD` of a Proxmox
   Backup Server task, its `/log` or its `/status`: a task's id can hold an escaped character (`%5Cx3a` for a `:`), so
-  a path that matches a task's exact pattern, with no other encoding in it, is a read;
+  a path that matches a task's exact pattern, with no other encoding in it, is a read (send the
+  id's colons as they are: a `%3A` makes it a write);
 - any non-GET path with `..` or `//`;
 - any path with a `webhook` segment, whatever the method;
 - unknown WebSocket message types and unknown methods.

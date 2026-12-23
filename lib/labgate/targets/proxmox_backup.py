@@ -33,4 +33,5 @@ def make(t):
         read_encoded=TASK_PATHS,
         writes=targets.writes_for(t, PRESETS),
         title="Proxmox Backup Server",
-        help={"call": "REST call under /api2/json, the answer's data, e.g. GET /version"})
+        help={"call": "REST call under /api2/json, the answer's data, e.g. GET /version; in a task's UPID encode "
+                      "only a backslash (%5C), never its colons"})

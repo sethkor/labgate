@@ -106,7 +106,7 @@ DEFAULTS = {
     "max_response_mib": 32,
     "max_download_mib": 1024,
     "max_upload_mib": 1024,
-    "max_listeners": 0,
+    "max_listeners": 2,   # leaves the MCP server half of its four calls at a time
     "max_listen_seconds": 300,
     "max_listen_events": 100,
     "alerts_label": "the alerts channel",
@@ -509,7 +509,7 @@ def _gateway(cfg, path, node):
         cfg.max_download_mib = _int_range(0, 99999)(path, v("max_download_mib"), "gateway.max_download_mib")
     if "max_upload_mib" in g:   # a call sending more than this is refused (cli), 0 no limit
         cfg.max_upload_mib = _int_range(0, 99999)(path, v("max_upload_mib"), "gateway.max_upload_mib")
-    if "max_listeners" in g:   # labgate.listen: how many may listen to events at once, 0 (the default) none
+    if "max_listeners" in g:   # labgate.listen: how many may listen to events at once, 0 none
         cfg.max_listeners = _int_range(0, 20)(path, v("max_listeners"), "gateway.max_listeners")
     if "max_listen_seconds" in g:
         cfg.max_listen_seconds = _int_range(1, 3600)(path, v("max_listen_seconds"), "gateway.max_listen_seconds")

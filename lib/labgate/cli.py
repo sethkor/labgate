@@ -8,7 +8,7 @@ Usage:
                                                      # send a file in a form, its bytes on stdin (each option repeats)
   labgate-api <target> <METHOD> <path> --upload <bytes> [--upload-type <type>]   # the same, the file as the whole body
   labgate-api <home-assistant target> ws '<json message>' [--jq FILTER]  # Home Assistant WebSocket API
-  labgate-api <target> listen '<json message>' [--jq FILTER]   # a device's events for a while (off by default)
+  labgate-api <target> listen '<json message>' [--jq FILTER]   # a device's events for a while
   labgate-api check                                  # test every credential and every certificate
   labgate-api help [--json]                          # what this role may run here (--json: labgate-help version 1)
   labgate-api classify <target> <METHOD> <path>      # the gateway's verdict on a call, nothing sent: effect, allowed, why

@@ -157,7 +157,7 @@ and so is a short list of Home Assistant WebSocket message types. Everything els
 - any non-GET path with `..` or `//`;
 - any path with a `webhook` segment, whatever the method;
 - unknown WebSocket message types and unknown methods;
-- [listening](#listen-a-devices-events-for-a-while) to Home Assistant for anything but one named event type.
+- [listening](#listen-a-devices-events-for-a-while) to Home Assistant for anything but a short list of event types.
 
 UniFi Access is stricter about paths: one with `%`, `..`, `//` or `\` is refused outright, a read's too, for every role
 and whatever `writes:` says. Its API has no such paths.
@@ -172,12 +172,12 @@ Home Assistant's reason. For other events, there's `listen`.
 
 ### `listen`: a device's events for a while
 
-`listen` opens a device's event feed, waits, and returns what came as one answer. It's **off until you set
-`gateway.max_listeners`** in `labgate.yaml`, for your admin key too:
+`listen` opens a device's event feed, waits, and returns what came as one answer. It's on, for two calls at a time.
+`gateway.max_listeners` in `labgate.yaml` changes that number, and 0 turns listening off, for your admin key too:
 
 ```yaml
 gateway:
-  max_listeners: 2   # how many may listen at once
+  max_listeners: 0
 ```
 
 The agent sends one JSON object. This waits up to a minute for a door to open:
@@ -197,15 +197,18 @@ ssh gw "home-assistant listen '{\"type\": \"subscribe_events\", \"event_type\": 
 |---|---|---|
 | UniFi Protect | `"feed"`: `events` (motion, rings, detections), `devices` or `updates` | Always a read |
 | UniFi Access | Nothing to give: it has one feed, its notifications. The token needs `view:device` | Always a read |
-| Home Assistant | `"type": "subscribe_events"` with an `event_type`, or `"type": "subscribe_trigger"` with a `trigger` | A read for one named event type. A write for `call_service`, `*`, no event type, and every trigger |
+| Home Assistant | `"type": "subscribe_events"` with an `event_type`, or `"type": "subscribe_trigger"` with a `trigger` | A read for one of the event types below. A write for any other, for `*` or no event type, and for every trigger |
 
 - **The answer** is `{"events": […], "ended": …, "seconds": …, "seen": …}`. `ended` says why it stopped: `events` (it has
   as many as you asked for), `time`, `size` (`max_response_mib`), or `lost` (the connection ended first, and the exit
   code is 1). `seen` counts every event that came, those `match` left out too.
 - **Only what happens while it listens is returned.** Something that happened between two calls isn't in either.
-- **Why some of Home Assistant's are writes:** a trigger can register a webhook or subscribe to a message queue, and
-  `call_service` events hold what was sent to a service, such as an alarm's code. A `ws:` rule can allow either type
-  of message, by its `type`. The MCP server offers a tool for them only if the target has a REST rule too.
+- **Home Assistant's event types that are reads** are the ones it lets a user who isn't an administrator listen to:
+  `state_changed`, `shopping_list_updated`, and those that say its own setup changed, such as `entity_registry_updated`
+  (`READ_EVENTS` in `lib/labgate/targets/home_assistant.py`).
+- **Why the rest are writes:** a trigger can register a webhook or subscribe to a message queue, `call_service` events
+  hold what was sent to a service, such as an alarm's code, and a custom event can hold anything. A `ws:` rule can
+  allow either type of message, by its `type`. The MCP server offers a tool for them only if the target has a REST rule too.
 - **At most `max_listeners` at once.** One more is refused (`listen-busy`). A listener stops as soon as its SSH client
   has gone.
 - **The log** has one line for each when it ends, with `events=` and `seconds=`, never an event's content.

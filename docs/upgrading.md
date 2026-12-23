@@ -17,8 +17,14 @@ It never adds a permission to your file. Installing the same version again chang
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
 
-- **New, and off: [listening to a device's events](design.md#listen-a-devices-events-for-a-while).** Set
-  `gateway.max_listeners` to turn it on.
+- **New, and on: your agent can [listen to a device's events](design.md#listen-a-devices-events-for-a-while)** as they
+  happen, for up to 5 minutes at a time, from Home Assistant, UniFi Protect and UniFi Access. `install.sh` names the
+  targets.
+  - It can see what changes in Home Assistant, rings and detections in Protect, and Access's notifications. These are
+    reads, so they need no `writes:` line and are only in the log.
+  - Home Assistant's other events and its triggers count as writes. A target with `writes: open` now allows them, and so
+    does a `ws:` rule for their type.
+  - **To turn it off,** put `max_listeners: 0` under `gateway:`.
 
 **Going back to 0.10.0:** first take out `max_listeners`, `max_listen_seconds` and `max_listen_events`, if you used them.
 An older version refuses every call when it finds a line it doesn't know.

@@ -24,7 +24,7 @@ The names below are the example config's (`unifi-network`, `unifi-protect`, `uni
 | `<gw>_<target>_call` | REST call the gateway treats as a **read** (GET/HEAD, plus the few read-only POSTs it lists). Read-only |
 | `<gw>_<target>_call_write` | Any other REST call. **A change**. Missing when your role may not write to that target, or the server is set to read-only for this gateway |
 | `<gw>_home-assistant_ws` / `<gw>_home-assistant_ws_write` | One Home Assistant WebSocket message: read-only types / anything else |
-| `<gw>_<target>_listen` / `<gw>_home-assistant_listen_write` | Wait for a device's events, then get them in one answer. Missing unless the gateway's owner turned listening on |
+| `<gw>_<target>_listen` / `<gw>_home-assistant_listen_write` | Wait for a device's events, then get them in one answer. Missing if the gateway's owner turned listening off |
 | `<gw>_unifi-network_backups` / `<gw>_unifi-network_backup` | List the UDM's backups (read) / take an on-demand one (a change) |
 | `<gw>_<target>_fetch` / `<gw>_<target>_fetch_write` | Download a file: a small picture is shown to you, anything else is saved on the user's machine and you get its path. Missing unless the gateway's owner allows downloads for that target |
 | `<gw>_check` | Which device credentials and certificates work |

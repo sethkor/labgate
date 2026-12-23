@@ -468,6 +468,8 @@ def suggest(t, seen, since, source):
                  "# (any service, any entity), and the journal has only the type. Each needs values: to narrow it:"]
         for typ, s in sorted(seen.ws.items()):
             head.append(f"#   - {{type: {_q(typ)}, values: {{<key>: <pattern>}}{_roles_part(sorted(s['roles']))}}}"
+                        + ("   # values: {event_type: …}, or it allows call_service's events, which can hold codes"
+                           if typ == "subscribe_events" else "")
                         + ("" if s["ok"] else "   # every one failed"))
     if notes:
         head += ["# Seen, but no rule:"] + [f"#   {w}: {why}" for w, why in sorted(notes.items())]

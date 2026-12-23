@@ -2,7 +2,7 @@
 # labgate-api <target> listen: a device's events for a while (lib/labgate/listen.py), run from an install of its own
 # against a local HTTPS stub (tests/stubhttp.py). Home Assistant's subscriptions, Protect's feeds and Access's (its
 # certificate pinned): ends on time, on a count, on the size cap and when the connection is lost; the match filter;
-# what's a read and what needs writes:; off by default, for admin too; the cap on listeners at once; a client that
+# what's a read and what needs writes:; on by default, and off at 0, for admin too; the cap on listeners at once; a client that
 # goes away; the audit lines, help --json and the MCP server's tools. Needs python3-yaml and openssl.
 # Run: tests/test-labgate-listen.sh
 set -uo pipefail
@@ -22,7 +22,7 @@ def check(name, cond, got=None):
     print(("ok   " if cond else "FAIL ") + name + ("" if cond or got is None else f"\n     got: {str(got)[:600]}"))
     fails += 0 if cond else 1
 
-def gateway(stub, on="max_listeners: 2", hass=""):
+def gateway(stub, on="", hass=""):
     global n
     n += 1
     d = os.path.join(T, f"gw{n}")
@@ -178,7 +178,8 @@ with stubhttp.Stub() as stub:
     TRIGGER = {"type": "subscribe_trigger", "trigger": {"platform": "state", "entity_id": "x.y"}, "events": 1}
     ALL = {"type": "subscribe_events"}
     WRITES = (ALL, dict(ALL, event_type="*"), dict(ALL, event_type="call_service"),
-              dict(ALL, event_type="call_service\n"), dict(ALL, event_type=["state_changed"]), TRIGGER)
+              dict(ALL, event_type="my_custom_event"), dict(ALL, event_type="state_changed\n"),
+              dict(ALL, event_type=["state_changed"]), TRIGGER)
     for msg in WRITES:
         refused(f"hass: a write, refused on a read-only target: {json.dumps(msg)}", gw, "hass", msg, "not-allowed")
     ruled = gateway(stub, hass=", writes: {rules: [POST /x], ws: [subscribe_trigger]}")
@@ -193,17 +194,19 @@ with stubhttp.Stub() as stub:
                         ("unvr", {"feed": ["events"]}), ("unvr", dict(E, seconds=0)), ("unvr", dict(E, seconds=301)),
                         ("unvr", dict(E, seconds=True)), ("unvr", dict(E, seconds="5")), ("unvr", dict(E, events=101)),
                         ("unvr", dict(E, match=[])), ("unvr", dict(E, match={"a": {}})), ("unvr", dict(E, match={"a": []})),
-                        ("unvr", dict(E, match={"": 1})), ("access", E), ("hass", {"type": "call_service"}),
-                        ("hass", dict(DOOR, id=4)), ("hass", {})):
+                        ("unvr", dict(E, match={"": 1})), ("access", E), ("hass", dict(DOOR, match=1)),
+                        ("hass", dict(DOOR, id=4))):
         refused(f"can't be used: {target} {json.dumps(msg)}"[:110], gw, target, msg, "bad-listen", rc=2)
+    for msg in ({}, {"type": "call_service"}, dict(TRIGGER, seconds=0)):   # a bad option doesn't hide this refusal
+        refused(f"writes: is asked first: {json.dumps(msg)}"[:110], gw, "hass", msg, "not-allowed")
     stub.requests.clear()
     rc, out, err, log = listen(gw, "pve", {})
     check("a target without a feed has no listen", rc != 0 and not stub.requests and "Traceback" not in err, (rc, err, log))
 
-    # --- off by default ---
-    off = gateway(stub, "")
+    # --- off at 0 (every gateway above but the size cap's has the default) ---
+    off = gateway(stub, "max_listeners: 0")
     for role in ("agent", "admin"):
-        refused(f"off unless max_listeners is set: {role}", off, "unvr", E, "listen-off", want="gateway.max_listeners",
+        refused(f"max_listeners: 0 turns it off: {role}", off, "unvr", E, "listen-off", want="gateway.max_listeners",
                 role=role)
     def helped(gw):
         return json.loads(gw.run("help", "--json", stub=stub)[1])

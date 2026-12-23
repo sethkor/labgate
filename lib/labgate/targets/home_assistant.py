@@ -92,12 +92,18 @@ def hass_ws(base_url, token, msg):
 
 
 # --- listen: events for a while (labgate.listen) ----------------------------------------------------------------------
-# subscribe_events only reads. Every other subscription is a write until it's certain to change nothing:
+# subscribe_events changes nothing. Every other subscription is a write until it's certain to do the same:
 # subscribe_trigger can register a webhook, subscribe to an MQTT topic or install what a device trigger needs.
 LISTEN_TYPES = ("subscribe_events", "subscribe_trigger")
-# The event types a read may name: one, spelled out. Not call_service, whose events hold what was sent to a service (an
-# alarm's code, say), nor every event (no event_type, or *), which includes those
-READ_EVENT = r"(?!call_service\Z)[A-Za-z0-9_.:-]{1,64}"
+# The event types a read may name, one at a time: those Home Assistant lets a user who isn't an administrator listen to,
+# as they hold nothing sensitive (SUBSCRIBE_ALLOWLIST in its auth/permissions/events.py, December 2026). Any other is a
+# write: call_service's hold what was sent to a service (an alarm's code, say), and a custom event can hold anything
+READ_EVENTS = ("area_registry_updated", "category_registry_updated", "component_loaded", "core_config_updated",
+               "device_registry_updated", "entity_registry_updated", "floor_registry_updated",
+               "label_registry_updated", "labs_updated", "lovelace_updated", "panels_updated",
+               "recorder_5min_statistics_generated", "recorder_hourly_statistics_generated",
+               "repairs_issue_registry_updated", "service_registered", "service_removed", "shopping_list_updated",
+               "state_changed", "themes_updated")
 
 
 def listen_problem(msg):
@@ -108,9 +114,9 @@ def listen_problem(msg):
 
 
 def listen_read(msg):
-    """Whether a listen only reads (policy.is_read): subscribe_events to one event type READ_EVENT takes."""
+    """Whether a listen only reads (policy.is_read): subscribe_events to one of READ_EVENTS."""
     t = msg.get("event_type") if isinstance(msg, dict) else None
-    return isinstance(t, str) and msg.get("type") == "subscribe_events" and bool(re.fullmatch(READ_EVENT, t))
+    return isinstance(t, str) and msg.get("type") == "subscribe_events" and t in READ_EVENTS
 
 
 def listen_label(msg):
@@ -197,7 +203,7 @@ LISTEN = {"description": "Home Assistant's events for a while: up to seconds (de
           "message": "type subscribe_events with an event_type (state_changed, say), or subscribe_trigger with a "
                      "trigger; and seconds, events and match",
           "read_when": [{"all": [{"field": "type", "equals": "subscribe_events"},
-                                 {"field": "event_type", "pattern": READ_EVENT}]}]}
+                                 {"field": "event_type", "in": list(READ_EVENTS)}]}]}
 
 TYPE = "home-assistant"
 

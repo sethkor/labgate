@@ -9,7 +9,7 @@ feed's name), and labgate's options, taken out before anything is sent:
 Whichever comes first ends it. The answer: {"events": […], "ended": "events", "time", "size" or "lost", "seconds": how
 long it listened, "seen": the events that came, those match left out included}.
 
-Off unless labgate.yaml sets gateway.max_listeners, how many may listen at once. What's kept is capped by
+gateway.max_listeners is how many may listen at once (default 2; 0 turns listening off). What's kept is capped by
 gateway.max_response_mib. One audit line when it ends, with events= and seconds=. Every import at the top (install.sh
 swaps lib/ under running calls).
 """
@@ -64,12 +64,13 @@ def verb(li):
 
 
 def parse(target, arg):
-    """(the message, seconds, events, match) of a listen to target, or a usage refusal."""
+    """(the message, seconds, events, match) of a listen to target; refused when writes: doesn't allow it or it can't
+    be used."""
     def bad(why):
         policy.refuse("bad-listen", f"{gateway.PROG}: {target} listen: {why} (refused, nothing sent)", target)
 
     def whole(name, default, most, key):
-        n = msg.pop(name, default)
+        n = options.get(name, default)
         if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
             bad(f"{name} is a whole number from 1 to {most} (gateway.{key})")
         return n
@@ -79,10 +80,13 @@ def parse(target, arg):
         msg = None
     if not isinstance(msg, dict):
         bad("one JSON object, e.g. '{\"seconds\": 60, \"events\": 1, …}'")
+    options = {k: msg.pop(k) for k in OPTIONS if k in msg}
+    # writes: first, so that a bad option can't keep its refusal from being posted
+    policy.check_write(target, "LISTEN", "", msg=msg)
     seconds = whole("seconds", min(DEFAULT_SECONDS, gateway.MAX_LISTEN_SECONDS), gateway.MAX_LISTEN_SECONDS,
                     "max_listen_seconds")
     events = whole("events", gateway.MAX_LISTEN_EVENTS, gateway.MAX_LISTEN_EVENTS, "max_listen_events")
-    match = msg.pop("match", {})
+    match = options.get("match", {})
     if not isinstance(match, dict) or len(match) > MATCH_MAX:
         bad(f"match is an object of at most {MATCH_MAX} paths")
     for path, want in match.items():
@@ -101,7 +105,7 @@ def check(target, arg):
     if not gateway.MAX_LISTENERS:
         policy.refuse("listen-off", f"{gateway.PROG}: {target}: listening is off on this gateway "
                                     f"({gateway.CONFIG_FILE}'s gateway.max_listeners; refused, nothing sent)", target)
-    policy.check_write(target, "LISTEN", "", msg=parse(target, arg)[0])
+    parse(target, arg)
 
 
 def _same(a, b):
@@ -224,8 +228,7 @@ def collect(ws, event, seconds, events, match, answer):
 def call(env, arg, target):
     """labgate-api <target> listen '<json>': (status, Answer), or the device's refusal of the feed."""
     li = policy.TARGETS[target].listen
-    msg, seconds, events, match = parse(target, arg)
-    policy.check_write(target, "LISTEN", "", msg=msg)
+    msg, seconds, events, match = parse(target, arg)   # writes: too
     logged = (target, "LISTEN", li.label(msg))
     answer = Answer(events=[], ended="", seconds=0.0, seen=0)
     with slot(target):

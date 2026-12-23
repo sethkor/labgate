@@ -131,6 +131,13 @@ def raw_refuses_older_json(targets):
     return [said + ", ".join(names)] if names else []
 
 
+def listening_is_on(targets):
+    """0.11.0, tell. New: an agent can listen to these devices' events, unless gateway.max_listeners is 0."""
+    names = [name for name, t in targets.items() if t.type in ("home-assistant", "unifi-access", "unifi-protect")]
+    said = "your agent can now listen to events as they happen (`max_listeners: 0` turns it off): "
+    return [said + ", ".join(names)] if names else []
+
+
 # (version, kind, function), oldest first. convert: f(root node, lines) -> [(first line, last line, what it is)] to
 # comment out, or ByHandError where a line holds something else too. tell: f({name: config.Target}) -> [what to say].
 STEPS = (
@@ -138,6 +145,7 @@ STEPS = (
     ("0.8.0", "tell", open_sends_files),
     ("0.9.0", "tell", raw_refuses_parameters),
     ("0.10.0", "tell", raw_refuses_older_json),
+    ("0.11.0", "tell", listening_is_on),
 )
 
 

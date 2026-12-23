@@ -103,18 +103,23 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 
 | You might ask | What happens today | Plan |
 |---|---|---|
-| *"Show me the driveway camera"*, or to download any picture, video or backup file | The call is made, but the answer fails with a `UnicodeDecodeError`: labgate only returns text | [Downloads](https://github.com/sethkor/labgate/issues/105) |
+| *"Show me the driveway camera"* (UniFi Protect or Home Assistant), *"Get this file out of last night's backup"* (Proxmox), or any other picture, video or file | The call is made, but unless the file is plain text the answer fails with a `UnicodeDecodeError` | [Downloads](https://github.com/sethkor/labgate/issues/105) |
 | *"Unlock the front door"*, or any other change in UniFi Access | Refused, and not sent | [Access writes](https://github.com/sethkor/labgate/issues/106) |
-| *"Upload this ISO to Proxmox"*, or to send any other file | Not possible: labgate only sends JSON | [Uploads](https://github.com/sethkor/labgate/issues/107) |
-| *"Tell me the moment someone rings the doorbell"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works | [Live events](https://github.com/sethkor/labgate/issues/108) |
+| *"Upload this ISO from my computer to Proxmox"*, or to send any other file | Not possible: labgate only sends JSON. Proxmox VE can fetch the file itself from a web address, which works today with a `writes:` line | [Uploads](https://github.com/sethkor/labgate/issues/107) |
+| *"Tell me the moment someone rings the doorbell"* or *"when the washing machine stops"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works | [Live events](https://github.com/sethkor/labgate/issues/108) |
+| *"Open a console on this virtual machine"* (Proxmox VE or Backup Server) | Not possible: a console is a live connection | None yet |
 
-Two limits that are easy to trip over:
+Three limits that are easy to trip over:
 
 - **Slow calls:** labgate stops waiting for a device after 30 seconds (taking a UniFi Network backup gets longer). A
   change may still have been made, so have the agent check before it tries again.
-- **A `%` in a path:** even a call that only looks counts as a write if its path has a `%` in it, such as the `%2F` in
-  the name of a file on Proxmox storage. A target without `writes:` refuses it, and only `writes: open` allows it; UniFi
-  Access always refuses it. [Why, and the one exception](docs/design.md#the-read-allowlist).
+- **A `%` in a path:** even a call that only looks counts as a write if its path has a `%` in it, such as a Home
+  Assistant history call with an encoded time (`T00%3A00`). Plain characters work (`T00:00`), and a `%` after the `?`
+  is fine. Otherwise a target without `writes:` refuses it, and only `writes: open` allows it; UniFi Access always
+  refuses it. [Why, and the one exception](docs/design.md#the-read-allowlist).
+- **Some questions count as changes:** Home Assistant answers a few of them, such as *"What's the weather forecast?"*
+  and *"What's on my to-do list?"*, through a service call, and labgate treats every service call as a write. Without a
+  `writes:` line that allows it, it's refused ([planned change](https://github.com/sethkor/labgate/issues/111)).
 
 ## Why
 

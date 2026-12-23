@@ -10,8 +10,8 @@ Whichever comes first ends it. The answer: {"events": […], "ended": "events", 
 long it listened, "seen": the events that came, those match left out included}.
 
 gateway.max_listeners is how many may listen at once (default 2; 0 turns listening off). What's kept is capped by
-gateway.max_response_mib. One audit line when it ends, with events= and seconds=. Every import at the top (install.sh
-swaps lib/ under running calls).
+gateway.max_response_mib. An audit line when it starts, and one when it ends, with events= and seconds=.
+Every import at the top (install.sh swaps lib/ under running calls).
 """
 import contextlib, fcntl, json, os, re, signal, sys, time
 from urllib.parse import urlparse
@@ -235,6 +235,8 @@ def call(env, arg, target):
     answer = Answer(events=[], ended="", seconds=0.0, seen=0)
     with slot(target):
         policy.announce_call(*logged, msg=msg)
+        if gateway.role("") != "admin" and policy.is_read(target, "LISTEN", "", msg):   # else it has its start line
+            policy.audit("call", *logged, status="start")   # it may run for long: in the journal from the start
         began = None
 
         def done(status):

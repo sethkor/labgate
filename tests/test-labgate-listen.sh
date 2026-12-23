@@ -71,8 +71,9 @@ with stubhttp.Stub() as stub:
     check("protect: asked for its feed, signed in with its key", stub.requests[-1]["path"] == EVENTS
           and stub.requests[-1]["headers"].get("x-api-key") == "key-unvr", stub.requests)
     f = ended(log)
-    check("protect: one audit line: the feed, the count, how long, and no event's content", f.get("path") == EVENTS
-          and f.get("status") == "200" and f.get("events") == "2" and "seconds" in f and "motion" not in log, log)
+    check("protect: a start line, then one with the feed, the count, how long, and no event's content", f.get("path") == EVENTS
+          and f.get("status") == "200" and f.get("events") == "2" and "seconds" in f and "motion" not in log
+          and log.count("status=start") == 1 and log.count("\n") == 2, log)
     rc, out, err, log = listen(gw, "unvr", dict(E, seconds=2))
     check("ends on time, with what came", rc == 0 and out["ended"] == "time" and len(out["events"]) == 3
           and 2 <= out["seconds"] < 10, (rc, out, err))
@@ -160,8 +161,8 @@ with stubhttp.Stub() as stub:
     check("hass: labgate's options aren't sent", stub.ws_messages == [
         {"type": "subscribe_events", "event_type": "state_changed", "id": 1}] and stub.ws_auth[-1] == "tok-hass",
           stub.ws_messages)
-    check("hass: a read: no start line, its event type logged, no entity", ended(log).get("path")
-          == "type:subscribe_events:state_changed" and "status=start" not in log and "binary_sensor" not in log, log)
+    check("hass: a read: its event type logged, no entity", ended(log).get("path")
+          == "type:subscribe_events:state_changed" and log.count("status=start") == 1 and "binary_sensor" not in log, log)
     answers(success=False, error={"code": "unauthorized", "message": "no"})
     rc, out, err, log = listen(gw, "hass", DOOR)
     check("hass: a refused subscription: its error", rc == 1 and "HTTP 400" in err and out == {

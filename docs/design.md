@@ -214,7 +214,8 @@ What the JSON object can have:
 - **Two calls can listen at once.** One more is refused (`listen-busy`) until one ends. A listener stops as soon as its
   SSH client has gone. `gateway.max_listeners` in `labgate.yaml` changes the number, and **`max_listeners: 0` turns
   listening off**, for your admin key too.
-- **The log** has one line for each when it ends, with `events=` and `seconds=`, never an event's content.
+- **The log** has a line for each when it starts, and one when it ends, with `events=` and `seconds=`, never an event's
+  content.
 - The feeds of UniFi Protect and UniFi Access are built from Ubiquiti's API references and haven't been tried on a real
   console yet.
 
@@ -498,8 +499,9 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
   the bytes that were passed on.
 - An upload's result line has the files' names, `file=` (none for `--upload`), and their total `size=`, never their
   content. One that failed part-way has the bytes that were passed on.
-- A `listen` has one line when it ends, `method=LISTEN`, with how many events it returned, `events=`, and how long it
-  listened, `seconds=`. Its `path=` is the feed, or Home Assistant's message type and, for a read, the event type.
+- A `listen` has a `status=start` line, a read's too, and one when it ends, `method=LISTEN`, with how many events it
+  returned, `events=`, and how long it listened, `seconds=`. Its `path=` is the feed, or Home Assistant's message type
+  and, for a read, the event type.
 - Values are single tokens: spaces, quotes, `=`, `\` and control characters become `_`, at most 200 characters.
 - **Never logged:** bodies, `--jq` filters, responses, the values in a query string, and key values. Home
   Assistant webhook ids in a path are redacted, because they work as credentials.

@@ -57,9 +57,9 @@ A pull request that does change what an existing file allows, refuses or means h
   `tests/test_upgrade_config.py`. `install.sh` runs it. A `convert` step comments out lines that would start to allow
   more; a `tell` step names the targets affected. An earlier version's step doesn't cover a later change: it doesn't run
   for someone who already has that version.
-- **A note in `docs/upgrading.md`**: what changes, what to use instead, and what to take out before going back. Changes to
-  output or logs that a script may read go there too.
-- **A line in README.md's "Upgrading".**
+- **A note in `docs/upgrading.md`**: what changes, what to use instead, and what to take out before going back. Changes
+  to output or logs that a script may read go there too.
+- **A line in README.md**, under ["Upgrading and checking a release"](README.md#upgrading-and-checking-a-release).
 
 ## Releasing (maintainers)
 
@@ -79,8 +79,9 @@ rest. A tag push on its own releases nothing.
    `plugin/.claude-plugin/plugin.json` (`version`), and `vX.Y.Z` in `.claude-plugin/marketplace.json` (`ref`, the tag
    Claude Code installs the plugin from), which the tests check match. Until step 2 pushes that tag, a new plugin
    install or an update fails (an installed plugin keeps working), so do step 2 soon after the merge. What
-   upgrading needs is in README.md's "Upgrading" by then ([above](#changes-that-affect-an-upgrade)). Settle every open
-   question about the release before this PR: nothing else merges between it and the published release.
+   upgrading needs is in README.md's "Upgrading and checking a release" by then
+   ([above](#changes-that-affect-an-upgrade)). Settle every open question about the release before this PR: nothing
+   else merges between it and the published release.
 2. On your own machine, tag `main`'s head (that merge, with nothing merged after it) with an SSH key listed in
    `.github/allowed_signers`, and push the tag:
    `git -c gpg.format=ssh -c user.signingkey=<your key> tag -s vX.Y.Z -m "labgate vX.Y.Z" -m "<summary>" <merge>`,

@@ -202,6 +202,8 @@ LISTEN = {"description": "Home Assistant's events for a while: up to seconds (de
                          "first",
           "message": "type subscribe_events with an event_type (state_changed, say), or subscribe_trigger with a "
                      "trigger; and seconds, events and match",
+          "instead": "event_type state_changed needs no writes:. To allow this one, add its type to writes:'s ws: "
+                     "rules",
           "read_when": [{"all": [{"field": "type", "equals": "subscribe_events"},
                                  {"field": "event_type", "in": list(READ_EVENTS)}]}]}
 

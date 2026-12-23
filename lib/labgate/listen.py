@@ -38,7 +38,8 @@ class Listen:
     """How a target's events are listened to (Target.listen). target: its name; problem(msg): why the
     message, without labgate's options, can't be used, or None; read(msg): whether it only reads (policy.is_read); label(msg): the audit line's path;
     open(env, msg, deadline): (websocket.Socket, event(a received JSON object) -> the event or None), or NotOpened;
-    doc: help's words: description, message, and read_when for one that isn't always a read."""
+    doc: help's words: description, message, and for one that isn't always a read, read_when and instead (what to do
+    about a refused write)."""
 
     def __init__(self, target, problem, read, label, open, doc):
         self.target, self.problem, self.read, self.label = target, problem, read, label
@@ -72,7 +73,7 @@ def parse(target, arg):
     def whole(name, default, most, key):
         n = options.get(name, default)
         if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= most:
-            bad(f"{name} is a whole number from 1 to {most} (gateway.{key})")
+            bad(f"{name} is a whole number from 1 to {most}; gateway.{key} in {gateway.CONFIG_FILE} sets the most")
         return n
     try:
         msg = json.loads(arg)
@@ -104,7 +105,8 @@ def check(target, arg):
     """Before any credential is read: off, a message that can't be used, or a write writes: doesn't allow."""
     if not gateway.MAX_LISTENERS:
         policy.refuse("listen-off", f"{gateway.PROG}: {target}: listening is off on this gateway "
-                                    f"({gateway.CONFIG_FILE}'s gateway.max_listeners; refused, nothing sent)", target)
+                                    "(refused, nothing sent). To turn it on, take gateway.max_listeners: 0 out of "
+                                    f"{gateway.CONFIG_FILE}", target)
     parse(target, arg)
 
 

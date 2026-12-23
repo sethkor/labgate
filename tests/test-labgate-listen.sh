@@ -181,7 +181,8 @@ with stubhttp.Stub() as stub:
               dict(ALL, event_type="my_custom_event"), dict(ALL, event_type="state_changed\n"),
               dict(ALL, event_type=["state_changed"]), TRIGGER)
     for msg in WRITES:
-        refused(f"hass: a write, refused on a read-only target: {json.dumps(msg)}", gw, "hass", msg, "not-allowed")
+        refused(f"hass: a write, refused on a read-only target: {json.dumps(msg)}", gw, "hass", msg, "not-allowed",
+                want="event_type state_changed needs no writes:")
     ruled = gateway(stub, hass=", writes: {rules: [POST /x], ws: [subscribe_trigger]}")
     answers({"variables": {"trigger": {"id": "0"}}})
     rc, out, err, log = listen(ruled, "hass", TRIGGER)

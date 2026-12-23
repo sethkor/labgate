@@ -284,6 +284,8 @@ def check_write(target, method, path, body=None, msg=None):
         m = str(method).upper()
         what = (f"{m} " + _clean(msg.get("type", "?") if isinstance(msg, dict) else "?") if m in ("WS", "LISTEN") else
                 f"{m} {path_only(str(path))}")
+        if m == "LISTEN":
+            why += f". {TARGETS[target].listen.doc['instead']}"
         refuse("not-allowed", f"{gateway.PROG}: {target}: {what}: {why} (refused, nothing sent; "
                               f"{gateway.CONFIG_FILE}'s targets.{target}.writes)", target)
 

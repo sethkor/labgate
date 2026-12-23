@@ -172,19 +172,20 @@ Home Assistant's reason. For other events, there's `listen`.
 
 ### `listen`: a device's events for a while
 
-`listen` opens a device's event feed, waits, and returns what came as one answer. It's on, for two calls at a time.
-`gateway.max_listeners` in `labgate.yaml` changes that number, and 0 turns listening off, for your admin key too:
+Ask your agent *"Tell me if someone rings the doorbell in the next two minutes"*. It works as installed, with nothing to
+set: labgate opens the device's event feed, waits, and returns what came as one answer. By hand, that's:
 
-```yaml
-gateway:
-  max_listeners: 0
+```sh
+ssh gw "unifi-protect listen '{\"feed\": \"events\", \"seconds\": 120, \"events\": 1, \"match\": {\"item.type\": \"ring\"}}'"
 ```
 
-The agent sends one JSON object. This waits up to a minute for a door to open:
+And this waits up to a minute for a door to open, with Home Assistant:
 
 ```sh
 ssh gw "home-assistant listen '{\"type\": \"subscribe_events\", \"event_type\": \"state_changed\", \"seconds\": 60, \"events\": 1, \"match\": {\"data.entity_id\": \"binary_sensor.front_door\", \"data.new_state.state\": \"on\"}}'"
 ```
+
+What the JSON object can have:
 
 | Key | What it does |
 |---|---|
@@ -209,8 +210,9 @@ ssh gw "home-assistant listen '{\"type\": \"subscribe_events\", \"event_type\": 
 - **Why the rest are writes:** a trigger can register a webhook or subscribe to a message queue, `call_service` events
   hold what was sent to a service, such as an alarm's code, and a custom event can hold anything. A `ws:` rule can
   allow either type of message, by its `type`. The MCP server offers a tool for them only if the target has a REST rule too.
-- **At most `max_listeners` at once.** One more is refused (`listen-busy`). A listener stops as soon as its SSH client
-  has gone.
+- **Two calls can listen at once.** One more is refused (`listen-busy`) until one ends. A listener stops as soon as its
+  SSH client has gone. `gateway.max_listeners` in `labgate.yaml` changes the number, and **`max_listeners: 0` turns
+  listening off**, for your admin key too.
 - **The log** has one line for each when it ends, with `events=` and `seconds=`, never an event's content.
 - The feeds of UniFi Protect and UniFi Access are built from Ubiquiti's API references and haven't been tried on a real
   console yet.

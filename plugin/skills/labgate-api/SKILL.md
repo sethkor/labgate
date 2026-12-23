@@ -102,6 +102,8 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
   `/viewers`, `/liveviews`. `PATCH /cameras/{id}` for settings (a write).
 - A camera's picture: `GET /cameras/{id}/snapshot` with `<gw>_unifi-protect_fetch` (`?highQuality=true` for a sharper one),
   where the gateway allows it. There's no call for recordings.
+- Waiting for a ring, motion or a detection (`<gw>_unifi-protect_listen`): `{"feed": "events", "seconds": 120, "events": 1,
+  "match": {"item.type": "ring"}}`. If nothing comes, leave out `match` to see what the events look like.
 
 ## UniFi Access (target `unifi-access`; paths are under `/api/v1/developer`, answers are in `.data`)
 

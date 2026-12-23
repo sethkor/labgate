@@ -50,12 +50,14 @@ that. When labgate refuses a call, it says in plain words what to change.
 
 **Something new is on by default**, within what the file already allows. A new kind of read works wherever reads do. A
 new kind of write needs `writes: open` or a rule that allows it, so a read-only target stays read-only. This holds for
-sensitive things too, such as files, pictures or unlocking a door. Each new feature comes with:
+sensitive things too, such as unlocking a door. Which files a call may return is up to
+[`downloads:`](docs/design.md#downloads-which-files-may-be-returned), whatever kind of read it is. Each new feature
+comes with:
 
 - a setting that turns it off, if someone may want that;
 - a note in `docs/upgrading.md` that says it's on, what it lets an agent do, and how to turn it off;
-- a `tell` step in `tools/upgrade-config.py`, with its tests, if an existing line such as `writes: open` now allows
-  more. `install.sh` then names the targets, as it does for uploads.
+- a `tell` step in `tools/upgrade-config.py`, with its tests, if a target can now do more with the file as it is.
+  `install.sh` then names the targets, as it does for uploads.
 
 Ask the owner before the merge if you think it should be off by default, or if it would go beyond what the file already
 allows.
@@ -72,7 +74,8 @@ A pull request that changes what an existing line allows, refuses or means has a
 - **A step in `tools/upgrade-config.py`** for the version it will be released in, with tests in
   `tests/test_upgrade_config.py`. `install.sh` runs it. A `convert` step comments out lines that did nothing before and
   would start to matter, and only lines whose removal takes permissions away; a `tell` step names the targets
-  affected. An earlier version's step doesn't cover a later change: it doesn't run for someone who already has that
+  affected. A line that did nothing before isn't something the file already allows, so it gets a `convert` step, not a
+  `tell` one. An earlier version's step doesn't cover a later change: it doesn't run for someone who already has that
   version.
 - **A note in `docs/upgrading.md`**: what changes, what to use instead, and what to take out before going back. Changes
   to output or logs that a script may read go there too.

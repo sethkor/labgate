@@ -179,6 +179,7 @@ class Stub:
             do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = _handle
 
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.num_tickets = 0   # unread, they'd make a client that hangs up part-way reset the connection, its body lost here
         ctx.load_cert_chain(os.path.join(self._dir, "server.pem"), os.path.join(self._dir, "server.key"))
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True

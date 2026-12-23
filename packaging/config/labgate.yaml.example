@@ -73,7 +73,8 @@ notify: none
 #         - 'POST /proxy/network/api/s/{site}/cmd/devmgr'
 #         - {method: POST, path: '/nodes/{node}/qemu/{vmid}/status/start', match: {vmid: '1[0-9]{2}'}}
 #         # files: allows sending a file (docs/design.md "Uploads"); no other rule does
-#         - {method: POST, path: '/nodes/{node}/storage/local/upload', files: [filename], body: [content]}
+#         - {method: POST, path: '/nodes/{node}/storage/local/upload', files: [filename], body: [content],
+#            values: {content: iso, filename: '[A-Za-z0-9_.-]+[.]iso'}}
 #
 # downloads: absent refuses every file (--binary: a camera's picture, a backup; the default); rules allow the calls they
 # list; open allows any, which can hand over your home's pictures and your backups' secrets (docs/threat-model.md):

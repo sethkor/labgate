@@ -88,6 +88,10 @@ def parse(given):
             m = re.fullmatch(f"({FIELD})=([^\\x00-\\x1f\\x7f]*)", v)
             if not m:
                 raise BadUpload("--form-field takes <name>=<value>, the value one line of text")
+            try:
+                v.encode()
+            except UnicodeEncodeError:   # bytes that aren't UTF-8 (a surrogate each)
+                raise BadUpload("--form-field: the value isn't UTF-8 text") from None
             name = m[1]
             fields[name] = m[2]
         if name in seen:   # a device may take either one, and a rule would have checked the other
@@ -121,10 +125,10 @@ class Stream:
             self._heads, self._end = [h.encode() for h in heads], f"\r\n--{b}--\r\n".encode()
         self.length = upload.size + sum(map(len, self._heads)) + len(self._end)
 
-    def _read(self, n):
+    def _read(self, n, slow="nothing more came on stdin"):
         try:
             if not select.select([self.fd], [], [], STDIN_TIMEOUT)[0]:
-                raise UploadStopped(f"nothing came on stdin for {STDIN_TIMEOUT} s: broken off after {self.sent} of "
+                raise UploadStopped(f"{slow} for {STDIN_TIMEOUT} s: broken off after {self.sent} of "
                                     f"{self.upload.size} bytes, so the device has at most part of it", self.sent)
             return os.read(self.fd, n)
         except OSError as e:   # not as an OSError: that would read as the device's connection
@@ -133,7 +137,7 @@ class Stream:
 
     def _no_more(self):
         """Before the last byte goes: more on stdin than the options said means a wrong size, so a wrong file."""
-        if self._read(1):
+        if self._read(1, f"all {self.upload.size} bytes came, but stdin wasn't closed"):
             raise UploadStopped(f"stdin has more than the {self.upload.size} bytes the options give: broken off, so the "
                                 "device has at most part of it; give each file's exact size", self.sent)
 

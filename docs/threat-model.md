@@ -297,7 +297,8 @@ credentials. The second is up to the agent platform, not the gateway.
   if the agent looks at it, to its model provider.
 - **An upload's content isn't checked.** A `files:` rule decides where a file may go, under which field and, with
   `values:`, which name. What's in it is up to whoever controls the agent: an ISO image a guest later boots, for
-  example. Pin the name where a file of the same name would be replaced. Uploads are streamed, up to
+  example. Pin the name, with a pattern of plain characters, where a file of
+  the same name would be replaced: Proxmox VE does that, and turns unusual characters into `_`. Uploads are streamed, up to
   `gateway.max_upload_mib` each, so `max_writes_per_window` times that is what a misled agent could put on a device's
   disk in 5 minutes.
 - **`writes:` on a UniFi Access target can open doors.** It's off until you set it, and opening a door also needs a

@@ -690,7 +690,7 @@ This one lets the agent send ISO images from its machine to the storage named `l
           path: /nodes/{node}/storage/local/upload
           files: [filename]
           body: [content, checksum-algorithm, checksum]
-          values: {content: iso, filename: '.*[.]iso'}
+          values: {content: iso, filename: '[A-Za-z0-9_.-]+[.]iso'}
 ```
 
 ```sh
@@ -699,8 +699,9 @@ ssh gw "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=i
 ```
 
 Give the text fields in the order `content`, `checksum-algorithm`, `checksum`: Proxmox VE reads them in that order. An
-image over 1 GiB needs a higher `gateway.max_upload_mib`. An image of the same name may be replaced, so narrow
-`filename` if that matters. The answer is a task's ID: check that the task ended well. How uploads work:
+image over 1 GiB needs a higher `gateway.max_upload_mib`. **An image of the same name is replaced**, so narrow
+`filename` if that matters. Keep spaces and other characters out of its pattern, as above: Proxmox VE turns them into
+`_`, so `my disk.iso` would replace `my_disk.iso`. The answer is a task's ID: check that the task ended well. How uploads work:
 [design](design.md#uploads-sending-a-file).
 
 ### 7. Text other people can influence

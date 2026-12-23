@@ -240,7 +240,7 @@ targets:
           path: /nodes/{node}/storage/local/upload
           files: [filename]
           body: [content]
-          values: {content: iso, filename: '.*[.]iso'}
+          values: {content: iso, filename: '[A-Za-z0-9_.-]+[.]iso'}
 ```
 
 - `files:` lists the form fields that may hold a file. The call must send at least one, and no other. `files: raw`
@@ -257,13 +257,13 @@ How it behaves:
 - The file is passed on as it arrives and never held whole or kept on the gateway. `gateway.max_upload_mib` (default
   1024, 0 for no limit) caps what one call may send. labgate waits up to 5 minutes at a time for the device, and up to
   2 for the agent's next bytes.
-- **The size must be exact.** Devices need it before the file. If fewer bytes come, or more, labgate breaks the request
-  off before its end, so the device never gets a cut file that looks whole.
+- **The size must be exact.** Devices need it before the file. Standard input must end right after the last file. If
+  fewer bytes come, or more, labgate breaks the request off before its end, so the device never gets a cut file that looks whole.
 - **If it fails part-way, the device may still have received some or all of it.** The error says how much was
   sent. Check on the device before sending it again.
 - The name in `--form-file` is only what the device is told. labgate never opens a file on the gateway: `@file` stays
   refused. Names may have letters, digits, spaces and `._+@()[]=~-`.
-- An option that can't be used is refused (`bad-upload`, exit 2) and posted, so that adding one can't keep another
+- An option with a value that can't be used, or on the wrong call, is refused (`bad-upload`, exit 2) and posted, so that adding one can't keep another
   refusal out of Slack. Uploads don't go with `--binary` or another body.
 - A [plugin's](extending.md) target takes no files unless it says so.
 

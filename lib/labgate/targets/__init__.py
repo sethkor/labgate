@@ -48,7 +48,8 @@ class Target:
     sets one).
     uploads: whether a call may send a file (labgate.uploads): True for labgate.yaml's targets (labgate.cli), whose
     writes: then decides. False for a plugin's unless it sets it, since its allowed and owner then get an
-    uploads.Upload as the body, which a check written for JSON wouldn't know.
+    uploads.Upload as the body, which a check written for JSON wouldn't know. help lists them only where writes: is
+    labgate's (Target.writes); another target says so in its own help.
     title and help: what help --json says of it (labgate.help): title, a few words (its
     type's, never a URL or host); help, {"call": the REST call's description (absent: no REST call),
     "verbs": [the schema's verb entries for its commands and methods, argv after the target's name], "hidden":

@@ -204,7 +204,9 @@ What each part does:
   every other read refused; writes go on to `writes:`), and `needs`: the target is off until its key is set.
   `lib/labgate/targets/__init__.py`'s `Target` lists everything else a target can have (extra verbs, more reads,
   `downloads` for `--binary`: a plugin's target returns no files unless it sets that; `uploads=True`
-  to take them: its `allowed` and `owner` then get a `labgate.uploads.Upload` as the body, so they must check it).
+  to take them: its `allowed` and `owner` then get a `labgate.uploads.Upload` as the body, so they must check it.
+  Unless its `writes` is labgate's kind, as in this example, its own `help` must list them. The options' names,
+  `--upload` and the rest, are labgate's: a plugin can't take them).
 - `_access`: what `help --json` tells the agent it may read and write, so it matches `_allowed` and `writes:`.
 - `_url` and `_writes`: the checks for its two settings. A bad value stops every call and names the file and line,
   as a bad `labgate.yaml` does.

@@ -16,7 +16,7 @@ REPO, T = sys.argv[1:3]
 sys.path.insert(0, os.path.join(REPO, "tests"))
 sys.path.insert(0, os.path.join(REPO, "lib"))
 import stubhttp
-from labgate import policy, uploads
+from labgate import plugins, policy, uploads
 fails = 0
 def check(name, cond, got=None):
     global fails
@@ -188,6 +188,9 @@ with stubhttp.Stub() as stub:
                      "b:5", "a=b", "a=:5", "a=../b:5", "a=/etc/passwd:5", 'a=b"c:5', "a=b\r\nc:5", "a=b :5", "a= b:5", "a=.b:5",
                      "a=b:x", "a=b:5:text", "a=b:5:a/b;c=d", f"a={'b' * 151}:5"))):
         check(f"bad-upload: {args}"[:110], *refused(opened, *args, reason="bad-upload", rc=2))
+    check("bad-upload: a value that isn't UTF-8", *refused(opened, "pve", "POST", "/x", *F, "--form-field", b"b=\xff",
+                                                         reason="bad-upload", rc=2, want="UTF-8"))
+    check("a plugin can't take an upload option", set(uploads.OPTIONS) <= plugins.CORE_OPTIONS)
     check("bad-upload is posted", "bad-upload" in policy.SECURITY_REFUSALS and "bad-upload" in policy.USAGE_REASONS)
     r = run(opened, "pve", "POST", "/x", "--form-file")
     check("an option without its value is usage", r[0] == 2 and "needs a value" in r[2] and not r[4], r[:4])

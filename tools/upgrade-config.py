@@ -132,10 +132,13 @@ def raw_refuses_older_json(targets):
 
 
 def listening_is_on(targets):
-    """0.11.0, tell. New: an agent can listen to these devices' events, unless gateway.max_listeners is 0."""
+    """0.11.0, tell. New: an agent can listen to these devices' events, unless gateway.max_listeners is 0. Home
+    Assistant's sensitive ones are writes, which writes: open allows."""
     names = [name for name, t in targets.items() if t.type in ("home-assistant", "unifi-access", "unifi-protect")]
     said = "your agent can now listen to events as they happen (`max_listeners: 0` turns it off): "
-    return [said + ", ".join(names)] if names else []
+    opened = [name for name in names if targets[name].type == "home-assistant" and targets[name].writes == "open"]
+    more = "`writes: open` now also allows listening to every Home Assistant event, codes in them included: "
+    return ([said + ", ".join(names)] if names else []) + ([more + ", ".join(opened)] if opened else [])
 
 
 # (version, kind, function), oldest first. convert: f(root node, lines) -> [(first line, last line, what it is)] to

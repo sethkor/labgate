@@ -20,6 +20,7 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import ClassVar
 
 HERE = Path(__file__).resolve().parent
 MCP_DIR = HERE.parent
@@ -540,7 +541,7 @@ class Download(FakeSSH):
     """access.downloads: the fetch tools, and what becomes of the bytes."""
 
     SNAP = "/proxy/protect/integration/v1/cameras/abc/snapshot"
-    RULE = {"methods": ["GET"], "path": r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9]+/snapshot",
+    RULE: ClassVar = {"methods": ["GET"], "path": r"/proxy/protect/integration/v1/cameras/[A-Za-z0-9]+/snapshot",
             "guards": ["no-dotdot-or-double-slash"], "query": ["highQuality"]}
 
     def setUp(self):

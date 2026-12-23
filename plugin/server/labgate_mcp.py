@@ -749,9 +749,9 @@ def _param_schema(p: Param, method_enum=None) -> dict:
 
 def download_description(t: Tool) -> str:
     allow = t.target.access.downloads.allow
-    parts = [f"{t.target.title}: download a file (a picture, a backup, an export). A picture up to "
-             f"{IMAGE_MAX / 1e6:g} MB is shown to you; any other file is saved on the user's machine and the answer "
-             "is its path"]
+    parts = [(f"{t.target.title}: download a file (a picture, a backup, an export). A picture up to "
+              f"{IMAGE_MAX / 1e6:g} MB is shown to you; any other file is saved on the user's machine and the answer "
+              "is its path")]
     if allow is not None:
         parts.append("Only these can be downloaded (" + "; ".join(
             f"{'/'.join(r.methods)} {r.path.pattern}" + (f" with query {', '.join(r.query)}" if r.query else "")

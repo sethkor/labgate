@@ -28,10 +28,11 @@ class ReaderGone(Exception):
 class Socket:
     """A connection to url (https://…, its path the feed's), upgraded. ctx: the target's TLS context (a pinned one
     checks its pin before anything is sent); headers: the credential's. deadline (time.monotonic()'s) bounds every read from
-    then on, whatever keeps arriving: TimeoutError past it. None: 30 s for each wait on the device."""
+    then on, whatever keeps arriving: TimeoutError past it. None: 30 s for each wait on the device. reader: a file
+    descriptor this run writes to, watched during every read once it's set (ReaderGone)."""
 
     def __init__(self, url, ctx, headers=None, deadline=None):
-        self.deadline, self.buf = deadline, b""
+        self.deadline, self.buf, self.reader = deadline, b"", None
         u = urlparse(url)
         raw = socket.create_connection((u.hostname, u.port or 443), timeout=30 if deadline is None else self._left())
         try:
@@ -91,13 +92,34 @@ class Socket:
     def _exact(self, n):
         self._arm()
         while len(self.buf) < n:
-            chunk = self.sock.recv(65536)
+            if self.reader is not None:
+                self._wait()
+            try:
+                chunk = self.sock.recv(65536)
+            except ssl.SSLWantReadError:   # after _wait: what came held no data (a TLS session ticket)
+                continue
             if not chunk:
                 raise ConnectionError("websocket closed")
             self.buf += chunk
             self._arm()
         out, self.buf = self.buf[:n], self.buf[n:]
         return out
+
+    def _wait(self):
+        """Until something has come, the socket then left not to block; TimeoutError at the deadline. ReaderGone as soon
+        as reader's other end is closed: an ssh client that went away leaves no other sign."""
+        p = select.poll()
+        p.register(self.sock, select.POLLIN)
+        p.register(self.reader, 0)   # no event asked for: a closed other end is always told
+        while True:
+            left = 30.0 if self.deadline is None else self._left()
+            ready = self.sock.pending() > 0
+            got = dict(p.poll(0 if ready else left * 1000))
+            if self.reader in got:
+                raise ReaderGone("the client went away")
+            if ready or got:
+                self.sock.settimeout(0)   # _exact arms it again
+                return
 
     def recv(self):
         """The next message's bytes (its frames joined). ConnectionError once the device has closed."""
@@ -125,6 +147,7 @@ class Socket:
                 return payload
 
     def _frame(self, op, p):
+        self._arm()
         mask = os.urandom(4)
         n = len(p)
         hdr = bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else
@@ -134,36 +157,3 @@ class Socket:
 
     def send(self, obj):
         self._frame(0x1, json.dumps(obj).encode())
-
-    def wait(self, reader=None):
-        """Until something has come (True) or the deadline has passed (False). ReaderGone as soon as the other end of
-        reader, a file descriptor this run writes to, is closed: an ssh client that went away leaves no other sign."""
-        while True:
-            left = 30.0 if self.deadline is None else self.deadline - time.monotonic()
-            if left <= 0:
-                return False
-            ready = bool(self.buf or self.sock.pending())
-            p = select.poll()
-            p.register(self.sock, select.POLLIN)
-            if reader is not None:
-                p.register(reader, 0)   # no event asked for: a closed other end is always told
-            got = dict(p.poll(0 if ready else left * 1000))
-            if reader is not None and reader in got:
-                raise ReaderGone("the client went away")
-            if ready:
-                return True
-            if not got:
-                continue
-            # what came may be no message at all (a TLS session ticket), and a plain read would then block past a reader
-            # that goes away: take what's there without waiting
-            self.sock.settimeout(0)
-            try:
-                chunk = self.sock.recv(65536)
-            except ssl.SSLWantReadError:
-                continue
-            finally:
-                self.sock.settimeout(30)   # with a deadline, each read sets its own
-            if not chunk:
-                raise ConnectionError("websocket closed")
-            self.buf += chunk
-            return True

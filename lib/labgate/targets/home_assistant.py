@@ -124,6 +124,8 @@ def listen_open(env, t, msg, deadline):
         ws = hass_open(hass_url(env, t), env.get(t.key("token"), ""), deadline)
     except AuthFailed as e:
         raise listen.NotOpened(401, str(e)) from None
+    except websocket.NotUpgraded as e:
+        raise listen.not_opened(e) from None
     try:
         ws.send(dict(msg, id=1))
         while True:

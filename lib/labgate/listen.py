@@ -187,11 +187,11 @@ def _reader():
 def collect(ws, event, seconds, events, match, answer):
     """Fill answer from ws until seconds, events or the size cap: its events, seen and ended ("lost" when the
     connection ended first). ReaderGone goes through."""
-    size, reader = 0, _reader()
+    size, ws.reader = 0, _reader()
     ws.deadline = time.monotonic() + seconds
     answer["ended"] = "time"
     try:
-        while ws.wait(reader):
+        while True:
             text = ws.recv()
             try:
                 obj = json.loads(text)
@@ -214,7 +214,7 @@ def collect(ws, event, seconds, events, match, answer):
     except http.ResponseTooLarge:   # one message over the cap: what came before it is still an answer
         answer["ended"] = "size"
     except TimeoutError as e:
-        if e.errno:   # the network's (ETIMEDOUT), not the deadline
+        if e.errno:   # the network's (ETIMEDOUT); the deadline's has none, and ended is time already
             answer["ended"] = "lost"
     except OSError:
         answer["ended"] = "lost"
@@ -258,6 +258,11 @@ def call(env, arg, target):
     return 200, answer
 
 
+def not_opened(e):
+    """NotOpened for a websocket.NotUpgraded, with the device's status."""
+    return NotOpened(e.status if e.status >= 400 else 502, f"the device didn't open the feed: {e}")
+
+
 def feed(url, headers, ctx, deadline):
     """Listen.open's result for a feed that's a WebSocket of its own, signed in with headers, each JSON object it sends
     an event."""
@@ -265,7 +270,7 @@ def feed(url, headers, ctx, deadline):
     try:
         return websocket.Socket(url, ctx, headers, deadline), lambda obj: obj
     except websocket.NotUpgraded as e:
-        raise NotOpened(e.status if e.status >= 400 else 502, f"the device didn't open the feed: {e}") from None
+        raise not_opened(e) from None
     except OSError as e:
         bad = http.not_verified(url, ctx, e)
         if bad:

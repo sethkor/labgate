@@ -205,7 +205,7 @@ ssh gw "home-assistant listen '{\"type\": \"subscribe_events\", \"event_type\": 
 - **Only what happens while it listens is returned.** Something that happened between two calls isn't in either.
 - **Why some of Home Assistant's are writes:** a trigger can register a webhook or subscribe to a message queue, and
   `call_service` events hold what was sent to a service, such as an alarm's code. A `ws:` rule can allow either type
-  of message, by its `type`.
+  of message, by its `type`. The MCP server offers a tool for them only if the target has a REST rule too.
 - **At most `max_listeners` at once.** One more is refused (`listen-busy`). A listener stops as soon as its SSH client
   has gone.
 - **The log** has one line for each when it ends, with `events=` and `seconds=`, never an event's content.

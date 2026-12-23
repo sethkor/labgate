@@ -273,6 +273,9 @@ With [several gateways](#several-gateways), all of this is for each one separate
   Reads of other targets don't wait, so a backup (up to ten minutes) holds only its own target's calls, other
   writes, and reads sent after one of those waiting writes to the same target. Two targets that are one device (a UniFi
   console's apps, for example) count as two.
+- **A `listen` takes its place for as long as it listens** (up to `gateway.max_listen_seconds`, 5 minutes by default):
+  a write to the same target sent after it waits until it ends, so an agent can't start listening and then switch
+  something on through the same target. A `listen_write` holds every other write too.
 - What's sent after `<gw>_refresh_tools` waits for it and gets the new tools, unless the refresh is cancelled.
 - **Cancelling** (`notifications/cancelled`) stops that call's ssh, or drops the call if it was still waiting its
   turn, and nothing more is sent for it. **A cancelled write may have been made all the same**: stopping ssh doesn't

@@ -17,7 +17,7 @@ to the CA, which ssl.create_default_context() reads (-I ignores only PYTHON* var
   generator, which may never end) is sent as one text frame each. With ws_hold True the connection then stays open,
   silent, until the client closes it. ws_left is set once a held connection's client has gone.
 - feed(path, frames): GET path upgrades and sends frames (a list, or a function that makes an iterable), each a text
-  frame, bytes as they are; then as ws: held with ws_hold, else closed.
+  frame, bytes as they are, None a ping; then as ws: held with ws_hold, else closed.
 
 Gateway(tmpdir, yaml_text, secrets, plugins=False): hl installed under tmpdir/gw as install.sh lays it out (hl, lib/,
 labgate.yaml 0644 beside it; dirs 0755, files 0644), HOME tmpdir/home, and secrets (a dict) written to the
@@ -175,9 +175,10 @@ class Stub:
             def _frames(self, frames):
                 with contextlib.suppress(OSError):   # the client may leave before the last one
                     for r in frames() if callable(frames) else frames:
-                        self.wfile.write(_ws_frame(r)); self.wfile.flush()
+                        self.wfile.write(_ws_frame(b"hi", 0x9) if r is None else _ws_frame(r)); self.wfile.flush()
                     if stub.ws_hold:
-                        self.rfile.read(1)
+                        while self.rfile.read(1):   # a pong is read past
+                            pass
                 stub.ws_left.set()
                 self.close_connection = True
 

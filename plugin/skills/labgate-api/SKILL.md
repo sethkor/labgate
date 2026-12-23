@@ -141,7 +141,8 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
 - Waiting for something (`<gw>_home-assistant_listen`): `{"type": "subscribe_events", "event_type": "state_changed",
   "seconds": 60, "events": 1, "match": {"data.entity_id": "<id>", "data.new_state.state": "on"}}`. Always give `match`:
   otherwise every state change in the house comes. It sees only what happens while it listens, so read the state first,
-  and use the history for what's past.
+  and use the history for what's past. A write to the same target waits until the listening ends, so don't start it and
+  then make the change you want to see: make the change, then read the state.
 
 ## Proxmox VE (target `proxmox-ve`; paths are under `/api2/json`, answers are the `data`)
 

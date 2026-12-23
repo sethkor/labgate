@@ -166,13 +166,19 @@ with stubhttp.Stub() as stub:
     rc, out, err, log = listen(gw, "hass", DOOR)
     check("hass: a refused subscription: its error", rc == 1 and "HTTP 400" in err and out == {
         "code": "unauthorized", "message": "no"} and ended(log).get("status") == "400", (rc, out, err, log))
+    reply, stub._ws_reply = stub._ws_reply, None
+    stub.answer("GET", "/api/websocket", status=502, body={"error": "no"})
+    rc, out, err, log = listen(gw, "hass", DOOR)
+    check("hass: no WebSocket at all: the status it gave", rc == 1 and "HTTP 502" in err
+          and "didn't open the feed" in str(out) and ended(log).get("status") == "502", (rc, out, err, log))
+    stub.ws(reply)
     TRIGGER = {"type": "subscribe_trigger", "trigger": {"platform": "state", "entity_id": "x.y"}, "events": 1}
     ALL = {"type": "subscribe_events"}
     WRITES = (ALL, dict(ALL, event_type="*"), dict(ALL, event_type="call_service"),
               dict(ALL, event_type="call_service\n"), dict(ALL, event_type=["state_changed"]), TRIGGER)
     for msg in WRITES:
         refused(f"hass: a write, refused on a read-only target: {json.dumps(msg)}", gw, "hass", msg, "not-allowed")
-    ruled = gateway(stub, hass=", writes: {ws: [subscribe_trigger]}")
+    ruled = gateway(stub, hass=", writes: {rules: [POST /x], ws: [subscribe_trigger]}")
     answers({"variables": {"trigger": {"id": "0"}}})
     rc, out, err, log = listen(ruled, "hass", TRIGGER)
     check("hass: a ws: rule allows a trigger, logged before it's sent", rc == 0 and len(out["events"]) == 1
@@ -216,7 +222,7 @@ with stubhttp.Stub() as stub:
         check(f"read_when agrees with the gateway: {json.dumps(msg)}"[:110], labgate_mcp.msgrule_matches(rule, msg) is read)
 
     # --- at most so many at once, and a client that goes away ---
-    stub.feed(EVENTS, [])
+    stub.feed(EVENTS, [None])   # a ping first: answered, and the client still watched after it
     one = gateway(stub, "max_listeners: 1")
     stub.requests.clear()
     env = {"PATH": os.environ["PATH"], "HOME": one.home, "HL_RESTRICTED": "1", "HL_ROLE": "agent",

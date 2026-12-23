@@ -191,7 +191,8 @@ allow it.
 
 `--read-only` leaves out every tool that isn't a read: the `_write` tools, a backup, and any call the gateway doesn't
 publish read rules for. It's for trying labgate out, or for a session that should only look, whatever your key's role
-may do. In the plugin it's the "Read-only" setting (off by default). `--read-only false` is the same as leaving it out.
+may do. In the plugin it's the "Read-only" setting, off by default (`--config read_only=true` when you install it, or
+`/plugin configure labgate@labgate` later). `--read-only false` is the same as leaving it out.
 
 **It's a convenience on your machine, not the enforcement.** Whoever can change the adapter's options, or run `ssh`
 with your key, isn't held by it. What stops a write is the gateway: your key's role, and `writes:` in `labgate.yaml`.

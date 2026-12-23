@@ -669,7 +669,7 @@ refs({"HASS_TOKEN": GH, "PBS_TOKEN_SECRET": MAIL})
 
 # --- check: fetch times and status, never a value, no source run ---------------------------------------------------
 rc, out, log = run("check")
-lines = [l for l in out.splitlines() if not l.startswith(("writes ", "notify"))]
+lines = [l for l in out.splitlines() if not l.startswith(("writes ", "downloads ", "notify"))]
 check("check: the fetch line, no source run",
       lines[0].startswith("secrets fetch ") and lines[0].endswith("(labgate-secrets.service)") and srclog() == [], out)
 check("check: each key ok with its fetch time and source", lines[1].startswith("secret HASS_TOKEN ok, fetched ")

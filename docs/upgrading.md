@@ -13,6 +13,10 @@ what changed in every version since yours, so you can skip versions. For each on
 It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
 `--config` is never changed: you only get the warnings.
 
+**New features are on after an upgrade**, unless their notes below say otherwise. So your agent may be able to do more,
+within what your file already allows: a target without a `writes:` line stays read-only. The notes say what's new and how
+to turn it off.
+
 ## From 0.9.0 to 0.10.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml` unless your agent uploads JSON under a

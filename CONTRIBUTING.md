@@ -45,9 +45,17 @@ People run labgate with a `labgate.yaml` they wrote for an older version. **Afte
 still work, and what's new should work too.**
 
 **Something new is on by default**, within what the file already allows. A new kind of read works wherever reads do. A
-new kind of write needs `writes: open` or a rule that allows it, so a read-only target stays read-only. Give it a
-setting that turns it off if someone may want that, and say in `docs/upgrading.md` that it's on. Ask the owner before the
-merge if it should be off by default, or would go beyond what the file already allows.
+new kind of write needs `writes: open` or a rule that allows it, so a read-only target stays read-only. This holds for
+sensitive things too, such as files, pictures or unlocking a door. (`downloads:` came before this rule, and stays off
+until it's set.) Each new feature comes with:
+
+- a setting that turns it off, if someone may want that;
+- a note in `docs/upgrading.md` that says it's on, what it lets an agent do, and how to turn it off;
+- a `tell` step in `tools/upgrade-config.py`, with its tests, if an existing line such as `writes: open` now allows
+  more. `install.sh` then names the targets, as it does for uploads.
+
+Ask the owner before the merge if you think it should be off by default, or if it would go beyond what the file already
+allows.
 
 Before you change what an existing line does:
 

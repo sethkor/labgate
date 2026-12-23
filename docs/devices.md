@@ -182,6 +182,8 @@ gateway's log leave the ID out, so they say only that a webhook was called, not 
 
 Allowed and refused writes are posted to Slack [as above](#before-you-start).
 
+labgate can draft rules from what your agent did ([example](../README.md#example-draft-the-rules-from-what-your-agent-did)).
+
 ### 7. Text other people can influence
 
 The names of cameras and other devices, doorbell messages and users' names are free text, set by anyone who can manage
@@ -528,6 +530,8 @@ It would also let the agent listen to events that can hold codes, such as your a
 Allowed and refused writes are posted to Slack [as above](#before-you-start). The post names the call
 (`/services/light/turn_on`), not the entity.
 
+labgate can draft rules from what your agent did ([example](../README.md#example-draft-the-rules-from-what-your-agent-did)).
+
 ### 7. Text other people can influence
 
 Entity names and states can carry text from outside your home: a song title, a calendar invitation, a message shown as
@@ -726,6 +730,8 @@ image over 1 GiB needs a higher `gateway.max_upload_mib`. **An image of the same
 `_`, so `my disk.iso` would replace `my_disk.iso`. The answer is a task's ID: check that the task ended well. How uploads work:
 [design](design.md#uploads-sending-a-file).
 
+labgate can draft rules from what your agent did ([example](../README.md#example-draft-the-rules-from-what-your-agent-did)).
+
 ### 7. Text other people can influence
 
 Guest names, tags and notes are free text, set by anyone who can edit a guest. Anything reported from inside a guest is
@@ -846,6 +852,8 @@ space) on the datastore `store1`:
 It also needs the role `DatastoreAdmin` on `/datastore/store1`, for both the user and the token. That role can delete
 backups as well, so labgate's rule would then be all that stops the agent. Allowed and refused writes are posted to
 Slack [as above](#before-you-start).
+
+labgate can draft rules from what your agent did ([example](../README.md#example-draft-the-rules-from-what-your-agent-did)).
 
 ### 7. Text other people can influence
 

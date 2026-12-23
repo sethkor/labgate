@@ -1,12 +1,12 @@
-"""labgate.targets.home_assistant: Home Assistant (type home-assistant): REST, and one WebSocket request (labgate-api hass ws).
+"""labgate.targets.home_assistant: Home Assistant (type home-assistant): REST, one WebSocket request
+(labgate-api hass ws), and its events for a while (hass listen).
 
 A name's patch point (tests) is this module's attribute, read at each
 call. Every import at the top: install.sh swaps lib/ under running calls.
 """
-import base64, json, os, re, socket, sys, time
-from urllib.parse import urlparse
+import json, re, sys, time
 
-from labgate import gateway, http, policy, targets
+from labgate import gateway, http, listen, policy, targets, websocket
 from labgate.targets import Target
 
 # The caller role's WebSocket calls that read; every other one posts, from any machine. Kept short on purpose: a
@@ -36,117 +36,119 @@ def hass_url(env, t):
     check)."""
     return targets.device_url(t.name)
 
+class AuthFailed(Exception):
+    """Home Assistant didn't take the token."""
+
+
+def hass_open(base_url, token, deadline=None):
+    """A websocket.Socket to Home Assistant's WebSocket API, signed in."""
+    ws = websocket.Socket(base_url + "/api/websocket", http.VERIFIED, deadline=deadline)
+    try:
+        ws.recv()   # auth_required
+        ws.send({"type": "auth", "access_token": token})
+        if json.loads(ws.recv()).get("type") != "auth_ok":
+            raise AuthFailed("Home Assistant websocket auth failed")
+    except BaseException:
+        ws.close()
+        raise
+    return ws
+
+
 def hass_ws(base_url, token, msg):
-    """Minimal WebSocket client (stdlib only) for one HA request/response. render_template is a subscription: its result
-    is empty and the text comes in an event after it, so for that type the first event's text is the answer."""
-    u = urlparse(base_url)
-    sock = socket.create_connection((u.hostname, u.port or 443), timeout=30)
-    sock = http.VERIFIED.wrap_socket(sock, server_hostname=u.hostname)
-    key = base64.b64encode(os.urandom(16)).decode()
-    sock.sendall((f"GET /api/websocket HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\n"
-                  f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
-    buf = b""
-    while b"\r\n\r\n" not in buf:
-        chunk = sock.recv(4096)
-        if not chunk:
-            raise ConnectionError("websocket closed during the handshake")
-        buf += chunk
-    head, buf = buf.split(b"\r\n\r\n", 1)
-    if b" 101 " not in head.split(b"\r\n")[0]:
-        sys.exit(f"{gateway.PROG}: websocket upgrade failed: {head[:200]!r}")
-
-    deadline = None   # render_template's, once its wait has begun
-
-    def arm():
-        """Before each read: only what's left until the deadline. Past it none, even of what has already come: frames
-        that never stop would keep the call going for ever."""
-        if deadline is not None:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise TimeoutError
-            sock.settimeout(left)
-
-    def recv_exact(n):
-        nonlocal buf
-        arm()
-        while len(buf) < n:
-            chunk = sock.recv(65536)
-            if not chunk:
-                raise ConnectionError("websocket closed")
-            buf += chunk
-            arm()
-        out, buf = buf[:n], buf[n:]
-        return out
-
-    def recv():
-        payload = b""
-        while True:
-            b1, b2 = recv_exact(2)
-            n = b2 & 0x7F
-            if n == 126:
-                n = int.from_bytes(recv_exact(2), "big")
-            elif n == 127:
-                n = int.from_bytes(recv_exact(8), "big")
-            if len(payload) + n > gateway.MAX_RESPONSE:   # gateway.max_response_mib, as http.rest
-                raise http.ResponseTooLarge(f"the answer is over {gateway.MAX_RESPONSE // (1024 * 1024)} MiB "
-                                            "(gateway.max_response_mib); refused unread: narrow the call")
-            data, op = recv_exact(n), b1 & 0x0F
-            if op == 0x8:   # close: a 2-byte code, then a reason
-                code = int.from_bytes(data[:2], "big") if len(data) >= 2 else "not given"
-                raise ConnectionError(f"websocket closed by the server (code {code})")
-            if op & 0x8:   # a ping is answered, a pong ignored; either may come between a message's frames
-                if op == 0x9:
-                    send_frame(0xA, data)
-                continue
-            payload += data
-            if b1 & 0x80:
-                return json.loads(payload)
-
-    def send_frame(op, p):
-        mask = os.urandom(4)
-        n = len(p)
-        hdr = bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else
-                                    bytes([0x80 | 126]) + n.to_bytes(2, "big") if n < 65536 else
-                                    bytes([0x80 | 127]) + n.to_bytes(8, "big"))
-        sock.sendall(hdr + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(p)))
-
-    def send(obj):
-        send_frame(0x1, json.dumps(obj).encode())
-
-    recv()  # auth_required
-    send({"type": "auth", "access_token": token})
-    if recv().get("type") != "auth_ok":
-        sys.exit(f"{gateway.PROG}: Home Assistant websocket auth failed")
+    """One HA WebSocket request and its response. render_template is a subscription: its result is empty and the text
+    comes in an event after it, so for that type the first event's text is the answer."""
     msg = dict(msg, id=1)
     render = msg.get("type") == "render_template"
     if render:   # without it, a template that fails to render sends no event at all; a caller's own false stands
         msg.setdefault("report_errors", True)
-    send(msg)
-    while True:
-        try:
-            r = recv()
-        except TimeoutError:
-            if deadline is None:
-                raise
-            raise TimeoutError(f"no rendered text came within {RENDER_WAIT} s; does the template fail? "
-                               "(report_errors: true gives the reason)") from None
-        if r.get("id") != 1:
-            continue
-        if r.get("type") == "result":
-            if render and r.get("success"):
-                deadline = time.monotonic() + RENDER_WAIT
+    try:
+        ws = hass_open(base_url, token)
+    except (AuthFailed, websocket.NotUpgraded) as e:
+        sys.exit(f"{gateway.PROG}: {e}")
+    with ws:
+        ws.send(msg)
+        while True:
+            try:
+                r = json.loads(ws.recv())
+            except TimeoutError:
+                if ws.deadline is None:
+                    raise
+                raise TimeoutError(f"no rendered text came within {RENDER_WAIT} s; does the template fail? "
+                                   "(report_errors: true gives the reason)") from None
+            if r.get("id") != 1:
                 continue
-            sock.close()
-            return (200 if r.get("success") else 400), (r.get("result") if r.get("success") else r.get("error"))
-        event = r.get("event") if render and r.get("type") == "event" else None
-        if not isinstance(event, dict):
-            continue
-        if "result" in event:
-            sock.close()
-            return 200, event["result"]
-        if "error" in event and event.get("level") != "WARNING":   # after a warning the text still comes
-            sock.close()
-            return 400, {"code": "template_error", "message": event["error"]}   # as a failed result's error
+            if r.get("type") == "result":
+                if render and r.get("success"):   # a deadline, so that warnings can't keep the call waiting
+                    ws.deadline = time.monotonic() + RENDER_WAIT
+                    continue
+                return (200 if r.get("success") else 400), (r.get("result") if r.get("success") else r.get("error"))
+            event = r.get("event") if render and r.get("type") == "event" else None
+            if not isinstance(event, dict):
+                continue
+            if "result" in event:
+                return 200, event["result"]
+            if "error" in event and event.get("level") != "WARNING":   # after a warning the text still comes
+                return 400, {"code": "template_error", "message": event["error"]}   # as a failed result's error
+
+
+# --- listen: events for a while (labgate.listen) ----------------------------------------------------------------------
+# subscribe_events changes nothing. Every other subscription is a write until it's certain to do the same:
+# subscribe_trigger can register a webhook, subscribe to an MQTT topic or install what a device trigger needs.
+LISTEN_TYPES = ("subscribe_events", "subscribe_trigger")
+# The event types a read may name, one at a time: those Home Assistant lets a user who isn't an administrator listen to,
+# as they hold nothing sensitive (SUBSCRIBE_ALLOWLIST in its auth/permissions/events.py, December 2026). Any other is a
+# write: call_service's hold what was sent to a service (an alarm's code, say), and a custom event can hold anything
+READ_EVENTS = ("area_registry_updated", "category_registry_updated", "component_loaded", "core_config_updated",
+               "device_registry_updated", "entity_registry_updated", "floor_registry_updated",
+               "label_registry_updated", "labs_updated", "lovelace_updated", "panels_updated",
+               "recorder_5min_statistics_generated", "recorder_hourly_statistics_generated",
+               "repairs_issue_registry_updated", "service_registered", "service_removed", "shopping_list_updated",
+               "state_changed", "themes_updated")
+
+
+def listen_problem(msg):
+    """Why msg isn't something hass listen can send, or None."""
+    if msg.get("type") not in LISTEN_TYPES:
+        return f"type is {' or '.join(LISTEN_TYPES)}"
+    return "the gateway sets id" if "id" in msg else None
+
+
+def listen_read(msg):
+    """Whether a listen only reads (policy.is_read): subscribe_events to one of READ_EVENTS."""
+    t = msg.get("event_type") if isinstance(msg, dict) else None
+    return isinstance(t, str) and msg.get("type") == "subscribe_events" and t in READ_EVENTS
+
+
+def listen_label(msg):
+    """What the audit line shows: the message type, as ws's, and for a read its event type (fixed characters)."""
+    return f"type:{msg.get('type')}" + (f":{msg['event_type']}" if listen_read(msg) else "")
+
+
+def listen_open(env, t, msg, deadline):
+    """(the subscribed websocket.Socket, event(message) -> the event or None), or listen.NotOpened."""
+    try:
+        ws = hass_open(hass_url(env, t), env.get(t.key("token"), ""), deadline)
+    except AuthFailed as e:
+        raise listen.NotOpened(401, str(e)) from None
+    except websocket.NotUpgraded as e:
+        raise listen.not_opened(e) from None
+    except OSError as e:
+        bad = http.not_verified(hass_url(env, t), http.VERIFIED, e)
+        if bad:
+            raise http.CertNotVerified(bad) from None
+        raise
+    try:
+        ws.send(dict(msg, id=1))
+        while True:
+            r = json.loads(ws.recv())
+            if r.get("id") == 1 and r.get("type") == "result":
+                break
+        if not r.get("success"):
+            raise listen.NotOpened(400, r.get("error"))
+    except BaseException:
+        ws.close()
+        raise
+    return ws, lambda m: m.get("event") if m.get("id") == 1 and m.get("type") == "event" else None
 
 def hass_ws_read(msg):
     """hass WS messages on the read allowlist (is_read): READ_WS_TYPES, config/*/list, supervisor/api with get."""
@@ -196,6 +198,15 @@ HELP = {"call": "REST call under /api, e.g. GET /states/sun.sun",
                                  {"all": [{"field": "type", "equals": "supervisor/api"},
                                           {"field": "method", "equals_ci": "get"}]}]}]}
 
+LISTEN = {"description": "Home Assistant's events for a while: up to seconds (default 30) or events, whichever is "
+                         "first",
+          "message": "type subscribe_events with an event_type (state_changed, say), or subscribe_trigger with a "
+                     "trigger; and seconds, events and match",
+          "instead": "event_type state_changed needs no writes:. To allow this one, add its type to writes:'s ws: "
+                     "rules",
+          "read_when": [{"all": [{"field": "type", "equals": "subscribe_events"},
+                                 {"field": "event_type", "in": list(READ_EVENTS)}]}]}
+
 TYPE = "home-assistant"
 
 
@@ -211,4 +222,6 @@ def make(t):
         ws_read=hass_ws_read,
         methods={"ws": lambda env, arg: hass_ws_call(env, arg, t)},
         writes=targets.writes_for(t, PRESETS),
+        listen=listen.Listen(target=t.name, problem=listen_problem, read=listen_read, label=listen_label,
+                             open=lambda env, msg, deadline: listen_open(env, t, msg, deadline), doc=LISTEN),
         title="Home Assistant", help=HELP)

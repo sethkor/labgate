@@ -40,8 +40,9 @@ def next_id(prefix, seq_file, boot_file=BOOT_ID_FILE):
 
 
 class Audit:
-    """One logfmt line per event: event id from role [target method path] [reason] [status] [file size type], each field
-    clean()ed (size and type: a downloaded file's; file and size: an uploaded one's name; never its content).
+    """One logfmt line per event: event id from role [target method path] [reason] [status] [file size type events
+    seconds], each field clean()ed (size and type: a downloaded file's; file and size: an uploaded one's name; events and
+    seconds: a listen's count and length; never any content).
     To syslog (facility auth, identifier ident) or, given sink, appended to that file (tests). enabled=False: a no-op
     returning "". Never raises; logged is set once a line was attempted (the entry's "nothing unrecorded" rule)."""
 
@@ -51,7 +52,7 @@ class Audit:
         self.logged = False
 
     def __call__(self, event, *, target="", method="", path="", reason="", status="", size="", ctype="",
-                 fname="", prio=syslog.LOG_NOTICE):
+                 fname="", events="", seconds="", prio=syslog.LOG_NOTICE):
         if not self.enabled:
             return ""
         self.logged = True
@@ -67,7 +68,8 @@ class Audit:
                 fields.append(f"reason={c(reason)}")
             if status != "":
                 fields.append(f"status={c(status)}")
-            for k, v in (("file", fname), ("size", size), ("type", ctype)):
+            for k, v in (("file", fname), ("size", size), ("type", ctype), ("events", events),
+                         ("seconds", seconds)):
                 if v != "":
                     fields.append(f"{k}={c(v)}")
             line = " ".join(fields)

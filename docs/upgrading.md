@@ -17,6 +17,23 @@ It never adds a permission to your file. Installing the same version again chang
 can only use them within what your file already allows: a target without a `writes:` line stays read-only. The notes say
 what's new and how to turn it off.
 
+## From 0.10.0 to 0.11.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
+
+- **New, and on: your agent can [listen to a device's events](design.md#listen-a-devices-events-for-a-while)** as they
+  happen, for up to 5 minutes at a time, from Home Assistant, UniFi Protect and UniFi Access. `install.sh` names the
+  targets.
+  - It can see what changes in Home Assistant, rings and detections in Protect, and Access's notifications. These are
+    reads, so they need no `writes:` line and are only in the log.
+  - Home Assistant's other events and its triggers count as writes. A target with `writes: open` now allows them, and
+    so does one with a `ws:` rule for `subscribe_events` or `subscribe_trigger`; `install.sh` names both. Some can hold
+    codes, such as an alarm's ([which, and how to keep them out](threat-model.md#residual-risks)).
+  - **To turn it off,** put `max_listeners: 0` under `gateway:`.
+
+**Going back to 0.10.0:** first take out `max_listeners`, `max_listen_seconds` and `max_listen_events`, if you used them.
+An older version refuses every call when it finds a line it doesn't know.
+
 ## From 0.9.0 to 0.10.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml` unless your agent uploads JSON under a

@@ -16,7 +16,7 @@ import at the top (install.sh swaps lib/ under running calls).
 """
 import json, re
 
-from labgate import __version__, gateway, policy, writes
+from labgate import __version__, gateway, listen, policy, writes
 
 METHODS = list(writes.METHODS)
 FORMAT, VERSION = "labgate-help", 1
@@ -196,7 +196,8 @@ def target_doc(name, t, role, prole):
     verbs = [call_verb(name, access["methods"], call)] if call else []
     if prole is None:
         calls = h.get("write_calls", {})
-        verbs += [dict(v, argv=[name] + list(v["argv"])) for v in h.get("verbs", ())
+        listens = listen.verb(t.listen) if t.listen is not None else None
+        verbs += [dict(v, argv=[name] + list(v["argv"])) for v in (*h.get("verbs", ()), *([listens] if listens else ()))
                   if v["name"] not in calls or policy.write_refusal(name, *calls[v["name"]]()) is None]
     return {"name": name, "title": t.title or name, "access": access, "verbs": verbs}
 
@@ -392,9 +393,9 @@ def answer(args, names, who=None, jq=None, binary=False):
     if len(args) != 4:
         policy.refuse("usage", f"{gateway.PROG}: classify takes <target> <METHOD> <path>")
     _, target, method, path = args
-    if method.upper() == "WS":   # hass ws's messages: read_when in help --json; no rules in v1 (README)
+    if method.upper() in ("WS", "LISTEN"):   # hass ws's messages: read_when in help --json; no rules in v1 (README)
         policy.refuse("usage", f"{gateway.PROG}: classify takes a REST method ({', '.join(METHODS)}); a WebSocket "
-                               "message's read types are help --json's read_when")
+                               "or listen message's read types are help --json's read_when")
     m = method.upper() if re.fullmatch(r"[A-Za-z]{1,10}", method) else "?"
     logged = policy.path_only(path if path.startswith("/") else "/" + path)   # never a query's names, nor a webhook id
     policy.announce_admin("classify", m, logged)

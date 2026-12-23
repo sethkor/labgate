@@ -17,6 +17,7 @@ from labgate import common, gateway, uploads
 # run that uses it warns on stderr. A plugin role that reads no secrets.env always verifies (the daily certificate
 # check says first when a certificate stops verifying).
 VERIFIED = ssl.create_default_context()
+VERIFIED.minimum_version = ssl.TLSVersion.TLSv1_2   # Python's default already, spelled out, as in each context below
 _INSECURE_WARNED = set()
 
 
@@ -28,6 +29,7 @@ def tls(env, dev):
     """dev's context: verified, knowing its override's name for the error; with <DEV>_TLS_INSECURE=1, a context
     with no chain or name check (encrypted only)."""
     ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.hl_override = f"{dev}_TLS_INSECURE"
     ctx.hl_insecure = env.get(ctx.hl_override) == "1"
     if ctx.hl_insecure:
@@ -87,6 +89,7 @@ def pinned_tls(pin, name=None, port=None):
     name and port (the target's, as its URL has them) are for the messages only. No <DEV>_TLS_INSECURE override
     applies (hl_insecure stays False)."""
     ctx = PinnedContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     ctx.hl_pin, ctx.hl_name, ctx.hl_port, ctx.hl_insecure = pin or "", name, port, False
@@ -113,14 +116,19 @@ class KeepCredentialsHome(urllib.request.HTTPRedirectHandler):
         return new
 
 
+def warn_insecure(ctx, host):
+    """Say on stderr, once per run per host, that ctx's override is on."""
+    if getattr(ctx, "hl_insecure", False) and host not in _INSECURE_WARNED:
+        _INSECURE_WARNED.add(host)
+        print(f"{gateway.PROG}: WARNING: {ctx.hl_override}=1 in secrets.env: {host}'s certificate is NOT verified "
+              f"(encrypted only). Once it's fixed: {gateway.hint('admin_ssh')} delkey {ctx.hl_override}",
+              file=sys.stderr)
+
+
 def open_url(req, ctx, timeout):
     """urlopen with ctx, warning once per run per host when the override is on; a redirect to another host goes
     without the credentials (KeepCredentialsHome)."""
-    if getattr(ctx, "hl_insecure", False) and req.host not in _INSECURE_WARNED:
-        _INSECURE_WARNED.add(req.host)
-        print(f"{gateway.PROG}: WARNING: {ctx.hl_override}=1 in secrets.env: {req.host}'s certificate is NOT verified "
-              f"(encrypted only). Once it's fixed: {gateway.hint('admin_ssh')} delkey {ctx.hl_override}",
-              file=sys.stderr)
+    warn_insecure(ctx, req.host)
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), KeepCredentialsHome)
     return opener.open(req, timeout=timeout)
 

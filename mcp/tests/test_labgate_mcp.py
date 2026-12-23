@@ -972,6 +972,36 @@ class StartUp(Serving):
         self.gw.answers.put(HELP_OK)
         self.assertEqual(self.out.answer(2)["result"]["content"][0]["text"], "done")
 
+    def test_writes_sent_before_the_tools_keep_their_order(self):
+        self.start()
+        self.initialize()
+        for rid in (10, 11, 12):
+            self.write(rid, "pve")
+        self.ping()
+        self.gw.answers.put(HELP_OK)
+        for n, rid in enumerate((10, 11, 12)):
+            call = self.gw.wait_call(n)
+            self.assertEqual(call.words[-1], f"/proxy/{rid}")
+            call.end()
+
+    def test_a_call_without_a_name_is_refused_at_once(self):
+        self.start()
+        self.initialize()
+        self.send(2, "tools/call", {"name": 7})
+        self.assertEqual(self.out.answer(2)["error"]["code"], -32602)
+        self.assertIsNone(self.gw.doc)
+
+    def test_a_later_call_never_passes_an_earlier_one_when_the_tools_arrive(self):
+        # The first one's turn is looked at just before the help came, the second one's just after
+        name = {"name": "gw_pve_call_write"}
+        first, second = m.Request(10, "tools/call", name), m.Request(11, "tools/call", name)
+        self.s.requests = [first, second]
+        self.assertGreater(self.s.hold(0, first), 0)
+        self.gw.answers.put(HELP_OK)
+        self.s.refresh(self.gw)
+        self.assertIsNone(self.s.hold(1, second))
+        self.assertEqual(self.s.hold(0, first), 0)
+
     def test_refresh_during_a_fetch_shares_its_outcome(self):
         entered, lock = threading.Event(), threading.Lock()
 
@@ -1384,6 +1414,29 @@ class Several(Serving):
         self.assertIn("17 tools from gateway one", r["content"][0]["text"])
         self.assertIn("help --json from host-b failed", r["content"][0]["text"])
         self.assertEqual(len(self.names(11)), 36)       # b keeps its old tools
+
+    def test_a_refresh_stuck_on_one_gateway_holds_nothing_of_the_other(self):
+        self.both()
+        for rid in range(20, 24):                       # b is stuck, with every place taken
+            self.rest(rid, "two")
+        self.b.wait_call(3)
+        with unittest.mock.patch.object(m, "LIST_WAIT", 0):
+            self.call(10, "labgate_refresh_tools")
+            self.rest(11, "one")
+            self.a.answers.put(help_from("one"))        # and b doesn't answer
+            self.a.wait_call(0).end()
+            self.out.answer(11)
+            self.assertEqual(len(self.names(12)), 36)
+        self.assertNotIn(10, self.answers())
+        self.b.answers.put(help_from("two"))
+        self.assertFalse(self.out.answer(10)["result"]["isError"])
+
+    def test_a_surprise_from_one_gateway_leaves_the_others_result(self):
+        self.both()
+        r = self.refresh(10, "labgate", (self.a, RuntimeError("a surprise")), (self.b, help_from("two")))
+        self.assertTrue(r["isError"])
+        self.assertIn("internal error on help --json from host-a", r["content"][0]["text"])
+        self.assertIn("17 tools from gateway two", r["content"][0]["text"])
 
     def test_a_kept_refresh_name_asks_the_missing_one(self):
         self.start()

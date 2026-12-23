@@ -209,10 +209,11 @@ loads.
 - **Each needs its own `gateway.name`** in its `labgate.yaml`. When two answer with one name, neither's tools are
   offered and nothing is sent to either under that name, because which one a tool means would depend on which answered
   first. The adapter can only see this once both have answered: while one is away, the other's tools are offered.
-  Rename one, then call `labgate_refresh_tools`. A name stays with the first host that had it until the adapter ends, so if it says to
-  restart, restart it. The same `--host` twice is an error at startup.
-- **Refreshing:** `<gw>_refresh_tools` asks that gateway, and only its later calls wait. `labgate_refresh_tools` asks
-  them all.
+  Rename one, then call `labgate_refresh_tools`. A name stays with the first host that had it until the adapter ends, so
+  if it says to restart, restart it. The same `--host` twice is an error at startup.
+- **Refreshing:** `<gw>_refresh_tools` asks that gateway, and `labgate_refresh_tools` asks them all (also when one is
+  itself named `labgate`). A later call waits only for its own gateway's answer, and a later tool list up to 5 seconds
+  for the rest.
 - **Limits and order are for each gateway** ([below](#several-calls-at-once)): four calls at once on each, and writes
   to different gateways don't wait for each other. If a write on one must come after a write on another, wait for the
   first one's answer before you send the second.

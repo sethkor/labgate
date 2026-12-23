@@ -15,7 +15,8 @@ bypasses the gateway's audit log and announcements.
 user's own key. Tool names are `<gw>_<target>_<verb>`, generated from the gateway's `help --json`: `<gw>` is the
 gateway's own name (its `gateway.name`), not the SSH host alias, and `<target>` is a target's name in the gateway's
 `labgate.yaml`. A server set up with several gateways has each one's tools: check the `<gw>` part before a write, and
-wait for one gateway's write to answer before a write on another that depends on it. The names below are the example config's (`unifi-network`, `unifi-protect`, `unifi-access`,
+wait for one gateway's write to answer before a write on another that depends on it.
+The names below are the example config's (`unifi-network`, `unifi-protect`, `unifi-access`,
 `home-assistant`, `proxmox-ve`, `proxmox-backup`); the tools you have show this gateway's own:
 
 | Tool | What |

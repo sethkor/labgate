@@ -48,10 +48,10 @@ class FakeSSH(unittest.TestCase):
         }
         self.saved = {k: os.environ.get(k) for k in list(self.env) + [
             "FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT",
-            "FAKE_SSH_HELP_STDERR", "FAKE_SSH_GATE"]}
+            "FAKE_SSH_HELP_STDERR", "FAKE_SSH_GATE", "FAKE_SSH_STDIN_SLEEP"]}
         os.environ.update(self.env)
         for k in ("FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT",
-                  "FAKE_SSH_HELP_STDERR", "FAKE_SSH_GATE"):
+                  "FAKE_SSH_HELP_STDERR", "FAKE_SSH_GATE", "FAKE_SSH_STDIN_SLEEP"):
             os.environ.pop(k, None)
         self.addCleanup(self.restore_env)
 
@@ -512,6 +512,14 @@ class Body(FakeSSH):
         self.assertEqual(c["words"], ["home-assistant", "--", "POST", "/services/light/turn_on", "@-"])
         self.assertEqual(json.loads(c["stdin"]), body)
         self.assertNotIn("light.example", c["argv"][5])
+
+    def test_big_body_to_a_slow_ssh(self):
+        s, out = self.server()
+        os.environ["FAKE_SSH_STDIN_SLEEP"] = "1.5"
+        body = {"x": "a" * 500_000}      # far more than a pipe holds
+        r = self.call(s, out, "gw_pve_call_write", {"method": "POST", "path": "/x", "body": body})
+        self.assertFalse(r["isError"], self.text(r)[:200])
+        self.assertEqual(json.loads(self.calls()[-1]["stdin"]), body)
 
     def test_body_as_json_string(self):
         s, out = self.server()

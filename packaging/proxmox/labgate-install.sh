@@ -28,7 +28,7 @@ TYPES=(unifi-network unifi-protect unifi-access home-assistant proxmox-ve proxmo
 # Copies of the gateway's own lists, kept in step by tests/test-guided-install.sh: labgate-api's words (gateway.VERBS:
 # no target's name), and the key names no device may use (config.RESERVED_KEYS; gateway.PLUGIN_SECRET_KEYS, where a
 # trailing _ is a prefix)
-VERBS=" check git setkey delkey actions init allow help classify "
+VERBS=" check setkey delkey actions init allow help classify "
 RESERVED_KEYS=" HL_TARGETS OP_SERVICE_ACCOUNT_TOKEN "
 PLUGIN_SECRET_KEYS=" GITHUB_TOKEN MAIL_ MAILBOX_ "
 CT_CONFIG=/root/labgate-guided.yaml

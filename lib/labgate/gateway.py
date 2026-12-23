@@ -71,10 +71,11 @@ PLUGIN_KEYS = {}
 # prefix is its plugin's: labgate.plugins keeps targets off it, and a labgate.yaml target
 # can't take a plugin's file name (below). init and allow: the gateway's own admin commands (labgate.setup);
 # help and classify, help --json's (labgate.help).
-VERBS = frozenset({"check", "git", "setkey", "delkey", "actions", "init", "allow", "help", "classify"})
+VERBS = frozenset({"check", "setkey", "delkey", "actions", "init", "allow", "help", "classify"})
 # Plugins' own secrets.env keys (a GitHub plugin's token; a mail plugin's MAIL_USER and MAIL_PASSWORD, and each
 # box's MAILBOX_<BOX>_PASSWORD): no device target's key slot may be one, or labgate-api would send that secret to
-# the device. A name ending in _ is a prefix. Kept in step by hand until the plugins declare their keys.
+# the device. A name ending in _ is a prefix. These always hold; any other plugin names its own in its file
+# (SECRET_KEYS, api.secret_key: labgate.plugins), checked too once lib/plugins/ has loaded (labgate.cli).
 PLUGIN_SECRET_KEYS = ("GITHUB_TOKEN", "MAIL_", "MAILBOX_")
 PLUGIN_DIR = os.path.join(INSTALL, "lib", "plugins")
 
@@ -109,16 +110,17 @@ def name_problem(name, plugin_names):
             f"{name} is a plugin's (lib/plugins/{name}.py)" if name in plugin_names else None)
 
 
-def target_problem(t, plugin_names):
+def target_problem(t, plugin_names, secret_keys=()):
     """Why labgate.yaml's target t (a config.Target) can't be used beyond what config checks, "targets.<name>: …", or
-    None: its name is one of labgate-api's words or a plugin's, or a key slot would be a plugin's secret. Also labgate.setup's
-    (init checks its answers with it)."""
+    None: its name is one of labgate-api's words or a plugin's, or a key slot would be a plugin's secret
+    (PLUGIN_SECRET_KEYS, or secret_keys: the ones the plugins here name). Also labgate.setup's (init checks its
+    answers with it)."""
     why = name_problem(t.name, plugin_names)
     if why:
         return f"targets.{t.name}: {why}; give the target another name (its type: line keeps the module)"
     for slot in config.TYPES[t.type]["slots"]:
         k = t.key(slot)
-        if any(k == p or p.endswith("_") and k.startswith(p) for p in PLUGIN_SECRET_KEYS):
+        if any(k == p or p.endswith("_") and k.startswith(p) for p in (*PLUGIN_SECRET_KEYS, *secret_keys)):
             return f"targets.{t.name}: its {slot} would be {k}, a plugin's secret (another name, or a keys: line)"
     return None
 

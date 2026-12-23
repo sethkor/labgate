@@ -126,7 +126,7 @@ def validate(text, path):
     cfg = config.parse(text, path, gateway.PLUGIN_KEYS, later=True)
     plugin_names = gateway._plugin_names()
     for t in cfg.targets.values():
-        why = gateway.target_problem(t, plugin_names)
+        why = gateway.target_problem(t, plugin_names, policy.PLUGINS.secret_keys if policy.PLUGINS else ())
         if why:
             raise config.ConfigError(f"{path}:{t.line}: {why}")
     return cfg

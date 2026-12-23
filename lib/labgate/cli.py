@@ -356,6 +356,10 @@ for _name, _t in gateway.CFG.targets.items():
     except writes.RuleError as e:   # writes: names a preset its module hasn't, or a role (downloads: too) this
         # gateway hasn't
         gateway.CONFIG_ERROR = gateway.CONFIG_ERROR or f"{gateway.CONFIG_FILE}:{e.line}: {e}"
+for _t in gateway.CFG.targets.values():   # a plugin's own secret (SECRET_KEYS, api.secret_key) is never a device's key,
+    _why = gateway.target_problem(_t, (), policy.PLUGINS.secret_keys)   # a left-out plugin's either
+    if _why:
+        gateway.CONFIG_ERROR = gateway.CONFIG_ERROR or f"{gateway.CONFIG_FILE}:{_t.line}: {_why}"
 policy.TARGETS.update(policy.PLUGINS.targets)
 policy.SECURITY_REFUSALS |= policy.PLUGINS.refusals
 policy.GROUP_ICONS.update(policy.PLUGINS.group_kinds)
@@ -518,6 +522,8 @@ def _main(argv):
         return keys.delkey(args[1])
     env = secrets.load_env()
     ts = targets.connections(env)
+    if args and args[0] in policy.PLUGINS.commands:   # a plugin's own command (api.command)
+        return policy.PLUGINS.commands[args[0]](args, argv, env, ts)
     if args == ["--actions"]:
         return run_actions(ts)
     if args[:1] == ["check"]:
@@ -709,10 +715,16 @@ def _role_call(role, args, argv, opts, raw):
     policy.refuse(*role.only)
 
 
+USAGE_END = "\n\ntargets:"   # what follows the commands in the docstring: the plugins' lines go before it
+
+
 def usage():
-    """The usage text (this module's docstring), naming the program as it was run: labgate-api's exactly as written."""
+    """The usage text: this module's docstring, with each loaded plugin's lines (api.usage) after the core's commands,
+    naming the program as it was run."""
+    lines = policy.PLUGINS.usage_lines if policy.PLUGINS else []
+    full = __doc__.replace(USAGE_END, "".join(f"\n  labgate-api {c:<38} # {n}" for c, n in lines) + USAGE_END, 1)
     if gateway.PROG == "labgate-api":
-        return __doc__
+        return full
     grow = len(gateway.PROG) - len("labgate-api")
 
     def line(m):   # the name in place of labgate-api, a usage line's # comment kept in its column where its padding allows
@@ -721,7 +733,7 @@ def usage():
         if pad and len(pad.group(1)) > 1:
             text = text[:pad.start()] + " " * max(1, len(pad.group(1)) - grow) + pad.group(2)
         return text
-    return re.sub(r"(?m)^( *)labgate-api(:? .*)$", line, __doc__)
+    return re.sub(r"(?m)^( *)labgate-api(:? .*)$", line, full)
 
 
 def run(argv):

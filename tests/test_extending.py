@@ -30,7 +30,7 @@ def read(path):
 class GuideShowsTheFile(unittest.TestCase):
     def test_guide_code_is_the_example_file(self):
         blocks = re.findall(r"^```python\n(.*?)^```$", read(GUIDE), re.MULTILINE | re.DOTALL)
-        blocks = [b for b in blocks if "PLUGIN_API" in b]
+        blocks = [b for b in blocks if "PLUGIN_API" in b and "truenas" in b]
         self.assertEqual(len(blocks), 1, "docs/extending.md: one python block with the plugin")
         self.assertEqual(blocks[0], read(PLUGIN), "docs/extending.md's plugin isn't docs/examples/plugins/truenas.py")
 
@@ -131,6 +131,31 @@ class TrueNASPlugin(unittest.TestCase):
         self.assertEqual(rc, 3, err)
         self.assertIn("setkey TRUENAS_API_KEY", err)
         self.assertEqual(self.sent(), [])
+
+
+class CommandPlugin(unittest.TestCase):
+    """The guide's plugin with a command of its own (backup-note), as it's written there."""
+
+    def test_the_guides_command_works(self):
+        blocks = re.findall(r"^```python\n(.*?)^```$", read(GUIDE), re.MULTILINE | re.DOTALL)
+        blocks = [b for b in blocks if "PLUGIN_API" in b and "api.command(" in b]
+        self.assertEqual(len(blocks), 1, "docs/extending.md: one python block with a command")
+        with tempfile.TemporaryDirectory() as tmp:
+            gw = stubhttp.Gateway(tmp, "notify: none\n", {})
+            dst = os.path.join(gw.dir, "lib", "plugins", "notes.py")
+            with open(dst, "w", encoding="utf-8") as fh:
+                fh.write(blocks[0])
+            os.chmod(dst, 0o644)
+            rc, out, err, audit = gw.run("backup-note", "before the upgrade")
+            self.assertEqual((rc, out), (0, "noted\n"), err)
+            self.assertIn("target=backup-note", audit)
+            rc, out, err, audit = gw.run("backup-note")
+            self.assertEqual((rc, out), (2, ""), err)
+            rc, out, err, audit = gw.run("backup-note", "x", role="admin")
+            self.assertEqual((rc, out), (3, ""), err)
+            self.assertIn("reason=backup-note-role", audit)
+            rc, out, err, _ = gw.run("--help")
+            self.assertRegex(out, r"(?m)^  labgate-api backup-note <text> +# write a line to the gateway's log$")
 
 
 if __name__ == "__main__":

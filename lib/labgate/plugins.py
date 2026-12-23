@@ -1,8 +1,15 @@
 """The plugin loader.
 
 Each lib/plugins/<name>.py is a plugin: it sets PLUGIN_API (labgate.PLUGIN_API, which it was written for) and defines
-register(api), which adds its targets, roles (a Role each), refusal reasons, notification kinds, actions, check
-lines and settings through api. They're loaded in name order from that one fixed directory, never from sys.path.
+register(api), which adds its targets, roles (a Role each), commands, --help lines, refusal reasons, notification
+kinds, actions, check lines and settings through api. They're loaded in name order from that one fixed directory,
+never from sys.path.
+
+A plugin with a secret of its own in secrets.env names it on a line of its file, SECRET_KEYS = ("NAME", "PREFIX_"),
+so no device target in labgate.yaml can be given it as its key. That line is read from the file's text before the file
+is run, so it holds while the plugin is left out too, whether it fails on import, has a syntax error or is for another
+PLUGIN_API. A file that can't be read or isn't trusted (its owner or mode, a link) names nothing. api.secret_key adds
+names only known once register runs, kept too if register fails after it.
 
 A plugin that can't be used is **left out alone**: its directory or file
 isn't owned by the entry's owner (root on a gateway) or is writable by group or other, it isn't a plain file, it
@@ -15,6 +22,7 @@ Plugins run in-process with the core's trust: the boundary is root-owned, review
 imports the core's modules (labgate.policy, http, secrets, …), never labgate.cli, the entry's. Stdlib
 only.
 """
+import ast
 import os
 import re
 import stat
@@ -28,6 +36,13 @@ NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")   # lib/plugins/<name>.py; install.sh
 OPTION = re.compile(r"--[a-z][a-z-]{0,30}")   # a target's own option (--box, say)
 CORE_OPTIONS = {"--jq", "--max", "--raw", "--binary", "--help", "--slack-flush", "--fetch-secrets", "--actions",
                 "--import-keys", *UPLOAD_OPTIONS}
+CORE_KINDS = frozenset({"admin", "refused", "write"})   # the core's own group kinds, which timer_posts may name
+SECRET_KEY = re.compile(r"[A-Z][A-Z0-9_]{0,63}")        # a secrets.env key, or a prefix of some when it ends in _
+# A plugin's SECRET_KEYS line: any that sets the name, then the one form it may have (a tuple or list, over lines too)
+SECRET_LINE = re.compile(r"^SECRET_KEYS[ \t]*[^\w\s=:]{0,2}[=:](?!=)", re.M)
+SECRET_LIST = re.compile(r"^SECRET_KEYS[ \t]*=[ \t]*(\([^()]*\)|\[[^\[\]]*\])[ \t]*(?:#.*)?\r?$", re.M)
+USAGE_CALL_MAX, USAGE_NOTE_MAX = 60, 100    # characters of a usage line's call, and of its comment
+USAGE_LINES_MAX = 20                        # usage lines a plugin may add
 SOURCE_MAX = 1024 * 1024                    # bytes: a plugin is a few hundred lines
 WHY_MAX = 200                               # characters of a left-out plugin's reason
 ONLY_MAX = 300                              # characters of a role's refusal message
@@ -66,12 +81,14 @@ class Api:
         self.targets, self.roles, self.refusal_reasons, self.group_kinds = {}, {}, set(), {}
         self.actions, self.check_lines, self.config_keys, self.timer_kinds = [], [], {}, set()
         self.prefixes, self.role_claims = set(), set()
+        self.commands, self.usage_lines, self.secret_keys = {}, [], set()
 
-    def _free(self, kind, name, mine):
+    def _free(self, kind, name, mine, what=None):   # what: what messages call it, kind by default
+        what = what or kind
         if not isinstance(name, str) or not NAME.fullmatch(name.replace("-", "_")):
-            raise Refused(f"{kind} {str(name)[:40]!r} isn't a name (a-z, 0-9, _ and -)")
+            raise Refused(f"{what} {str(name)[:40]!r} isn't a name (a-z, 0-9, _ and -)")
         if name in self._taken[kind] or name in mine:
-            raise Refused(f"{kind} {name} is already the core's or another plugin's")
+            raise Refused(f"{what} {name} is already the core's or another plugin's")
 
     def target(self, name, target):
         """A target, called as `labgate-api <name> …`: a labgate.targets.Target. Its name follows labgate.yaml's
@@ -79,7 +96,7 @@ class Api:
         if not isinstance(name, str) or not config.TARGET_NAME.fullmatch(name):
             raise Refused(f"target {str(name)[:40]!r} isn't a target name (a-z, 0-9 and -, 2 to 31 characters, "
                           "starting with a letter, as in labgate.yaml)")
-        self._free("target", name, set(self.targets) | self.prefixes)
+        self._free("target", name, set(self.targets) | self.prefixes | set(self.commands))
         if not isinstance(target, Target):
             raise Refused(f"target {name} isn't a labgate.targets.Target")
         taken = {o for t in self.targets.values() for o in t.options} | self._taken["option"]
@@ -106,7 +123,8 @@ class Api:
                 and NAME.fullmatch(role.only[0].replace("-", "_")) and 0 < len(role.only[1].strip()) <= ONLY_MAX):
             raise Refused(f"role {name}'s only isn't (reason, message)")
         if role.prefix is not None:
-            self._free("target", role.prefix, self.targets)   # a target by that name could never be called
+            # a target or a command by that name could never be called
+            self._free("target", role.prefix, set(self.targets) | set(self.commands))
             if role.prefix in self.prefixes:   # another of its own roles (an earlier plugin's is a taken target, above)
                 raise Refused(f"role {name}'s prefix {role.prefix} is already another role's")
         if not all(callable(f) and isinstance(w, str) and NAME.fullmatch(w.replace("-", "_"))
@@ -117,6 +135,33 @@ class Api:
         self.roles[name] = role
         if role.prefix is not None:
             self.prefixes.add(role.prefix)
+
+    def command(self, word, fn):
+        """A command of the plugin's own, `labgate-api <word> …`, for what isn't a call to a target (a git push, say):
+        fn(args, argv, env, ts) -> the exit code. args are the words left once the options are parsed, argv all of
+        them, env secrets.env, ts the enabled targets. The core's role checks and options come first; everything else
+        is fn's: which roles may run it, its refusals, audit lines, posts and output. The word is one no target, role
+        prefix or other command may take."""
+        self._free("target", word, set(self.targets) | self.prefixes | set(self.commands), "command")
+        if not callable(fn):
+            raise Refused(f"command {word} isn't a function")
+        self.commands[word] = fn
+
+    def usage(self, call, note):
+        """A line of the usage text (labgate-api --help), after the core's: `labgate-api <call>  # <note>`. Plain
+        text: one line each, nothing unprintable, bounded."""
+        for what, text, most in (("call", call, USAGE_CALL_MAX), ("note", note, USAGE_NOTE_MAX)):
+            if not isinstance(text, str) or not text.strip() or not text.isprintable() or len(text) > most:
+                raise Refused(f"a usage line's {what} isn't plain text of 1 to {most} characters on one line")
+        if len(self.usage_lines) >= USAGE_LINES_MAX:
+            raise Refused(f"it adds over {USAGE_LINES_MAX} usage lines")
+        self.usage_lines.append((call, note))
+
+    def secret_key(self, *names):
+        """The plugin's own secrets.env keys (a name ending in _ is a prefix). labgate.yaml can't give a device
+        target one of them, which would send the plugin's secret to that device: every call is refused until it's
+        fixed. For names only known here: a SECRET_KEYS line in the file holds when the plugin fails before this."""
+        self.secret_keys.update(_key_names(names))
 
     def refusals(self, *reasons):
         """Refusal reasons of a security kind: posted, as the core's SECURITY_REFUSALS are."""
@@ -129,6 +174,14 @@ class Api:
         self.group_kinds[kind] = icon
         if timer:
             self.timer_kinds.add(kind)
+
+    def timer_posts(self, *kinds):
+        """Core kinds (write, admin, refused) this plugin's actions post from the actions timer: their summaries name
+        the timer's log too. A kind of the plugin's own says so with group_kind's timer."""
+        for kind in kinds:
+            if kind not in CORE_KINDS:
+                raise Refused(f"{str(kind)[:40]!r} isn't one of the core's group kinds")
+        self.timer_kinds.update(kinds)
 
     def action(self, target, word, every):
         """A fixed action for labgate-api --actions: `<target> <word>`, one of the plugin's own targets' commands. every: at
@@ -146,19 +199,47 @@ class Api:
         self.config_keys[name] = (check, default)
 
 
+def _key_names(names):
+    """names as a set, each a secrets.env key's name or prefix, else Refused."""
+    for n in names:
+        if not isinstance(n, str) or not SECRET_KEY.fullmatch(n):
+            raise Refused(f"{str(n)[:40]!r} isn't a secrets.env key's name (A-Z, 0-9 and _)")
+    return set(names)
+
+
+def declared_secrets(source):
+    """The names a plugin's SECRET_KEYS line gives, from its text alone: nothing of it runs, and the rest needn't even
+    parse. Refused when there's such a line that isn't a plain list of names (one that's computed, say)."""
+    lists = SECRET_LIST.findall(source)
+    if len(lists) != len(SECRET_LINE.findall(source)):
+        raise Refused('its SECRET_KEYS isn\'t a plain list of names on a line of its own: ("NAME", "PREFIX_")')
+    out = set()
+    for text in lists:
+        try:
+            names = ast.literal_eval(text)
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            names = None
+        if not isinstance(names, (tuple, list)):   # ("NAME") without its comma is a str
+            raise Refused('its SECRET_KEYS isn\'t a list of names: ("NAME",), with the comma')
+        out |= _key_names(names)
+    return out
+
+
 class Loaded:
     """The plugins that loaded, and why each other one was left out. modules: {name: module}. left_out: {name: why}.
     claims: {target or role name: plugin} for what a left-out plugin is known to provide: its own name, and every
     target and role it added before it failed, so a call to one is refused naming the plugin, never as unknown.
     role_claims: {role: plugin}, the role names among them (each api.role a left-out plugin asked for). blind: the
     left-out plugins whose register never ran (and "*", an unreadable directory), so what they'd have added isn't
-    known at all (labgate.cli's role refusal, labgate.targets.writes_for)."""
+    known at all (labgate.cli's role refusal, labgate.targets.writes_for). secret_keys: the plugins' own secrets.env
+    keys, a left-out plugin's too (they only ever refuse)."""
 
     def __init__(self):
         self.modules, self.left_out, self.claims, self.blind = {}, {}, {}, set()
         self.role_claims = {}
         self.targets, self.roles, self.refusals, self.group_kinds = {}, {}, set(), {}
         self.actions, self.check_lines, self.config_keys, self.timer_kinds = [], [], {}, set()
+        self.commands, self.usage_lines, self.secret_keys = {}, [], set()
 
     def add(self, name, mod, api):
         self.modules[name] = mod
@@ -169,6 +250,9 @@ class Loaded:
         self.timer_kinds |= api.timer_kinds
         self.actions += api.actions
         self.check_lines += api.check_lines
+        self.commands.update(api.commands)
+        self.usage_lines += api.usage_lines
+        self.secret_keys |= api.secret_keys
         if api.config_keys:
             self.config_keys[name] = dict(api.config_keys)
 
@@ -176,7 +260,9 @@ class Loaded:
         self.left_out[name] = why[:WHY_MAX]
         if api is None:
             self.blind.add(name)
-        for n in [name] + (list(api.targets) + sorted(api.role_claims) if api else []):
+        else:
+            self.secret_keys |= api.secret_keys   # named before it failed: its secret is still in secrets.env
+        for n in [name] + (list(api.targets) + list(api.commands) + sorted(api.role_claims) if api else []):
             self.claims.setdefault(n, name)
         for n in sorted(api.role_claims) if api else []:
             self.role_claims.setdefault(n, name)
@@ -248,6 +334,8 @@ def load(directory, owner, core, taken):
         api = None
         try:
             source = _read(os.path.join(directory, entry), owner)
+            declared = declared_secrets(source)
+            out.secret_keys |= declared   # before it runs: they hold whatever it does next
             mod = types.ModuleType(f"labgate_plugin_{name}")
             mod.__file__ = os.path.join(directory, entry)
             if core is not None:
@@ -256,6 +344,8 @@ def load(directory, owner, core, taken):
             if getattr(mod, "PLUGIN_API", None) != PLUGIN_API:
                 raise Refused(f"it's for PLUGIN_API {str(getattr(mod, 'PLUGIN_API', None))[:20]}, "
                               f"this core's is {PLUGIN_API}")
+            if not set(getattr(mod, "SECRET_KEYS", ())) <= declared:   # set where the text above doesn't show it
+                raise Refused("its SECRET_KEYS isn't on a line of its own, at the line's start")
             if not callable(getattr(mod, "register", None)):
                 raise Refused("it has no register(api)")
             api = Api(name, core, taken)
@@ -270,7 +360,7 @@ def load(directory, owner, core, taken):
             out.leave_out(name, f"it raised {type(e).__name__}: {e}", api)
             continue
         out.add(name, mod, api)
-        taken["target"] |= set(api.targets) | api.prefixes
+        taken["target"] |= set(api.targets) | api.prefixes | set(api.commands)
         taken["option"] |= {o for t in api.targets.values() for o in t.options}
         taken["role"] |= set(api.roles)
         taken["group kind"] |= set(api.group_kinds)

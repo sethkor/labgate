@@ -13,6 +13,19 @@ what changed in every version since yours, so you can skip versions. For each on
 It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
 `--config` is never changed: you only get the warnings.
 
+## From 0.10.0 to 0.11.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
+
+- **If you wrote a plugin:** it works as it is, and can now add a command, `--help` lines and more
+  ([extending](extending.md#a-command-that-isnt-a-call-to-a-device)). Two names mean something now: a line starting
+  `SECRET_KEYS =` lists the plugin's own secrets ([how](extending.md#keep-the-plugins-secret-its-own)), and a plugin that
+  uses that name for something else is left out until you rename it. A target may be called `git`.
+
+**Going back to 0.10.0:** first take out any plugin that uses the new calls (`api.command`, `api.usage`,
+`api.timer_posts`, `api.secret_key`), and rename a target called `git`. 0.10.0 leaves such a plugin out, and refuses every
+call for that name.
+
 ## From 0.9.0 to 0.10.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml` unless your agent uploads JSON under a

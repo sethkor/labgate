@@ -257,7 +257,8 @@ transport carried it:
 
 - the agent holds no credential, so there is nothing for injected text to steal;
 - the read allowlist, `writes:` and the role are checked on the gateway, against the call's own words;
-- with Slack, each allowed write is posted before it is sent, so a surprise is visible as it happens;
+- with Slack, allowed writes are posted: the first of each 5-minute window before it is sent, the rest in a summary
+  when the window ends, so a surprise is soon visible;
 - `classify` and `help --json` let a client ask the gateway what a call is, instead of trusting the model.
 
 The full argument and its limits are in the [threat model](threat-model.md#prompt-injection).

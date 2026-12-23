@@ -15,7 +15,7 @@ flowchart LR
   and makes one tool per verb your key's role may run, except `interactive` ones (`setkey`, `delkey`: they need a
   terminal). Nothing to keep in sync; `<gw>_refresh_tools` re-reads it.
 - **Tool names start with the gateway's name**, `<gw>` here: `gateway.name` in its `labgate.yaml` (by default the
-  first label of its host name, or `labgate`), as `help --json` reports it. It isn't the SSH alias you pass to
+  first label of its host name, or `labgate` when that isn't 2 to 16 letters and digits starting with a letter), as `help --json` reports it. It isn't the SSH alias you pass to
   `--host`. The target part is the target's name in that `labgate.yaml` (`unifi-network`, `home-assistant`).
   Keep `<gw>_<target>_<verb>` to 35 characters (the longest verb part is `_call_write`, 11): some clients and model
   APIs cap a tool name at 64 characters including the client's prefix, which is 29 for this plugin in Claude Code
@@ -23,49 +23,60 @@ flowchart LR
 - **Reads and writes are separate tools.** A REST `call` becomes `<gw>_<target>_call` (only what the gateway
   treats as a read by its published `reads` rules and guards, `readOnlyHint`) and `<gw>_<target>_call_write`
   (everything else, `destructiveHint`, offering only the target's `access.methods`). Allow the first, get asked for
-  the second. Unsure which a call is? `<gw>_classify` asks the gateway, which runs its own check and sends nothing.
+  the second. A target your role may not write to (the default, until its `writes:` in `labgate.yaml` allows some) has
+  no `_write` tool. Unsure which a call is? `<gw>_classify` asks the gateway, which runs its own check and sends nothing.
 - **No credentials, no HTTP, no shell.** It holds nothing but the host alias. ssh gets an argv list; the call's words
   are joined with shlex quoting into ssh's one remote-command argument, which the gateway splits again (it runs no
   shell either). Options come first, then `--` (the gateway parses no option after it), then the positionals, so a
   path can never be read as `--jq`. Request bodies go on stdin (`@-`), never on the command line.
 - **The gateway stays the enforcer.** The adapter checks every argument against the help document first (method
   list, path pattern, read rules, write allowlists) to pick the right tool and fail early; the gateway checks again,
-  logs every call and announces writes before they act.
+  logs every call and, with Slack set up, announces writes: the first of each 5-minute window before it's made, the
+  rest in a summary when the window ends.
 
-Python 3.11 or later, standard library only. Protocol: MCP `2026-07-28` (per-request `_meta`, `server/discover`),
-and `initialize` for clients on `2025-11-25`, `2025-06-18` or `2025-03-26`.
+Python 3.11 or later, standard library only. macOS's own `/usr/bin/python3` can be
+older (3.9), so install a newer one there, from Homebrew for example. Protocol: MCP `2026-07-28` (per-request
+`_meta`, `server/discover`), and `initialize` for clients on `2025-11-25`, `2025-06-18` or `2025-03-26`.
 
 ## Install
 
 1. Set up SSH to the gateway first, as for the shell: a key the gateway admin added for your role, and a `Host`
-   entry, e.g. in `~/.ssh/config`:
+   entry in `~/.ssh/config`. The guided installer prints one to paste; it looks like this (an IP address works too):
 
    ```
    Host gw
      HostName gw.home.arpa
      User labgate
-     IdentityFile ~/.ssh/labgate_agent
+     IdentityFile ~/.ssh/labgate_gw
      IdentitiesOnly yes
    ```
 
-   Check it: `ssh gw help --json | head -c 200`. The adapter runs ssh with `BatchMode=yes`, so a key with a
-   passphrase must be in your agent, and the host key must already be in `known_hosts`.
-2. Copy `labgate_mcp.py` anywhere (it's one file), or use the Claude Code plugin below, which ships it.
+   Check it: `ssh gw help --json | head -c 200`, and say yes to the host key the first time. The adapter runs ssh
+   with `BatchMode=yes`, which never asks: the host key must already be in `known_hosts`, and a key with a passphrase
+   must be loaded in `ssh-agent`.
+2. Get `labgate_mcp.py`: it's one file, in `mcp/` of a checkout or an unpacked
+   [release](https://github.com/sethkor/labgate/releases/latest). Copy it anywhere, or use the Claude Code plugin
+   below, which ships it.
+3. Check it on its own: `python3 labgate_mcp.py --host gw </dev/null` prints how many tools it found, the gateway's
+   name and your role, then exits. If ssh failed, it says why.
+4. Add it to your client, below.
 
 Options: `--host` (required: the alias or `user@host`), `--ssh` (path to ssh, default `ssh` on `PATH`),
-`--timeout` (seconds per call, default 60; a verb's own `timeout_s`, such as a backup's, adds to it),
-`--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max` cuts at 20,000 characters).
+`--timeout` (seconds per call, default 60; a verb with a longer `timeout_s` of its own, such as a backup, gets that
+plus 30), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max` cuts at 20,000 characters).
 Logs go to stderr.
 
 ## Claude Code
 
-As a plugin (MCP server, the `labgate-api` skill, a prompt for the host alias):
+As a plugin (the MCP server and the `labgate-api` skill), for one session:
 
 ```bash
 claude --plugin-dir ./plugin      # from a checkout or an unpacked release
 ```
 
-Or just the server:
+It runs `python3` from your `PATH` and connects to the host alias `gw`, so name your `Host` entry that.
+
+Or just the server, for every session:
 
 ```bash
 claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgate_mcp.py --host gw
@@ -86,8 +97,8 @@ or in a project's `.mcp.json`:
 
 **Permissions.** Allow the read tools and leave the writes to prompt, in `.claude/settings.json` or
 `~/.claude/settings.json`. Tool names are `mcp__<server>__<tool>` (`mcp__plugin_labgate_labgate__<tool>` when it
-comes from the plugin). This list is for a gateway named `gw` with the example config's targets
-(`packaging/config/labgate.yaml.example`); use the tool names your client lists:
+comes from the plugin). This list is for a gateway named `gw` with all of the example config's device
+types turned on (`packaging/config/labgate.yaml.example`); use the tool names your client lists:
 
 ```json
 {
@@ -96,11 +107,13 @@ comes from the plugin). This list is for a gateway named `gw` with the example c
       "mcp__labgate__gw_unifi-network_call",
       "mcp__labgate__gw_unifi-network_backups",
       "mcp__labgate__gw_unifi-protect_call",
+      "mcp__labgate__gw_unifi-access_call",
       "mcp__labgate__gw_home-assistant_call",
       "mcp__labgate__gw_home-assistant_ws",
       "mcp__labgate__gw_proxmox-ve_call",
       "mcp__labgate__gw_proxmox-backup_call",
       "mcp__labgate__gw_check",
+      "mcp__labgate__gw_classify",
       "mcp__labgate__gw_help",
       "mcp__labgate__gw_refresh_tools"
     ]
@@ -118,15 +131,15 @@ Settings → Developer → Edit Config (`claude_desktop_config.json`):
 {
   "mcpServers": {
     "labgate": {
-      "command": "/usr/bin/python3",
+      "command": "/path/to/python3",
       "args": ["/path/to/labgate_mcp.py", "--host", "gw"]
     }
   }
 }
 ```
 
-Desktop starts servers without your shell's `PATH`, so give full paths (`--ssh /usr/bin/ssh` if yours lives
-elsewhere). Restart Desktop; the tools appear under the server's name and Desktop asks before each call unless you
+Desktop starts servers without your shell's `PATH`, so give full paths: `which python3` prints
+Python's (3.11 or later), and add `"--ssh", "/path/to/ssh"` to `args` if it can't find `ssh`. Restart Desktop; the tools appear under the server's name and Desktop asks before each call unless you
 allow it.
 
 ## Security notes
@@ -139,17 +152,18 @@ allow it.
   gets in `help --json`, and its checks are a convenience: a modified adapter gains nothing the key couldn't do with
   plain `ssh`.
 - **Annotations are hints.** `readOnlyHint` is set only for calls the gateway's own rules treat as reads (it posts
-  nothing for them); everything else is `destructiveHint`. Clients may use them for prompting, but set permissions
+  nothing for them, unless your role is set to post every call); everything else is `destructiveHint`. Clients may use them for prompting, but set permissions
   per tool name as above.
 - **Arguments are checked before ssh runs:** unknown arguments, values outside the method list or path pattern
   (Python `re.fullmatch`, as the gateway matches), option values starting with `-`, control characters, and anything
   a read tool's rules or a write allowlist rejects are refused with a tool error, and nothing is sent.
 - **Errors:** exit 1 is the device's HTTP error (or it couldn't be reached), 2 bad usage, **3 the gateway refused the
-  call and sent nothing**, 255 ssh itself failed; each comes back as a tool error with the gateway's stderr.
+  call and sent nothing**, 5 the call was made but its `jq` filter failed (don't repeat a write), 255 ssh itself
+  failed; each comes back as a tool error with the gateway's stderr.
 - **Device output is untrusted.** Device names, DHCP host names, log lines and HA entity names are text anyone on
   the network can set. The adapter returns output as plain text content and never acts on it; the server's
   instructions tell the model the same. The defence against prompt injection is the gateway's allowlist and its
-  announce-before-write, and your permission prompts on `_write` tools.
+  write announcements, and your permission prompts on `_write` tools.
 - Calls run one at a time; a slow call (a backup waits up to ten minutes) holds the others.
 
 ## Tests

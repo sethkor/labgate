@@ -105,7 +105,8 @@ TTL_NO_TOOLS_MS = 5_000
 CACHE_SCOPE = "private"
 # Calls running at once on one gateway, a write included, each its own ssh connection. The installer's sshd starts
 # dropping new connections when 5 are still logging in (MaxStartups 5:50:20), other clients' included, so stay under
-# that. Each gateway has its own sshd, so each has its own count.
+# that. Each gateway has its own sshd, so each has its own count. The help fetches at startup and a refresh of several
+# gateways don't wait for a place, so for a moment they can add one more (see start_calls).
 MAX_CALLS = 4
 # Seconds between the progress notifications of a call whose request has a progress token
 PROGRESS_EVERY = 5.0

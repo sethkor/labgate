@@ -46,6 +46,161 @@ are in daily use too, with code that differs more from the plugins here.
 labgate's own automated tests use stand-ins for the devices (see [Tested with](#tested-with)), so reports from other
 setups are welcome, a UDR or Cloud Gateway most of all.
 
+## What it can and can't do
+
+You ask your agent in plain words. The agent works out which calls to make, and labgate decides whether each one may go
+and makes it. labgate has no list of supported API calls: it can pass on almost any call the device's API has. Three
+things decide what works for you:
+
+- **Your `writes:` lines** in `labgate.yaml`: which changes the agent may make. Without them it can only look.
+- **The key you gave labgate:** a device refuses what its key has no permission for.
+- **The kind of call:** a few kinds aren't built yet ([below](#what-it-cant-do-yet)).
+
+### What it can do
+
+| Device | It can look at | With `writes:` and a key that allows it, it can also |
+|---|---|---|
+| UniFi Network | Connected devices, access points and switches, networks, Wi-Fi, port forwards, firewall rules, logs, the list of backups | Change those settings, restart equipment, take a backup |
+| UniFi Protect | Cameras, sensors and lights: names, settings, whether they're connected | Change their settings, move cameras that can turn, arm and disarm the alarm |
+| UniFi Access | Doors, readers, who opened which door and when; users and visitors if the token allows | Nothing yet |
+| Home Assistant | Every entity's state, areas, devices, automations | Turn things on and off, run scripts, create and edit automations |
+| Proxmox VE | Nodes, virtual machines, containers, storage, tasks, backup jobs | Start, stop, move and change guests |
+| Proxmox Backup Server | Datastores, backups, how full they are, whether jobs worked | Start verify, prune and other jobs |
+
+The AWS and GitHub gateways have fixed lists of their own: [docs/aws.md](docs/aws.md), [docs/github.md](docs/github.md).
+
+### Prompts to try
+
+**These only look,** so they need no `writes:`. Change the names to yours:
+
+- UniFi Network: *"What's using the most bandwidth right now?"*
+- UniFi Network: *"List my port forwards and tell me which ones look risky."*
+- UniFi Network: *"Does any of my UniFi equipment need a firmware update?"*
+- UniFi Protect: *"Are all my cameras connected?"*
+- UniFi Access: *"Who opened the front door today?"* (the token needs `view:system_log`)
+- Home Assistant: *"Which batteries are below 20%?"*
+- Home Assistant: *"Which devices are unavailable, and what do they have in common?"*
+- Proxmox VE: *"Which virtual machines and containers aren't in any backup job?"*
+- Proxmox VE: *"Which guests use the most memory, and is any node close to full?"*
+- Proxmox Backup Server: *"Did last night's backups work, and how full is the datastore?"*
+- Several at once: *"The TV keeps dropping off the Wi-Fi. Check UniFi and Home Assistant and tell me when it happens."*
+
+**These change something,** so each needs a `writes:` line that allows it ([how to write
+one](docs/design.md#writes-the-write-allowlist)) and a key with the permission:
+
+- UniFi Network: *"Restart the downstairs Wi-Fi access point."* ([how](#example-restart-one-access-point))
+- UniFi Network: *"Draft a firewall rule that stops the cameras reaching the internet."*
+  ([how](#example-draft-a-firewall-rule-that-you-switch-on))
+- UniFi Network: *"Give the printer a fixed IP address."*
+- UniFi Protect: *"Rename the camera called G5 Bullet to Driveway."*
+- Home Assistant: *"Turn off all the lights downstairs."*
+- Home Assistant: *"Create an automation that turns off the garage light if it's been on for 30 minutes."* ([how](#example-create-an-automation))
+- Proxmox VE: *"Restart the test container."*
+- Proxmox Backup Server: *"Start a verify job on the main datastore."*
+
+If something is refused, ask the agent why: labgate's answer says whether it was the gateway or the device.
+
+### Example: restart one access point
+
+A `writes:` rule can be as narrow as you like. This one lets the agent restart a single access point and change nothing
+else on your network:
+
+```yaml
+targets:
+  unifi-network:
+    url: https://unifi.home.arpa
+    writes:
+      rules:
+        - method: POST
+          path: /proxy/network/integration/v1/sites/{site}/devices/{device}/actions
+          match: {device: 11111111-2222-3333-4444-555555555555}
+          body: [action]
+          values: {action: RESTART}
+```
+
+Replace the `device` ID with your access point's: ask your agent *"What's the ID of the downstairs access point?"*, which
+only looks. Leave the `match:` line out to allow restarting any UniFi device, the router included. Then ask: *"Restart the
+downstairs Wi-Fi access point, and tell me when it's back online."*
+
+Wi-Fi from that access point drops while it restarts. If your agent's own computer is connected through it, the agent may
+lose the gateway for a few minutes too.
+
+### Example: draft a firewall rule that you switch on
+
+A wrong firewall rule can cut you off or let something in. With this rule the agent can create firewall rules only
+switched off. You read each one in UniFi and turn it on yourself:
+
+```yaml
+targets:
+  unifi-network:
+    url: https://unifi.home.arpa
+    writes:
+      rules:
+        - method: POST
+          path: /proxy/network/integration/v1/sites/{site}/firewall/policies
+          body: [name, description, enabled, action, source, destination, ipProtocolScope, connectionStateFilter,
+                 ipsecFilter, loggingEnabled, reportFlowEnabled, schedule]
+          values: {enabled: "false"}
+```
+
+Then ask: *"Draft a firewall rule that stops the cameras reaching the internet. Check my existing rules first, and tell me
+in plain words what it would block."*
+
+To let the agent create rules that work straight away, leave the `values:` line out. Take a UniFi backup first, and make
+sure a mistake can't lock you out of the console.
+
+### Example: create an automation
+
+Your agent can write a Home Assistant automation for you, not only flip switches. It looks up your entities, writes the
+automation and saves it, and it then shows up in Home Assistant like one you made yourself. It needs a token made by a
+Home Assistant administrator, and this in `labgate.yaml`:
+
+```yaml
+targets:
+  home-assistant:
+    url: https://homeassistant.home.arpa:8123
+    writes:
+      rules:
+        - method: POST
+          path: /config/automation/config/{id}
+          body: [alias, description, triggers, conditions, actions, mode]
+```
+
+Then ask: *"Create an automation that turns off the garage light if it's been on for 30 minutes. Show it to me before
+you save it."*
+
+- **This is a powerful permission.** An automation can do anything Home Assistant can, and keeps running on its own.
+  labgate sees it being saved, not what it does later. Saving with the ID of an existing automation replaces that one.
+- Home Assistant's own automation editor uses this call, but its public API reference doesn't list it, so an update
+  could change it.
+
+### What it can't do yet
+
+No setting turns these on today. Those with a link are planned: the aim is for labgate to carry any call, with your
+`labgate.yaml` deciding which ones your agent may make.
+
+| You might ask | What happens today | Plan |
+|---|---|---|
+| *"Show me the driveway camera"* (UniFi Protect or Home Assistant), *"Get this file out of last night's backup"* (Proxmox), or any other picture, video or file | Unless the file is plain text, the answer fails with a `UnicodeDecodeError`, or with `ResponseTooLarge` if it's over 32 MiB. Downloading a UniFi Network backup counts as a write, so without `writes:` it's refused | [Downloads](https://github.com/sethkor/labgate/issues/105) |
+| *"Unlock the front door"*, or any other change in UniFi Access | Refused, and not sent | [Access writes](https://github.com/sethkor/labgate/issues/106) |
+| *"Upload this ISO from my computer to Proxmox"*, or to send any other file | Not possible: labgate only sends JSON. Proxmox VE can fetch the file itself from a web address, which works today with a `writes:` line | [Uploads](https://github.com/sethkor/labgate/issues/107) |
+| *"Tell me the moment someone rings the doorbell"* or *"when the washing machine stops"* | Not possible: labgate makes one call and returns one answer. Asking what has already happened works where the device keeps a history: UniFi Access and Home Assistant do | [Live events](https://github.com/sethkor/labgate/issues/108) |
+| *"Open a console on this virtual machine"* (Proxmox VE or Backup Server) | Not possible: a console is a live connection | None yet |
+
+Four limits that are easy to trip over:
+
+- **Slow calls:** labgate stops waiting for a device after 30 seconds (taking a UniFi Network backup gets longer). A
+  change may still have been made, so have the agent check before it tries again.
+- **A `%` in a path:** even a call that only looks counts as a write if its path has a `%` in it, such as a Home
+  Assistant history call with an encoded time (`T00%3A00`). Plain characters work (`T00:00`), and a `%` after the `?`
+  is fine. Otherwise a target without `writes:` refuses it, and only `writes: open` allows it; UniFi Access always
+  refuses it. [Why, and the one exception](docs/design.md#the-read-allowlist).
+- **What the device's API leaves out:** UniFi Protect's has no list of past events or recordings, so *"What did the
+  cameras see last night?"* has no call behind it, with labgate or without.
+- **Some questions count as changes:** Home Assistant answers a few of them, such as *"What's the weather forecast?"*
+  and *"What's on my to-do list?"*, through a service call, and labgate treats every service call as a write. Without a
+  `writes:` line that allows it, it's refused ([planned change](https://github.com/sethkor/labgate/issues/111)).
+
 ## Why
 
 An agent machine runs code and text it didn't write: tool output, web pages, DHCP host names, device names. If

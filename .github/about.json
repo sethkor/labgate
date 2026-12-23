@@ -1,5 +1,5 @@
 {
-  "description": "SSH gateways that hold your homelab's device credentials, so AI agents don't. Includes an MCP server for your client",
+  "description": "MCP server and SSH gateway for your homelab: the gateway holds the device credentials, so AI agents don't",
   "homepage": "https://github.com/sethkor/labgate/releases/latest",
   "topics": [
     "access",

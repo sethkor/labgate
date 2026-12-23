@@ -21,11 +21,11 @@ context stays small). No shell, no forwarding, no free-form access: every SSH ke
 | Device | Target type | Agent writes | Docs |
 |---|---|---|---|
 | UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | Documented end to end (the [try](#try-it-in-10-minutes-docker-try-only) uses it) |
-| UniFi Protect | `unifi-protect` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
-| UniFi Access | `unifi-access` | None (read-only) | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
-| Home Assistant | `home-assistant` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
-| Proxmox VE | `proxmox-ve` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
-| Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); setup guide to come |
+| UniFi Protect | `unifi-protect` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#unifi-protect) |
+| UniFi Access | `unifi-access` | None (read-only) | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#unifi-access) |
+| Home Assistant | `home-assistant` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#home-assistant) |
+| Proxmox VE | `proxmox-ve` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#proxmox-ve) |
+| Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | In the core, tested against stubs (see [Tested with](#tested-with)); [setup guide](docs/devices.md#proxmox-backup-server) |
 | AWS, read-only (a gateway of its own) | the `aws` plugin | None (read-only) | [docs/aws.md](docs/aws.md); tested against a stand-in AWS CLI |
 | GitHub, as a bot account (a gateway of its own) | the `gh` plugin | A few fixed writes: issues, comments, labels, its own pull requests | [docs/github.md](docs/github.md); tested against a stand-in GitHub API |
 
@@ -312,6 +312,8 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 
 - [Threat model](docs/threat-model.md): what labgate protects, from whom, and what it doesn't
 - [Design](docs/design.md): roles, the forced command, audit and Slack, secrets backends, plugins
+- [Setting up each device](docs/devices.md): a least-privilege key, the settings and the first calls for UniFi
+  Protect, UniFi Access, Home Assistant, Proxmox VE and Proxmox Backup Server
 - [MCP server and Claude Code plugin](mcp/README.md): labgate's tools in Claude Desktop, Claude Code and other MCP
   clients, with reads and writes as separate tools
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't

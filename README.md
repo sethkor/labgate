@@ -210,7 +210,7 @@ labgate-api allow suggest home-assistant --since "7 days ago"
 It only prints: your `labgate.yaml` stays as it is. The lines starting with `#` are notes. If the agent turned on a
 light and deleted an old sensor, the parts that matter look like this:
 
-```yaml
+```text
 # Writes seen that may send a body (POST, PUT, PATCH), not made rules: […] Each needs its body: keys:
 #   - {method: POST, path: "/services/light/turn_on", body: [<key>, …]}
 writes:
@@ -231,8 +231,10 @@ targets:
         - method: POST
           path: /services/light/turn_on
           body: [entity_id]
-          values: {entity_id: 'light\.[a-z0-9_]+'}   # any light; 'light\.porch' for that one only
+          values: {entity_id: 'light\.porch'}
 ```
+
+That allows the one light. `'light\.[a-z0-9_]+'` would allow any light.
 
 **4. Put them in `/etc/labgate/labgate.yaml`** in place of `writes: open`, leaving out any you don't want. There's
 nothing to restart. Then run `labgate-api check`: a mistake in the file stops every call, and the message names the line.

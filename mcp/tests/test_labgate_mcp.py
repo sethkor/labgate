@@ -610,7 +610,7 @@ class Download(FakeSSH):
             self.assertEqual(base64.b64decode(r["content"][0]["data"]), data)
             self.assertEqual(list(self.dir.iterdir()), [])
 
-    def saved(self, r):
+    def saved_file(self, r):
         self.assertFalse(r["isError"], r)
         self.assertEqual([c["type"] for c in r["content"]], ["text"])
         files = list(self.dir.iterdir())
@@ -622,7 +622,7 @@ class Download(FakeSSH):
         s, out = self.with_downloads(mode="open")
         data = bytes(range(256)) * 5000  # past --max-output, which is for text
         self.answer(data, "application/octet-stream, 1280000 bytes\n")
-        f = self.saved(self.fetch(s, out, "/files/a~b.unf?x=/etc/y"))
+        f = self.saved_file(self.fetch(s, out, "/files/a~b.unf?x=/etc/y"))
         self.assertEqual(f.read_bytes(), data)
         self.assertEqual(f.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.dir.stat().st_mode & 0o777, 0o700)
@@ -631,12 +631,12 @@ class Download(FakeSSH):
     def test_a_big_image_is_saved(self):
         s, out = self.with_downloads(mode="open")
         self.answer(b"\xff\xd8\xff" + b"\0" * m.IMAGE_MAX)
-        self.saved(self.fetch(s, out))
+        self.saved_file(self.fetch(s, out))
 
     def test_a_type_that_lies_is_saved_not_shown(self):
         s, out = self.with_downloads(mode="open")
         self.answer(b"<svg>", "image/jpeg, 5 bytes\n")
-        self.saved(self.fetch(s, out))
+        self.saved_file(self.fetch(s, out))
 
     def test_a_failed_download_leaves_no_file(self):
         s, out = self.with_downloads(mode="open")

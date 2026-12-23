@@ -405,6 +405,9 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
+**From 0.8.0 to 0.9.0:** nothing to change, unless a rule has `files: raw`: it now refuses JSON and form content types
+([details](docs/upgrading.md#from-080-to-090)).
+
 **From 0.7.0 to 0.8.0:** nothing to change, but `writes: open` now also allows sending files
 ([details](docs/upgrading.md#from-070-to-080)).
 

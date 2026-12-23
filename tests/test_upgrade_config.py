@@ -1,5 +1,5 @@
-"""tools/upgrade-to-0.7.py: what it comments out of an older labgate.yaml, what it leaves alone, and that its output is
-always one the gateway loads. No network. Needs python3-yaml."""
+"""tools/upgrade-config.py: which versions' steps run, what each comments out of an older labgate.yaml or tells, what it
+leaves alone, and that its output is always one the gateway loads. No network. Needs python3-yaml."""
 
 import os
 import subprocess
@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT = os.path.join(ROOT, "tools", "upgrade-to-0.7.py")
+SCRIPT = os.path.join(ROOT, "tools", "upgrade-config.py")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
 from labgate import config
@@ -17,30 +17,34 @@ HASS = "targets:\n  home-assistant:\n    url: https://homeassistant.home.arpa:81
 ACCESS = "targets:\n  door:\n    type: unifi-access\n    url: https://unifi.home.arpa:12445\n"
 
 
-class Upgrade(unittest.TestCase):
-    def run_on(self, text):
+class Case(unittest.TestCase):
+    def run_on(self, text, old="0.6.0", new="0.7.0", *options):
         """(exit code, stdout, stderr) of the script on a file with this text, which it must leave as it was."""
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "labgate.yaml")
             with open(path, "w") as f:
                 f.write(text)
-            p = subprocess.run([sys.executable, "-I", SCRIPT, path], capture_output=True, text=True, timeout=30,
-                               check=False)
+            p = subprocess.run([sys.executable, "-I", SCRIPT, "--from", old, "--to", new, *options, path],
+                               capture_output=True, text=True, timeout=30, check=False)
             with open(path) as f:
                 self.assertEqual(f.read(), text)
         return p.returncode, p.stdout, p.stderr
 
-    def converted(self, text):
-        rc, out, err = self.run_on(text)
+    def converted(self, text, old="0.6.0", new="0.7.0"):
+        rc, out, err = self.run_on(text, old, new)
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(out.splitlines()), len(text.splitlines()))
         return config.parse(out, "new.yaml").targets, out, err
+
+
+class To07(Case):
+    """0.7.0's step."""
 
     def test_nothing_to_do(self):
         text = HASS + "    writes:   # mine\n      rules:\n        - POST /services/light/turn_on\n"
         _, out, err = self.converted(text)
         self.assertEqual(out, text)
-        self.assertIn("nothing to change", err)
+        self.assertEqual(err, "")
 
     def test_webhook_rules_go_and_the_others_stay(self):
         targets, out, err = self.converted(
@@ -97,7 +101,8 @@ class Upgrade(unittest.TestCase):
             for text, want in ((HASS, HASS), (ACCESS + "    writes: open\n", ACCESS + "    # 0.7.0: writes: open\n")):
                 with open(path, "wb") as f:
                     f.write(text.replace("\n", "\r\n").encode())
-                p = subprocess.run([sys.executable, "-I", SCRIPT, path], capture_output=True, timeout=30, check=False)
+                p = subprocess.run([sys.executable, "-I", SCRIPT, "--from", "0.6.0", "--to", "0.7.0", path],
+                                   capture_output=True, timeout=30, check=False)
                 self.assertEqual(p.stdout, want.replace("\n", "\r\n").encode(), p.stderr)
 
     def test_a_file_it_cant_use_prints_no_file(self):
@@ -107,6 +112,54 @@ class Upgrade(unittest.TestCase):
                 self.assertEqual((rc, out), (1, ""))
                 self.assertIn("0.7.0 can't use this file", err)
                 self.assertNotIn("Traceback", err)
+
+
+class Steps(Case):
+    """Which steps run, in which order, and 0.8.0's, which only tells."""
+
+    BOTH = (ACCESS + "    writes: open\n  proxmox-ve:\n    url: https://pve.home.arpa:8006\n    writes: open\n"
+                     "  home-assistant:\n    url: https://ha.home.arpa:8123\n    writes:\n      rules: [PUT /x]\n")
+    FILES = "note: `writes: open` now also allows sending files: "
+
+    def test_a_skipped_version_runs_both_in_order(self):
+        targets, out, err = self.converted(self.BOTH, "0.6.0", "0.8.0")
+        self.assertIsNone(targets["door"].writes)
+        self.assertIn("    # 0.7.0: writes: open\n", out)
+        self.assertIn("could now unlock doors", err)
+        self.assertIn(self.FILES + "proxmox-ve (", err)   # not door, which 0.7.0's step made read-only
+        self.assertLess(err.index("commented out"), err.index("note: "))
+
+    def test_only_later_steps_run(self):
+        for old, new, files in (("0.7.0", "0.8.0", True), ("0.7.3", "0.10.0", True), ("0.7.0", "0.7.1", False),
+                                ("0.8.0", "0.8.0", False), ("0.8.0", "0.9.0", False), ("0.10.0", "0.11.0", False),
+                                ("0.9.0", "0.7.0", False)):
+            with self.subTest(old=old, new=new):
+                rc, out, err = self.run_on(self.BOTH, old, new)
+                self.assertEqual((rc, out), (0, self.BOTH), err)   # 0.7.0's lines may be there on purpose by now
+                self.assertEqual(err, self.FILES + "door, proxmox-ve (docs/upgrading.md)\n" if files else "")
+
+    def test_nothing_open_says_nothing(self):
+        _, out, err = self.converted(HASS, "0.7.0", "0.8.0")
+        self.assertEqual((out, err), (HASS, ""))
+
+    def test_a_given_file_is_only_warned_about(self):
+        rc, out, err = self.run_on(self.BOTH, "0.6.0", "0.8.0", "--given")
+        self.assertEqual((rc, out), (0, ""))
+        self.assertRegex(err, r"(?m)^warning: .*from 0\.7\.0 on: line 5: targets\.door\.writes: .*unlock doors$")
+        self.assertIn(self.FILES + "door, proxmox-ve (", err)   # as given: door's line is still there
+
+    def test_a_given_file_with_a_line_to_change_by_hand(self):
+        text = "targets:\n  unifi-access: {url: 'https://unifi.home.arpa:12445', writes: open}\n"
+        rc, out, err = self.run_on(text, "0.6.0", "0.8.0", "--given")
+        self.assertEqual((rc, out), (0, ""))
+        self.assertIn("could now unlock doors", err)
+        self.assertIn(self.FILES + "unifi-access (", err)
+
+    def test_bad_versions_are_usage(self):
+        for old in ("0.6", "x", "0.6.0-rc1", ""):
+            with self.subTest(old=old):
+                rc, out, _ = self.run_on(HASS, old)
+                self.assertEqual((rc, out), (2, ""))
 
 
 if __name__ == "__main__":

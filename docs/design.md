@@ -216,6 +216,11 @@ gateway. It reads the journal and prints rules that allow exactly the writes it 
 `PUT`, `PATCH`) and Home Assistant WebSocket writes are printed commented out, because the journal doesn't record
 bodies, so a person has to finish them.
 
+Query parameters are the exception to "exactly". With `open` the journal doesn't name them, so a write that had some is
+only listed in a comment, for you to write its rule with `query:`. For a write that a rule allowed, the journal has the
+names but not the values, so the printed rule lists them in `query:`. It then takes any value for them, and the call
+without them.
+
 ### Uploads: sending a file
 
 A `POST`, `PUT` or `PATCH` can send files instead of JSON. The bytes come from the agent's machine on standard input,
@@ -232,7 +237,8 @@ ssh gw "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=i
 | `--form-field <name>=<value>` | A text field of the same form. Repeat it for more |
 | `--upload <bytes>` | One file as the whole body, with no form. `--upload-type <type>` gives its content type |
 
-**`writes:` decides, as for any write**, and `writes: open` allows any upload. A rule allows one only if it has `files:`:
+**`writes:` decides, as for any write.** `writes: open` allows any upload, on purpose: `open` means any write, and
+sending a file is one, so it has no setting of its own. A rule allows one only if it has `files:`:
 
 ```yaml
 targets:
@@ -249,6 +255,9 @@ targets:
 
 - `files:` lists the form fields that may hold a file. The call must send at least one, and no other. `files: raw`
   allows `--upload` instead.
+- **`files: raw` doesn't check the body.** It refuses the content types that carry parameters, JSON and forms, but the
+  agent says what the type is, and some devices read parameters from a body whatever its type. Home Assistant reads JSON
+  that way. So use it only for a path that takes a file and nothing else.
 - `body:` lists the form's text fields, and `values:` pins them, as for JSON. For a field in `files:`, `values:` checks
   the **file's name**, which is often what decides what gets replaced.
 - A rule with `files:` allows only uploads, never the same call with JSON. A rule without it never allows an upload.
@@ -440,8 +449,13 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
 - An upload's result line has the files' names, `file=` (none for `--upload`), and their total `size=`, never their
   content. One that failed part-way has the bytes that were passed on.
 - Values are single tokens: spaces, quotes, `=`, `\` and control characters become `_`, at most 200 characters.
-- **Never logged:** bodies, `--jq` filters, responses, query strings (replaced by `?…`) and key values. Home
+- **Never logged:** bodies, `--jq` filters, responses, the values in a query string, and key values. Home
   Assistant webhook ids in a path are redacted, because they work as credentials.
+- **A query string is logged as `?…`**, with one exception: when a `writes:` rule allows the call, the log and the Slack
+  post name its parameters, so you can tell a delete with `purge` from one without. You listed those names in `query:`,
+  so they give nothing away. The post says `DELETE /nodes/pve-a/qemu/901?purge=…`, and the journal `?purge_…`, as `=`
+  becomes `_` there. With `writes: open`, for the admin key, for reads and for refused calls the names are the caller's
+  own text, so they stay out.
 - Writes and admin calls log a `status=start` line before acting and a result line after. Hang-up and Ctrl-C are
   ignored while a request is in flight, so the result line is written. With `notify: none` the start line
   carries `reason=unnotified`.

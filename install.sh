@@ -12,8 +12,8 @@
 #   - installs the gateway into the install dir /etc/labgate, all root-owned so the service user can't change its own
 #     code or config: the entry labgate-api, the wrapper labgate-ssh, lib/labgate/ (swapped whole), lib/plugins/
 #     (yours, kept across upgrades), labgate.yaml (root 0644, which the CLI requires; checked with the release's own
-#     loader before it's installed; upgrading from 0.6.0 or older, the lines that would start to matter are commented
-#     out of it, the old file kept beside it: upgrade_config) and the Slack webhook files; links
+#     loader before it's installed; upgrading, lines that would start to matter are commented out of it, the old file
+#     kept beside it, and other changes that affect it are told: upgrade_config) and the Slack webhook files; links
 #     /usr/local/bin/labgate-api and labgate-ssh
 #     to them;
 #   - creates the secrets file (default ~/.config/labgate/secrets.env, mode 0600; never overwritten) and the state
@@ -443,49 +443,57 @@ install_webhook() {
   put 0640 "root:$USER_NAME" "$dest" < "$src" || say "$dest unchanged"
 }
 
-# upgrade_config: replacing 0.6.0 or older and keeping its labgate.yaml, prepare that file for 0.7.0 with
-# tools/upgrade-to-0.7.py, so the gateway goes on allowing what it allowed (docs/upgrading.md). It only prepares a copy,
-# which becomes this run's CONFIG, so check_paths checks it; save_upgraded puts it in place. A file it can't prepare
-# stops the run here, before anything of the gateway's changes. With --config, the file given is installed as it is, so
-# such lines in it are only warned about.
-UPGRADED=""
+# code_version FILE: the X.Y.Z in a lib/labgate/__init__.py, or nothing.
+code_version() { sed -n 's/^__version__ = "\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' "$1"; }
+
+# say_lines < text: each line of it, said.
+say_lines() { local line; while IFS= read -r line; do say "$line"; done; }
+
+# upgrade_config: replacing another version and keeping its labgate.yaml, take that file through each later version's
+# step with tools/upgrade-config.py (docs/upgrading.md): lines that would start to matter are commented out, so the
+# gateway goes on allowing what it allowed, and other changes are only told. It only prepares a copy, which becomes this
+# run's CONFIG, so check_paths checks it; save_upgraded puts it in place. A file it can't prepare stops the run here,
+# before anything of the gateway's changes. With --config, the file given is installed as it is, and only warned about.
+# The same version again: nothing to do, nothing said.
+UPGRADED="" OLD_KEPT=""
 upgrade_config() {
-  local conf=$INSTALL_DIR/labgate.yaml was=$INSTALL_DIR/lib/labgate/__init__.py old said
+  local conf=$INSTALL_DIR/labgate.yaml was=$INSTALL_DIR/lib/labgate/__init__.py old new said
   [[ $SKIP_CODE == 0 && -f $conf && -f $was ]] || return 0
-  old=$(sed -n 's/^__version__ = "\([0-9]*\.[0-9]*\)\..*/\1/p' "$was")
-  [[ $old =~ ^0\.[0-6]$ ]] || return 0
-  python3 -c 'import yaml' 2>/dev/null || return 0   # a dry run on a bare machine: conf_paths says so and stops
-  UPGRADED=$(mktemp)
-  trap 'rm -f "$UPGRADED"' EXIT
-  if [[ -n $CONFIG ]]; then
-    if said=$(HOME=$HOME_DIR python3 -I "$SRC/tools/upgrade-to-0.7.py" "$CONFIG" 2>&1 > "$UPGRADED"); then
-      if ! cmp -s "$CONFIG" "$UPGRADED"; then
-        say "warning: $CONFIG has writes: lines that did nothing before 0.7.0 and take effect now, as you gave them:"
-        diff "$CONFIG" "$UPGRADED" | sed -n 's/^< /    /p' || true
-      fi
-    elif [[ $said == *"by hand"* ]]; then   # anything else wrong with it is conf_paths's to refuse
-      say "warning: something in $CONFIG did nothing before 0.7.0 and takes effect now, as you gave it: ${said##*: line }"
-    fi
-    rm -f "$UPGRADED"; UPGRADED=""
+  old=$(code_version "$was") new=$(code_version "$SRC/lib/labgate/__init__.py")
+  if [[ -z $old ]]; then   # not a release's version: no step runs, so an old line could take effect; at least say so
+    say "warning: can't tell which version this replaces, so ${CONFIG:-$conf} isn't checked for lines that changed (docs/upgrading.md)"
     return 0
   fi
-  HOME=$HOME_DIR python3 -I "$SRC/tools/upgrade-to-0.7.py" "$conf" > "$UPGRADED" ||
+  [[ -n $new && $old != "$new" ]] || return 0
+  python3 -c 'import yaml' 2>/dev/null || return 0   # a dry run on a bare machine: conf_paths says so and stops
+  if [[ -n $CONFIG ]]; then
+    # a file it can't use is conf_paths's to refuse, with the reason
+    if said=$(HOME=$HOME_DIR python3 -I "$SRC/tools/upgrade-config.py" --from "$old" --given "$CONFIG" 2>&1) &&
+       [[ -n $said ]]; then
+      say_lines <<<"$said"
+    fi
+    return 0
+  fi
+  UPGRADED=$(mktemp)
+  trap 'rm -f "$UPGRADED"' EXIT
+  HOME=$HOME_DIR python3 -I "$SRC/tools/upgrade-config.py" --from "$old" "$conf" 2>&1 > "$UPGRADED" | say_lines ||
     die "$conf needs a change by hand before this upgrade (above): nothing changed"
   if cmp -s "$conf" "$UPGRADED"; then rm -f "$UPGRADED"; UPGRADED=""; return 0; fi
-  CONFIG=$UPGRADED
+  CONFIG=$UPGRADED OLD_KEPT=$conf.before-$new
 }
 
-# save_upgraded: the old labgate.yaml kept beside it, then upgrade_config's in its place. Before the new code goes in:
-# the old version reads it too, and a run that stops after this leaves nothing half done.
+# save_upgraded: the old labgate.yaml kept beside it, named for the version that changed it, then upgrade_config's in its
+# place. Before the new code goes in: the old version reads it too, and a run that stops after this leaves nothing half
+# done.
 save_upgraded() {
   local conf=$INSTALL_DIR/labgate.yaml
   [[ -n $UPGRADED ]] || return 0
-  put 0644 root:root "$conf.before-0.7.0" < "$conf" || true
-  (( DRY_RUN )) || cmp -s "$conf" "$conf.before-0.7.0" || die "can't keep a copy of $conf: nothing changed"
+  put 0644 root:root "$OLD_KEPT" < "$conf" || true
+  (( DRY_RUN )) || cmp -s "$conf" "$OLD_KEPT" || die "can't keep a copy of $conf: nothing changed"
   put 0644 root:root "$conf" < "$UPGRADED" || true
   if (( DRY_RUN )); then say "$conf: would comment out the lines above (docs/upgrading.md)"; return 0; fi
-  cmp -s "$UPGRADED" "$conf" || die "can't change $conf (your old file is $conf.before-0.7.0): the new version isn't installed"
-  say "$conf: the lines above did nothing before and would now, so they're commented out; your old file is $conf.before-0.7.0 (docs/upgrading.md)"
+  cmp -s "$UPGRADED" "$conf" || die "can't change $conf (your old file is $OLD_KEPT): the new version isn't installed"
+  say "$conf: the lines above would start to matter in this version, so they're commented out; your old file is $OLD_KEPT (docs/upgrading.md)"
 }
 
 # The labgate.yaml this run installs or keeps: --config, else the one in place, else the example.

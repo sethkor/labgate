@@ -681,6 +681,24 @@ class Download(FakeSSH):
         self.assertIn("incomplete", self.text(r))
         self.assertEqual(list(self.dir.iterdir()), [])
 
+    def test_a_file_deleted_before_its_answer_is_an_error(self):
+        s, out = self.with_downloads(mode="open")
+        gw = s.gws[0]
+        run = gw.run
+
+        def deleted(*args, **kw):  # as Server.stop does while a write's download is left to finish
+            res = run(*args, **kw)
+            for f in self.dir.iterdir():
+                f.unlink()
+            return res
+
+        for about in ("image/jpeg, 4 bytes\n", ""):  # with no stderr, fetch asks for the file's size itself
+            self.answer(b"\xff\xd8\xffx", about)
+            with unittest.mock.patch.object(gw, "run", deleted):
+                r = self.fetch(s, out)
+            self.assertTrue(r["isError"])
+            self.assertIn("the downloaded file is gone", self.text(r))
+
     def test_nowhere_to_save_sends_nothing(self):
         s, out = self.with_downloads(mode="open")
         self.dir.write_text("a file, not a directory")

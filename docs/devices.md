@@ -351,7 +351,8 @@ Think about these before you allow it:
   doors without a rule.
 
 Some calls take options after a `?`. A rule allows only the ones it lists in `query:`. This one lets the agent delete a
-visitor, for good if it adds `?is_force=true`, and needs `edit:visitor` on the token:
+visitor, for good if it adds `?is_force=true`, and needs `edit:visitor` on the token. The Slack post then ends in
+`?is_force=…`: it names the option, but not its value, so it looks the same for `?is_force=false`:
 
 ```yaml
   unifi-access:
@@ -391,7 +392,9 @@ Allowed and refused writes are posted to Slack [as
 above](#before-you-start). (Sections 1.1, 3.30, 7.9 to 7.12 and 12.1 of Ubiquiti's reference.)
 
 **Upgrading from labgate 0.6.0 or older?** Those versions ignored `writes:` for UniFi Access and held the admin key to
-reads. If your target already has a `writes:` line, it takes effect when you upgrade.
+reads. `install.sh` now comments such a line out when you upgrade, so nothing opens by itself. [How to turn it back
+on](upgrading.md#to-let-your-agent-change-something-in-unifi-access). If you give `install.sh` a file with `--config`,
+or update your gateway some other way, the line stays and takes effect when you upgrade.
 
 ### 7. Text other people can influence
 
@@ -665,7 +668,8 @@ are posted to Slack [as above](#before-you-start).
 
 Proxmox VE takes a delete's options after a `?`, and refuses a delete with a JSON body. List the options a rule may have
 in `query:`. This one lets the agent delete the test guests 900 to 999, and take them out of backup jobs and the like if it
-adds `?purge=1` (the role needs `VM.Allocate` on them):
+adds `?purge=1` (the role needs `VM.Allocate` on them). The Slack post for one with the option ends in `?purge=…`, without
+its value:
 
 ```yaml
   proxmox-ve:

@@ -65,8 +65,8 @@ ROLES = {gateway.CALLER_ROLE, "admin"}
 #   event=call|refused|setkey|delkey|unreported id=<gateway>-<boot>-<seq> from=<client> role=<role> [target= method=
 # path=] [reason=] [status=] [size= type=, a download's; file= size=, an upload's]
 # (unreported: a Slack post that should have gone out didn't; the id in a Slack post is its
-# journal line's id.) Never bodies, --jq filters, responses, query strings or key values. The id's sequence numbers show
-# gaps.
+# journal line's id.) Never bodies, --jq filters, responses, query strings (but for the parameter names a writes: rule
+# lists: logged_path) or key values. The id's sequence numbers show gaps.
 def _clean(v):
     """One token for a key=value field (common.clean: no spaces, quotes, =, \\ or control characters; 200 at most)."""
     return common.clean(v, 200)
@@ -408,9 +408,10 @@ def refuse_disabled(name, env=None):
     refuse("target-disabled", f"{gateway.PROG}: {name} isn't enabled on this gateway ({where})", name)
 
 
-def path_only(path):
+def path_only(path, names=()):
     """A request path without its query string (it could carry values), and with secrets that live in the
-    path redacted (Home Assistant webhook ids work as credentials)."""
+    path redacted (Home Assistant webhook ids work as credentials). names: the query parameters to name all the same,
+    without their values (logged_path)."""
     p = path.split("?", 1)[0]
     d = p
     for _ in range(3):   # the server decodes: /%77ebhook/<id> (or double-encoded) is still a webhook id
@@ -420,7 +421,21 @@ def path_only(path):
     m = re.search(r"/webhook(/|$)", d, re.IGNORECASE)
     if m:
         p = d[:m.start()] + "/webhook/…"
+    if names:
+        return p + "?" + "&".join(f"{n}=…" for n in names)
     return p + ("?…" if "?" in path else "")
+
+
+def logged_path(target, method, path, body=None):
+    """The path a call's audit lines and post show, once it's allowed: path_only's, and for a write that one of its
+    target's writes: rules allows, the names of its query parameters (?purge=…), which that rule lists. Anything else
+    (writes: open, role admin, a read, a target writes: doesn't govern) keeps ?…: the names are the caller's text."""
+    t = TARGETS.get(target)
+    if (t is None or t.writes is None or (gateway.restricted() and gateway.role() == "admin")
+            or is_read(target, method, path)):
+        return path_only(path)
+    role = gateway.role("") if gateway.restricted() else gateway.CALLER_ROLE   # as write_refusal's
+    return path_only(path, t.writes.named_query(str(method).upper(), path, body, role))
 
 
 class no_hangup:

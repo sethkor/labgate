@@ -204,7 +204,7 @@ credentials. The second is up to the agent platform, not the gateway.
 | Agent makes a write you didn't intend | `writes:`: read-only by default, rules for exactly what's needed. The check happens before anything is sent. A write budget per caller caps a burst |
 | Agent hides a write | With Slack, writes are posted before they're sent. Every write is logged with a start line and a result line. The read allowlist is short and tested, and anything odd counts as a write |
 | Agent silences Slack | The webhook is outside the secrets file, and no key whose name contains `SLACK` can be set or removed through the gateway. The flush is refused from clients. Posts are grouped, not dropped |
-| Agent forges an audit line | Journal fields are single tokens, with spaces, quotes, `=`, backslashes and control characters replaced. Bodies, filters, responses, query strings and key values are never logged |
+| Agent forges an audit line | Journal fields are single tokens, with spaces, quotes, `=`, backslashes and control characters replaced. Bodies, filters, responses, query strings' values and key values are never logged; a query parameter's name is only when a `writes:` rule lists it |
 | A dropped connection hides a write | A write logs a start line before it is sent, and hang-up and Ctrl-C are ignored while a request is in flight, so its result line is written too |
 | Journal lines deleted | Ids are `<gateway>-<boot>-<seq>`, so a gap in `seq` is a missing line. Each Slack post carries the id of its journal line |
 | Credential sent to the wrong place | Device URLs come from `labgate.yaml` only, and every one must be `https://`. Certificates are verified (chain and name) on every call, or pinned per site (UniFi Access: no pin, no call). A redirect to another host or to plain HTTP drops the credential headers |
@@ -300,7 +300,8 @@ credentials. The second is up to the agent platform, not the gateway.
   example. Pin the name, with a pattern of plain characters, where a file of
   the same name would be replaced: Proxmox VE does that, and turns unusual characters into `_`. Uploads are streamed, up to
   `gateway.max_upload_mib` each, so `max_writes_per_window` times that is what a misled agent could put on a device's
-  disk in 5 minutes.
+  disk in 5 minutes. With `files: raw` the whole body is unchecked: a JSON or form content type is refused, but a
+  device that ignores the type can still read parameters from it. Name only paths that take a file.
 - **`writes:` on a UniFi Access target can open doors.** It's off until you set it, and opening a door also needs a
   token with an `edit:` scope. After that, a misled agent, or anyone who controls it, can use whatever the rule allows.
   A Slack post tells you but doesn't stop it, and without Slack it's in the journal only. Access has no scope for a

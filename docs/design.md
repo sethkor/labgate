@@ -578,8 +578,8 @@ token, or a wrapper that logs in first. A private CA for the server goes through
 ## Why no HTTP or MCP server on the gateway
 
 An MCP server is the natural way for many agent clients to use tools. labgate's answer is an MCP **adapter on the
-client** (planned): a stdio MCP server that turns each tool call into `ssh <gw> …` with the user's own key. Its tools
-are generated from `help --json`, so they can't drift.
+client** ([mcp/](../mcp/README.md)): a stdio MCP server that turns each tool call into `ssh <gw> …` with the user's own
+key. Its tools are generated from `help --json`, so they can't drift.
 
 A remote MCP or HTTP server on the gateway would add:
 

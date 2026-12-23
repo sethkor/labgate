@@ -1,32 +1,42 @@
-# Moving a gateway to a newer version
+# Upgrading, with examples
 
-What to change in your own `labgate.yaml` when an upgrade needs it. How to run the upgrade itself is in the
-[README](../README.md#upgrading-and-checking-a-release).
+How to run an upgrade is in the [README](../README.md#upgrading-and-checking-a-release). This page is about your own
+`labgate.yaml`.
 
 ## From 0.6.0 or older to 0.7.0 or later
 
-Most setups need no change. Steps 1 and 2 say how to tell, and both edits are safe to make while you're still on the
-old version.
+**Run the new release's `install.sh`, and that's it.** Your agent may do what it could do before, and your keys and
+settings stay. You only need the rest of this page if:
 
-### 1. Before: look for webhook rules
+- `install.sh` said it commented something out, and you want that line to work;
+- `install.sh` stopped and named a line to change by hand; or
+- you update your gateway some other way, such as with a new Docker image.
 
-On the gateway:
+### What install.sh may comment out
 
-```sh
-grep -n webhook /etc/labgate/labgate.yaml
-```
-
-Ignore the lines with `webhook_file`: they're for Slack. What matters is a rule under `writes:` with `webhook` in its
-path, like this one:
+Two kinds of line did nothing in older versions and would start to matter. `install.sh` puts `# 0.7.0:` in front of
+them, and keeps your old file as `/etc/labgate/labgate.yaml.before-0.7.0`. For example, this:
 
 ```text
     writes:
       rules:
+        - POST /services/light/turn_on
         - POST /webhook/{id}
 ```
 
-It never worked. From 0.7.0 it makes the gateway refuse **every call**, because a webhook's ID decides what happens, so a
-placeholder can't stand in for it. Name each webhook your agent may call instead:
+becomes this:
+
+```text
+    writes:
+      rules:
+        - POST /services/light/turn_on
+        # 0.7.0: - POST /webhook/{id}
+```
+
+### To let your agent call a webhook
+
+A webhook's ID decides what happens, so a rule has to name it. A placeholder such as `{id}` isn't allowed there. Replace
+the line that was commented out with one for each webhook:
 
 ```yaml
 targets:
@@ -37,14 +47,10 @@ targets:
         - POST /webhook/porch-light
 ```
 
-If your agent shouldn't call any, delete the rule. Do that too if the rule already names a webhook in full: it never
-worked before either, and from 0.7.0 it does.
+### To let your agent change something in UniFi Access
 
-### 2. Before: check UniFi Access
-
-Older versions ignored a `writes:` line on a UniFi Access target. From 0.7.0 it takes effect, and can let your agent
-unlock doors if the token has an `edit:` scope. If yours has one, delete the line to keep Access read-only, or narrow it
-to the one door you mean:
+Older versions ignored a `writes:` line here. It works now, and can let your agent unlock doors if the token has an
+`edit:` scope. This rule allows one door and nothing else:
 
 ```yaml
 targets:
@@ -58,19 +64,19 @@ targets:
 
 [What to think about before you allow it](devices.md#6-writes-unlocking-a-door).
 
-### 3. Upgrade, then test
+### If you don't upgrade with install.sh
 
-Run the new release's `install.sh`, then, from the agent's machine:
+A gateway updated another way refuses **every call** if a rule has a placeholder after `webhook`, and the other old lines
+start to work. Prepare the file first, with the script `install.sh` uses. In the unpacked new release:
 
 ```sh
-ssh gw check
+python3 tools/upgrade-to-0.7.py /etc/labgate/labgate.yaml > labgate-new.yaml
 ```
 
-If a rule can't be used, the answer names the file and the line to fix.
+It prints what it commented out and never changes your own file. Use `labgate-new.yaml` in its place. Run it once, before
+the upgrade: later it would comment out webhook rules you added on purpose.
 
-### 4. After: use the new options, if you want them
-
-Add these only once the gateway runs 0.7.0. An older version refuses every call when it finds a line it doesn't know.
+### New options, if you want them
 
 A rule can now list the options a call may have after a `?`. This one lets the agent delete the test guests 900 to 999,
 with `?purge=1` if it likes:
@@ -90,4 +96,7 @@ targets:
 If you set `writes: open` only because a call needed such an option, you can now replace it with a rule. To let your
 agent fetch files, such as a camera's picture, see [`downloads:`](design.md#downloads-which-files-may-be-returned).
 
-**Going back to 0.6.0?** First take out `query:` under `writes:`, every `downloads:` line and `max_download_mib`.
+### Going back to 0.6.0
+
+First take out what 0.7.0 added, if you used it: `query:` under `writes:`, every `downloads:` line and
+`max_download_mib`. An older version refuses every call when it finds a line it doesn't know.

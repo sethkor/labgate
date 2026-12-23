@@ -12,7 +12,9 @@
 #   - installs the gateway into the install dir /etc/labgate, all root-owned so the service user can't change its own
 #     code or config: the entry labgate-api, the wrapper labgate-ssh, lib/labgate/ (swapped whole), lib/plugins/
 #     (yours, kept across upgrades), labgate.yaml (root 0644, which the CLI requires; checked with the release's own
-#     loader before it's installed) and the Slack webhook files; links /usr/local/bin/labgate-api and labgate-ssh
+#     loader before it's installed; upgrading from 0.6.0 or older, the lines that would start to matter are commented
+#     out of it, the old file kept beside it: upgrade_config) and the Slack webhook files; links
+#     /usr/local/bin/labgate-api and labgate-ssh
 #     to them;
 #   - creates the secrets file (default ~/.config/labgate/secrets.env, mode 0600; never overwritten) and the state
 #     dir (default ~/.local/state/labgate), or labgate.yaml's gateway.secrets_file and gateway.state_dir, AS the
@@ -441,6 +443,35 @@ install_webhook() {
   put 0640 "root:$USER_NAME" "$dest" < "$src" || say "$dest unchanged"
 }
 
+# upgrade_config: replacing 0.6.0 or older and keeping its labgate.yaml, prepare that file for 0.7.0 with
+# tools/upgrade-to-0.7.py, so the gateway goes on allowing what it allowed (docs/upgrading.md). It only prepares a copy,
+# which becomes this run's CONFIG, so check_paths checks it; save_upgraded puts it in place. A file it can't prepare
+# stops the run here, before anything of the gateway's changes. With --config, the file given is installed as it is.
+UPGRADED=""
+upgrade_config() {
+  local conf=$INSTALL_DIR/labgate.yaml was=$INSTALL_DIR/lib/labgate/__init__.py old
+  [[ -z $CONFIG && $SKIP_CODE == 0 && -f $conf && -f $was ]] || return 0
+  old=$(sed -n 's/^__version__ = "\([0-9]*\.[0-9]*\)\..*/\1/p' "$was")
+  [[ $old =~ ^0\.[0-6]$ ]] || return 0
+  python3 -c 'import yaml' 2>/dev/null || return 0   # a dry run on a bare machine: conf_paths says so and stops
+  UPGRADED=$(mktemp)
+  python3 -I "$SRC/tools/upgrade-to-0.7.py" "$conf" > "$UPGRADED" ||
+    { rm -f "$UPGRADED"; die "$conf needs a change by hand before this upgrade (above): nothing changed"; }
+  if cmp -s "$conf" "$UPGRADED"; then rm -f "$UPGRADED"; UPGRADED=""; return 0; fi
+  CONFIG=$UPGRADED
+}
+
+# save_upgraded: the old labgate.yaml kept beside it, then upgrade_config's in its place. Before the new code goes in:
+# the old version reads it too, and a run that stops after this leaves nothing half done.
+save_upgraded() {
+  local conf=$INSTALL_DIR/labgate.yaml
+  [[ -n $UPGRADED ]] || return 0
+  put 0644 root:root "$conf.before-0.7.0" < "$conf" || true
+  (( DRY_RUN )) || cmp -s "$conf" "$conf.before-0.7.0" || die "can't keep a copy of $conf: nothing changed"
+  put 0644 root:root "$conf" < "$UPGRADED" || true
+  say "$conf: the lines above did nothing before and would now, so they're commented out; your old file is $conf.before-0.7.0 (docs/upgrading.md)"
+}
+
 # The labgate.yaml this run installs or keeps: --config, else the one in place, else the example.
 config_source() {
   if [[ -n $CONFIG ]]; then
@@ -654,6 +685,7 @@ install_config() {
     run chmod 0644 "$conf"
     say "$conf kept"
   fi
+  if [[ -n $UPGRADED ]]; then rm -f "$UPGRADED"; UPGRADED="" CONFIG=""; fi
   if [[ -e $INSTALL_DIR/labgate.env ]]; then
     say "warning: $INSTALL_DIR/labgate.env is from an older release and isn't read: labgate.yaml replaced it"
   fi
@@ -779,7 +811,9 @@ main() {
     return 0
   fi
   install_packages
+  upgrade_config
   check_paths   # before the user's home or anything under it is made or chowned
+  save_upgraded
   install_user
   install_code
   install_config

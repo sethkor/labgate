@@ -17,7 +17,7 @@ REPO, T = sys.argv[1:3]
 sys.path.insert(0, os.path.join(REPO, "tests"))
 sys.path.insert(0, os.path.join(REPO, "lib"))
 import stubhttp
-from labgate import config, writes
+from labgate import config, policy, writes
 fails = 0
 def check(name, cond, got=None):
     global fails
@@ -174,14 +174,37 @@ with stubhttp.Stub() as stub:
               rc == 1 and JPEG.startswith(out) and "incomplete" in err and "Traceback" not in err
               and f"status=error:DownloadStopped size={len(out)} " in audit, (rc, len(out), err, audit))
 
+    stub.answer("GET", r"/api/unsized", body=JPEG, headers={"Content-Length": None})
+    for more in ((), ("--raw",)):
+        ok, r = got(gw, "hass", "GET", "/unsized", "--binary", *more)
+        check(f"no size and no chunks: it goes, and stderr says it can't be checked {more}",
+              ok and "didn't say how big the file is" in r[2], r)
+    ok, r = got(small, "hass", "GET", "/bigchunked", "--binary", data=big)
+    check("... not said when the end is marked", ok and "how big" not in r[2], r)
+    rfd, wfd = os.pipe()
+    os.close(rfd)
+    rc, out, err, audit = gw.run("hass", "GET", "/big", "--binary", stub=stub, binary=True, stdout=wfd)
+    os.close(wfd)
+    check("the client gone: exit 1, no traceback, the audit line says so", rc == 1 and "the client stopped reading" in err
+          and "Traceback" not in err and "status=error:DownloadStopped size=0" in audit, (rc, err, audit))
+
     # --- --binary where it means nothing: usage, nothing sent ---
     k = len(stub.requests)
     for args in (("hass", "GET", "/text", "--binary", "--jq", "."), ("hass", "GET", "/text", "--binary", "--max", "5"),
                  ("hass", "HEAD", "/text", "--binary"), ("hass", "ws", '{"type":"get_states"}', "--binary"),
                  ("help", "--binary"), ("check", "--binary"), ("hass", "--binary"), ("nope", "GET", "/", "--binary")):
         rc, out, err, audit = gw.run(*args, stub=stub, binary=True)
-        check(f"usage: {' '.join(args)}", rc == 2 and out == b"" and "--binary" in err and "reason=usage" in audit
+        check(f"usage: {' '.join(args)}", rc == 2 and out == b"" and "--binary" in err and "reason=bad-binary" in audit
               and len(stub.requests) == k, (rc, out[:80], err, audit))
+    # It's posted, so adding --binary never silences what would have been posted without it
+    check("bad-binary is posted, with exit 2", "bad-binary" in policy.SECURITY_REFUSALS
+          and "bad-binary" in policy.USAGE_REASONS)
+    for args in (("--slack-flush", "--binary"), ("--raw", "--fetch-secrets", "--binary"), ("setkey", "HASS_TOKEN", "--binary"),
+                 ("hass", "FOO", "/x", "--binary"), ("hass", "DELETE", "/x", "--binary", "--max", "5")):
+        rc, out, err, audit = gw.run(*args, stub=stub, binary=True)
+        reason = re.search(r"reason=(\S+)", audit)
+        check(f"still a posted refusal: {' '.join(args)}", rc in (2, 3) and len(stub.requests) == k and reason
+              and reason[1] in policy.SECURITY_REFUSALS, (rc, err, audit))
     rc, out, err, audit = gw.run("hass", "GET", "--", "--binary", stub=stub)
     check("after -- it's a path like any other word", rc == 1 and stub.requests[-1]["path"] == "/api/--binary", (rc, err))
 
@@ -210,8 +233,19 @@ with stubhttp.Stub() as stub:
     v = verdict(ruled, "unvr", "GET", "/x", "--binary")
     check("classify --binary: a read outside the rules isn't", v["allowed"] is False and v["effect"] == "read"
           and "downloads" in v["why"], v)
+    check("classify --binary takes --jq", gw.run("classify", "hass", "GET", "/x", "--binary", "--jq", ".allowed",
+                                                 stub=stub)[:2] == (0, "true\n"))
     check("classify without it: as before", verdict(ruled, "unvr", "GET", "/x")["allowed"] is True)
     check("classify --binary: HEAD", verdict(ruled, "unvr", "HEAD", SNAP, "--binary")["allowed"] is False)
+
+    # --- a role nothing has, while a plugin is left out: a warning, not a refusal ---
+    left = gateway(unvr("downloads: {rules: [{method: GET, path: /x, roles: [nightly]}]}"))
+    with open(os.path.join(left.dir, "lib", "plugins", "zz.py"), "w") as f:
+        f.write("raise RuntimeError('on import')\n")
+    os.chmod(f.name, 0o644)
+    out = left.run("check", stub=stub)[1]
+    check("check: warns about a role in downloads: that nothing has", "WARNING: targets.unvr.downloads names role nightly"
+          in out, out)
 
     # --- lines that can't be used refuse every call ---
     for text, want in (("downloads: yes", "open, or rules: lines"), ("downloads: [GET /x]", "open, or rules: lines"),

@@ -644,7 +644,8 @@ def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
                     method_enum=method_enum, doc_posts_all=doc.posts == "all", download=download)
         if variant == "read":
             if target.access.write_mode == "none" or not has_write:
-                tool.no_write = "this role has no write tool for it"
+                tool.no_write = ("there's no download tool for writes here" if download else
+                                 "this role has no write tool for it")
             elif read_only:
                 tool.no_write = "this server is set to read-only for this gateway, so it has no write tools"
             else:
@@ -1018,6 +1019,7 @@ class Control:
     cancelled: bool = False
     started: bool = False  # ssh ran: the gateway may have got the call
     proc: subprocess.Popen | None = None
+    file: str | None = None  # the file its answer is being saved in (a download)
 
 
 class Gateway:
@@ -1043,9 +1045,11 @@ class Gateway:
         self.loader: threading.Thread | None = None
         self.first_try = threading.Event()  # the first help fetch ended, well or badly
 
-    def argv(self, words: list[str]) -> list[str]:
+    def argv(self, words: list[str], download: bool = False) -> list[str]:
         # -T: no terminal; BatchMode: never prompt on the MCP server's stdin; "--": host can't be an option.
-        return [self.ssh, "-T", "-o", "BatchMode=yes", "--", self.host, remote_command(words)]
+        # A download may take an hour: ServerAliveInterval has ssh notice a dead connection in about 90 s instead.
+        alive = ["-o", "ServerAliveInterval=30"] if download else []
+        return [self.ssh, "-T", "-o", "BatchMode=yes", *alive, "--", self.host, remote_command(words)]
 
     def run(self, words: list[str], stdin: bytes | None = None, timeout: int | None = None,
             ctl: Control | None = None, sink: BinaryIO | None = None) -> Result:
@@ -1058,7 +1062,7 @@ class Gateway:
                     return Result(None, "", "", "cancelled" if ctl.cancelled else "the server is stopping")
                 # The ssh client and host given at startup, no shell
                 proc = subprocess.Popen(  # noqa: S603
-                    self.argv(words),
+                    self.argv(words, sink is not None),
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE if sink is None else sink,
                     stderr=subprocess.PIPE,
@@ -1723,7 +1727,7 @@ class Server:
             fd, path = gw.new_file(call.file)
         except OSError as e:
             return tool_error(f"nothing sent: no place to save a download ({e.strerror or e}); see --download-dir")
-        keep = False
+        keep, req.ctl.file = False, path
         try:
             with open(fd, "wb") as f:
                 res = gw.run(call.words, call.stdin, call.timeout, req.ctl, sink=f)
@@ -1823,6 +1827,11 @@ class Server:
         for gw in self.gws:
             gw.stop()
         with self.turn:
+            # A download left to finish would leave its file behind, with nobody told where it is
+            for req in self.requests:
+                if req.ctl.file and req.ctl.write:
+                    with contextlib.suppress(OSError):
+                        os.unlink(req.ctl.file)
             # Their threads end before Python shuts down. Bounded: something ssh started can hold its pipes open
             self.turn.wait_for(lambda: all(r.ctl.write for r in self.requests), 5)
 

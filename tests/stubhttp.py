@@ -101,6 +101,7 @@ class Stub:
         self._server = None
 
     def answer(self, method, path_regex, status=200, body=None, headers=None):
+        """headers: sent as well; a Content-Length of None sends none, and the connection closing ends the body."""
         self.routes.append((method.upper(), re.compile(path_regex), status, body, dict(headers or {})))
 
     def ws(self, reply):
@@ -141,7 +142,10 @@ class Stub:
                 if not isinstance(out, bytes) and out is not None:
                     self.send_header("Content-Type", "application/json")
                 for k, v in headers.items():
-                    self.send_header(k, v)
+                    if v is not None:
+                        self.send_header(k, v)
+                if headers.get("Content-Length", "") is None:
+                    self.send_header("Connection", "close")
                 if "Content-Length" not in headers:
                     self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -278,9 +282,9 @@ class Gateway:
             f.writelines(f"{k}={v}\n" for k, v in secrets.items())
         os.chmod(self.secrets_file, 0o600)
 
-    def run(self, *args, role="agent", env=None, stub=None, binary=False, stdin=None):
+    def run(self, *args, role="agent", env=None, stub=None, binary=False, stdin=None, stdout=subprocess.PIPE):
         """(exit code, stdout, stderr, the audit lines) of hl run with args. binary: stdout as bytes (a --binary call's).
-        stdin: text for @-."""
+        stdin: text for @-. stdout: where it goes instead of coming back (None then)."""
         if os.path.exists(self.audit_file):
             os.unlink(self.audit_file)
         e = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.home, "HL_RESTRICTED": "1",
@@ -291,7 +295,7 @@ class Gateway:
         e.update(env or {})
         e = {k: v for k, v in e.items() if v is not None}   # env's None: left out (HL_ROLE=None, no role at all)
         p = subprocess.run([sys.executable, "-I", os.path.join(self.dir, "labgate-api"), *args], env=e,
-                           capture_output=True, text=not binary, timeout=60,
+                           stdout=stdout, stderr=subprocess.PIPE, text=not binary, timeout=60,
                            input=stdin.encode() if binary and stdin is not None else stdin)
         err = p.stderr.decode() if binary else p.stderr
         audit = open(self.audit_file).read() if os.path.exists(self.audit_file) else ""

@@ -242,13 +242,16 @@ targets:
   ```
 
 - **It governs `--binary` only.** A call without it still returns whatever is text, a text file included.
-- `--binary` works with any method but `HEAD`, and a body. It can't be used with `--jq` or `--max`.
+- `--binary` works with any method but `HEAD`, and a body. It can't be used with `--jq` or `--max`, or on
+  anything that isn't such a call: that's refused (`bad-binary`, exit 2) and posted, so that adding `--binary` can't
+  keep another refusal out of Slack.
 - The file is passed on as it arrives and never held whole or kept on the gateway. `gateway.max_download_mib` (default
   1024, 0 for no limit) caps its size; `max_response_mib` doesn't apply. labgate waits up to 2 minutes at a time for
   the device, however long the whole file takes.
-- **Check the exit code: only 0 means the whole file came.** If the device's connection drops or the cap is reached
+- **Check the exit code: anything but 0 means the file isn't whole.** If the device's connection drops or the cap is reached
   part-way, the exit code is 1, stderr says `incomplete`, and what was saved is only the first part. A device's error
-  goes to stderr, never into the file.
+  goes to stderr, never into the file. A few answers don't say how big the file is or where it ends. labgate can't
+  notice one of those being cut short, so it exits 0 and says on stderr that it couldn't check.
 - The file's type and size go to stderr (`--raw` leaves them out) and into the audit line.
 
 Without `--binary`, an answer that isn't text is an error that says so (`NotText`). The call was sent all the same.

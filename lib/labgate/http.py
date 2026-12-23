@@ -231,7 +231,9 @@ DOWNLOAD_CHUNK = 64 * 1024
 
 def download(base, headers, ctx, method, path, body, sink):
     """rest()'s call with the answer passed to sink(bytes) as it comes, never held whole: (status, size, content type,
-    None), or (status, 0, "", the device's error text). DownloadStopped when it ends early: over
+    sized, None), or (status, 0, "", True, the device's error text). sized: the device marked where the file ends (a
+    Content-Length or chunks), so one cut short is
+    noticed; False: its connection closing was the only end. DownloadStopped when it ends early: over
     gateway.max_download_mib (before the first byte when the device says the size), the device's connection lost or
     ended short of its Content-Length, or sink failing (the client went away)."""
     def copy(r):
@@ -244,7 +246,7 @@ def download(base, headers, ctx, method, path, body, sink):
                 data = r.read(DOWNLOAD_CHUNK)
             except (OSError, http.client.HTTPException) as e:
                 raise DownloadStopped(f"the device's answer broke off ({type(e).__name__}): incomplete, only the first "
-                                      f"{size} bytes came", size, ctype) from None
+                                      f"{size} bytes were passed on", size, ctype) from None
             if not data:
                 break
             if cap and size + len(data) > cap:
@@ -256,7 +258,7 @@ def download(base, headers, ctx, method, path, body, sink):
             size += len(data)
         if length is not None and size != length:
             raise DownloadStopped(f"the device's answer broke off: incomplete, {size} of {length} bytes", size, ctype)
-        return size, ctype
+        return size, ctype, length is not None or bool(r.chunked)
 
     status, got, ok = _send(base, dict(headers, Accept="*/*"), ctx, method, path, body, copy, DOWNLOAD_TIMEOUT, True)
-    return (status, *got, None) if ok else (status, 0, "", got)
+    return (status, *got, None) if ok else (status, 0, "", True, got)

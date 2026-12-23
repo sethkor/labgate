@@ -52,6 +52,7 @@ SECURITY_REFUSALS = {"setkey-not-admin", "delkey-not-admin", "setkey-reserved", 
                      "git-key-cap",   # reserved: a git push plugin's
                      "setup-not-local",   # init or allow from an SSH key: the gateway's own admin only
                      "write-budget",   # a caller's writes past gateway.max_writes_per_window
+                     "bad-binary",   # --binary where it means nothing: exit 2 (cli.refuse_bad_binary)
                      "bad-jq"}   # a --jq filter naming a module, file or environment word: exit 2
 
 # The roles labgate-ssh may pass: the core's two (the caller role, agent by default, and admin), then the plugins'
@@ -359,7 +360,7 @@ def announce_admin(target, method="", path=""):
 EXIT_USAGE, EXIT_REFUSED = 2, 3
 # The refusals that are usage (exit 2): labgate-ssh reads this set too (through the entry), with its own fallback
 USAGE_REASONS = frozenset({"usage", "bad-body", "bad-ws-message", "setkey-bad-name", "delkey-bad-name",
-                           "unparsable", "bad-jq"})
+                           "unparsable", "bad-jq", "bad-binary"})
 
 
 class Refused(SystemExit):

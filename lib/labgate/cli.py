@@ -447,7 +447,7 @@ def _main(argv):
             args.append(a)
         i += 1
     refuse_bad_jq(opts["--jq"])   # before anything is read or sent; posted, so it never hides a later refusal
-    if binary:   # only for a REST call: nothing else answers with a file
+    if binary:   # only for a REST call: nothing else answers with a file; posted, as bad-jq is
         refuse_bad_binary(args, given)
     # The plugins' roles, before anything reads secrets.env: a role with a prefix runs its commands and nothing else;
     # then another role's prefix is that role's alone (`vm …` from the caller role: vm-role); then a role without one
@@ -598,15 +598,18 @@ def _main(argv):
 
 
 def refuse_bad_binary(args, given):
-    """--binary where it means nothing: a usage refusal, before anything is read or sent."""
-    if given & {"--jq", "--max"}:
-        policy.refuse("usage", f"{gateway.PROG}: --binary gives the file as it is: not with --jq or --max")
-    if args[:1] == ["classify"]:
+    """--binary where it means nothing: bad-binary, before anything is read or sent. Exit 2 but posted through
+    labgate-ssh, for refuse_bad_jq's reason: it's checked before every other refusal, so a journal-only one would let a
+    caller add --binary to silence the post of whatever it would otherwise have been refused."""
+    if args[:1] == ["classify"]:   # answers with JSON, about the call --binary would make
         return
+    if given & {"--jq", "--max"}:
+        policy.refuse("bad-binary", f"{gateway.PROG}: --binary gives the file as it is: not with --jq or --max "
+                                    "(refused, nothing sent)")
     t = policy.TARGETS.get(args[0]) if len(args) > 2 else None
     if t is None or t.words or args[1].upper() not in set(writes.METHODS) - {"HEAD"}:
-        policy.refuse("usage", f"{gateway.PROG}: --binary is for a REST call that can return a file: "
-                               "<target> <METHOD> <path> --binary (any method but HEAD)")
+        policy.refuse("bad-binary", f"{gateway.PROG}: --binary is for a REST call that can return a file: "
+                                    "<target> <METHOD> <path> --binary (any method but HEAD; refused, nothing sent)")
 
 
 def _to_stdout(data):
@@ -619,11 +622,12 @@ def _to_stdout(data):
 def download(conn, method, path, body, logged, raw):
     """A --binary call, once it's allowed and announced: the file's bytes on stdout as they come, and on stderr its
     type and size (not with --raw) or why it failed; stdout then has nothing, or the part that came. Its audit line has
-    the type and size, never the content. Exit 0 only for a whole file."""
+    the type and size, never the content. Exit 0 for a whole file, or for one whose size the device never gave: that
+    can't be checked, so stderr says it, with --raw too."""
     base, headers, _, ctx = conn
     with policy.no_hangup():
         try:
-            status, size, ctype, error = http.download(base, headers, ctx, method, path, body, _to_stdout)
+            status, size, ctype, sized, error = http.download(base, headers, ctx, method, path, body, _to_stdout)
         except http.DownloadStopped as e:
             policy.audit("call", *logged, status="error:DownloadStopped", size=e.size, ctype=e.ctype)
             sys.exit(f"{gateway.PROG}: DownloadStopped: {e}")
@@ -639,6 +643,9 @@ def download(conn, method, path, body, logged, raw):
         return 1
     if not raw:
         print(f"{ctype}, {size} bytes", file=sys.stderr)
+    if not sized:
+        print(f"{gateway.PROG}: the device didn't say how big the file is, so it can't be checked that all of it came",
+              file=sys.stderr)
     return 0
 
 

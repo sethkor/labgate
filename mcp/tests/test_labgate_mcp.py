@@ -587,6 +587,9 @@ class Download(FakeSSH):
         self.answer(b"\xff\xd8\xffjpeg!!")
         self.fetch(s, out)
         self.assertEqual(self.calls()[-1]["words"], ["unvr", "--binary", "--", "GET", self.SNAP])
+        self.assertIn("ServerAliveInterval=30", self.calls()[-1]["argv"])
+        self.call(s, out, "gw_unvr_call", {"method": "GET", "path": "/x"})
+        self.assertNotIn("ServerAliveInterval=30", self.calls()[-1]["argv"])
 
     def test_no_output_options(self):
         s, out = self.with_downloads(mode="open")
@@ -1890,6 +1893,33 @@ class StopSSH(FakeSSH):
             p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
         p.stdin.flush()
         return p, self.pid("/read"), self.pid("/write")
+
+    def test_a_download_left_to_finish_leaves_no_file(self):
+        doc = json.loads(FIXTURE.read_text())
+        next(t for t in doc["targets"] if t["name"] == "unvr")["access"]["downloads"] = {
+            "flag": "--binary", "mode": "open"}
+        self.help.write_text(json.dumps(doc))
+        files = Path(self.tmp.name) / "files"
+        p = subprocess.Popen([sys.executable, str(MCP_DIR / "labgate_mcp.py"), "--host", HOST, "--download-dir",
+                              str(files)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, env=os.environ.copy())
+        for close in (p.stderr.close, p.stdout.close, p.stdin.close):
+            self.addCleanup(close)
+        self.addCleanup(p.wait, 20)
+        self.addCleanup(p.kill)
+        for msg in ({"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+                    {"id": 2, "method": "tools/call", "params": {"name": "gw_unvr_fetch_write", "arguments": {
+                        "method": "POST", "path": "/export"}}}):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
+        p.stdin.flush()
+        ssh = self.pid("/export")
+        self.assertEqual(len(list(files.iterdir())), 1)
+        p.terminate()
+        p.wait(20)
+        self.assertEqual(list(files.iterdir()), [])
+        self.assertFalse(self.ended(ssh))
+        self.gate.touch()
+        self.until(lambda: self.finished(ssh), "end of the write")
 
     def check_stopped(self, p, code, read, write):
         self.assertEqual(p.wait(20), code)

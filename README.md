@@ -92,7 +92,8 @@ The AWS and GitHub gateways have fixed lists of their own: [docs/aws.md](docs/aw
 - Several at once: *"The TV keeps dropping off the Wi-Fi. Check UniFi and Home Assistant and tell me when it happens."*
 
 **These change something,** so each needs a `writes:` line that allows it ([how to write
-one](docs/design.md#writes-the-write-allowlist)) and a key with the permission:
+one](docs/design.md#writes-the-write-allowlist), or [have labgate draft
+it](#example-draft-the-rules-from-what-your-agent-did)) and a key with the permission:
 
 - UniFi Network: *"Restart the downstairs Wi-Fi access point."* ([how](#example-restart-one-access-point))
 - UniFi Network: *"Draft a firewall rule that stops the cameras reaching the internet."*
@@ -191,6 +192,57 @@ you save it."*
   labgate sees it being saved, not what it does later. Saving with the ID of an existing automation replaces that one.
 - Home Assistant's own automation editor uses this call, but its public API reference doesn't list it, so an update
   could change it.
+
+### Example: draft the rules from what your agent did
+
+`writes: open` allows everything. When you'd rather allow only what your agent needs, labgate can draft the rules from
+its log.
+
+**1. Run with `writes: open` for a few days** and use your agent as you normally would. Skip this for UniFi Access:
+`open` there can unlock your doors.
+
+**2. Print the draft,** as root on the gateway, with your target's name:
+
+```sh
+labgate-api allow suggest home-assistant --since "7 days ago"
+```
+
+It only prints: your `labgate.yaml` stays as it is. The lines starting with `#` are notes. If the agent turned on a
+light and deleted an old sensor, the parts that matter look like this:
+
+```yaml
+# Writes seen that may send a body (POST, PUT, PATCH), not made rules: […] Each needs its body: keys:
+#   - {method: POST, path: "/services/light/turn_on", body: [<key>, …]}
+writes:
+  rules:
+    - "DELETE /states/sensor.old"
+```
+
+**3. Finish the ones behind a `#`.** The log never holds what was sent, so labgate can't fill that part in. Ask your
+agent: *"What JSON do you send to turn on a light?"* Here it's `{"entity_id": "light.porch"}`, so the key is
+`entity_id`. Add `values:` to say what it may be:
+
+```yaml
+targets:
+  home-assistant:
+    url: https://homeassistant.home.arpa:8123
+    writes:
+      rules:
+        - method: POST
+          path: /services/light/turn_on
+          body: [entity_id]
+          values: {entity_id: 'light\.[a-z0-9_]+'}   # any light; 'light\.porch' for that one only
+```
+
+**4. Put them in `/etc/labgate/labgate.yaml`** in place of `writes: open`, leaving out any you don't want. There's
+nothing to restart. Then run `labgate-api check`: a mistake in the file stops every call, and the message names the line.
+
+- **Read each rule before you use it.** The draft allows what the agent did, whether or not you wanted it to.
+- Anything you didn't list is refused from then on. If the agent needs it later, add a rule.
+- `values:` takes one value, not a list: an agent that sends several lights in one call is refused, and can send them one
+  at a time.
+- More about rules: [`writes:`](docs/design.md#writes-the-write-allowlist), and an example for each device in
+  [Setting up each device](docs/devices.md).
 
 ### What it can't do yet
 
@@ -394,7 +446,8 @@ Then, whichever path you took (pvebakery's example says where its keys and secre
   ([example](packaging/config/authorized_keys.example)); keep your admin key off the agent machine
   ([docs/admin-keys.md](docs/admin-keys.md): what `from=` accepts, and why).
 - **Config:** `/etc/labgate/labgate.yaml` ([example](packaging/config/labgate.yaml.example)), or run `labgate-api
-  init` on the gateway to write one from questions.
+  init` on the gateway to write one from questions. It never touches a file that's there: to add a device later, edit
+  the file ([each device's lines](docs/devices.md)).
 - **Device keys:** `ssh -t labgate@<gateway> setkey UNIFI_NETWORK_API_KEY` from your admin key, or from a secrets
   manager ([docs/design.md](docs/design.md#plug-in-any-secret-manager)).
 - **Slack** (optional): [docs/slack.md](docs/slack.md).

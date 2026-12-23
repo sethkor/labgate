@@ -10,10 +10,12 @@ import json
 import os
 import queue
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -46,10 +48,10 @@ class FakeSSH(unittest.TestCase):
         }
         self.saved = {k: os.environ.get(k) for k in list(self.env) + [
             "FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT",
-            "FAKE_SSH_HELP_STDERR"]}
+            "FAKE_SSH_HELP_STDERR", "FAKE_SSH_GATE", "FAKE_SSH_STDIN_SLEEP"]}
         os.environ.update(self.env)
         for k in ("FAKE_SSH_EXIT", "FAKE_SSH_STDERR", "FAKE_SSH_STDOUT", "FAKE_SSH_SLEEP", "FAKE_SSH_HELP_EXIT",
-                  "FAKE_SSH_HELP_STDERR"):
+                  "FAKE_SSH_HELP_STDERR", "FAKE_SSH_GATE", "FAKE_SSH_STDIN_SLEEP"):
             os.environ.pop(k, None)
         self.addCleanup(self.restore_env)
 
@@ -449,6 +451,14 @@ class Body(FakeSSH):
         self.assertEqual(json.loads(c["stdin"]), body)
         self.assertNotIn("light.example", c["argv"][5])
 
+    def test_big_body_to_a_slow_ssh(self):
+        s, out = self.server()
+        os.environ["FAKE_SSH_STDIN_SLEEP"] = "1.5"
+        body = {"x": "a" * 500_000}      # far more than a pipe holds
+        r = self.call(s, out, "gw_pve_call_write", {"method": "POST", "path": "/x", "body": body})
+        self.assertFalse(r["isError"], self.text(r)[:200])
+        self.assertEqual(json.loads(self.calls()[-1]["stdin"]), body)
+
     def test_body_as_json_string(self):
         s, out = self.server()
         self.call(s, out, "gw_home-assistant_call_write", {"method": "POST", "path": "/x", "body": "{\"a\": 1}"})
@@ -514,6 +524,17 @@ class Errors(FakeSSH):
         r = self.call(s, out, "gw_check")
         self.assertTrue(r["isError"])
         self.assertIn("no answer from gw-test within 1 s", self.text(r))
+        self.assertNotIn("may have been made", self.text(r))   # a read
+
+    def test_write_without_an_answer_may_have_been_made(self):
+        s, out = self.server(timeout=1)
+        os.environ["FAKE_SSH_EXIT"] = "255"
+        args = {"method": "DELETE", "path": "/x"}
+        self.assertIn("may have been made", self.text(self.call(s, out, "gw_pve_call_write", args)))
+        os.environ["FAKE_SSH_SLEEP"] = "3"
+        self.assertIn("may have been made", self.text(self.call(s, out, "gw_pve_call_write", args)))
+        s.gw.ssh = "/no/such/ssh"
+        self.assertNotIn("may have been made", self.text(self.call(s, out, "gw_pve_call_write", args)))
 
     def test_device_text_is_returned_not_followed(self):
         s, out = self.server()
@@ -683,6 +704,17 @@ class Out(io.StringIO):
         return self.wait(lambda x: x.get("id") == rid, f"answer to {rid}")
 
 
+class StubCall:
+    def __init__(self, words, ctl):
+        self.words, self.ctl = words, ctl
+        self.ended = threading.Event()
+        self.result = m.Result(0, "done", "")
+
+    def end(self, text="done"):
+        self.result = m.Result(0, text, "")
+        self.ended.set()
+
+
 class StubGateway(m.Gateway):
     """A gateway whose help and calls end when the test says so: no ssh, no sleeps."""
 
@@ -690,32 +722,62 @@ class StubGateway(m.Gateway):
         super().__init__(HOST)
         self.answers = queue.Queue()   # one Result (or exception) per help fetch
         self.calls = []
-        self.call_started = threading.Event()
-        self.call_may_end = threading.Event()
+        self.changed = threading.Condition()
+        self.hold = True
+        self.kills_end_calls = True
 
-    def run(self, words, stdin=None, timeout=None):
+    def run(self, words, stdin=None, timeout=None, ctl=None):
         if words == ["help", "--json"]:
             res = self.answers.get(timeout=20)
             if isinstance(res, Exception):
                 raise res
             return res
-        self.calls.append(words)
-        self.call_started.set()
-        self.call_may_end.wait(20)
-        return m.Result(0, "done", "")
+        with self.lock:
+            if ctl.cancelled or self.stopped:
+                return m.Result(None, "", "", "cancelled")
+            ctl.started = True
+        call = StubCall(words, ctl)
+        with self.changed:
+            self.calls.append(call)
+            if not self.hold:
+                call.ended.set()
+            self.changed.notify_all()
+        call.ended.wait(20)
+        return call.result
+
+    def wait_call(self, n):
+        """The nth call (from 0) sent to the gateway, once it is."""
+        with self.changed:
+            if not self.changed.wait_for(lambda: len(self.calls) > n, 20):
+                raise AssertionError(f"only {len(self.calls)} calls sent, wanted {n + 1}")
+            return self.calls[n]
+
+    def release_all(self):
+        with self.changed:
+            self.hold = False
+            for call in self.calls:
+                call.ended.set()
+
+    def cancel(self, ctl):
+        started = super().cancel(ctl)
+        if self.kills_end_calls:
+            for call in self.calls:
+                if call.ctl is ctl:
+                    call.ended.set()
+        return started
 
     def stop(self):
         super().stop()
         self.answers.put(m.Result(None, "", "", "the server is stopping"))
-        self.call_may_end.set()
+        self.release_all()
 
 
 HELP_OK = m.Result(0, FIXTURE.read_text(), "")
 HELP_BAD = m.Result(255, "", "ssh: connect to host gw-test port 22: Connection refused\n")
 
 
-class StartUp(unittest.TestCase):
-    """serve() with its threads: what's answered while the gateway hasn't."""
+class Serving(unittest.TestCase):
+    """serve() with its threads, a stub gateway and a stdin the test writes to."""
 
     def setUp(self):
         self.gw = StubGateway()
@@ -731,7 +793,7 @@ class StartUp(unittest.TestCase):
         self.addCleanup(self.finish)
 
     def finish(self):
-        self.gw.call_may_end.set()
+        self.gw.release_all()
         if self.thread.is_alive():
             self.gw.answers.put(HELP_BAD)
         self.stdin.put(None)
@@ -747,6 +809,44 @@ class StartUp(unittest.TestCase):
     def initialize(self):
         self.send(1, "initialize", {"protocolVersion": "2025-11-25"})
         self.out.answer(1)
+
+    def call(self, rid, name, progress=None, **args):
+        params = {"name": name, "arguments": args}
+        if progress is not None:
+            params["_meta"] = {"progressToken": progress}
+        self.send(rid, "tools/call", params)
+
+    def read(self, rid, target, progress=None):
+        self.call(rid, f"gw_{target}_call", progress, method="GET", path=f"/proxy/{rid}")
+
+    def write(self, rid, target, progress=None):
+        self.call(rid, f"gw_{target}_call_write", progress, method="POST", path=f"/proxy/{rid}")
+
+    def cancel(self, rid, **more):
+        self.stdin.put(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                   "params": {"requestId": rid, **more}}))
+
+    def taken(self, *rids):
+        """Wait until these requests are checked and either running or waiting for their turn."""
+        with self.s.turn:
+            ok = self.s.turn.wait_for(lambda: set(rids) <= {r.rid for r in self.s.requests if r.ready}, 20)
+        self.assertTrue(ok, f"not taken: {rids}")
+
+    def running(self):
+        with self.s.turn:
+            return [r.rid for r in self.s.requests if r.running]
+
+    def ping(self, rid="ping"):
+        """Everything sent before this has been read once it's answered."""
+        self.send(rid, "ping")
+        self.out.answer(rid)
+
+    def answers(self):
+        return [x["id"] for x in self.out.msgs() if "id" in x]
+
+
+class StartUp(Serving):
+    """What's answered while the gateway hasn't."""
 
     def test_client_answered_before_the_gateway(self):
         self.start()
@@ -794,7 +894,7 @@ class StartUp(unittest.TestCase):
             self.assertEqual([x for x in self.out.msgs() if "method" in x], [])
 
     def test_call_sent_before_the_tools_waits_for_them(self):
-        self.gw.call_may_end.set()
+        self.gw.release_all()
         self.start()
         self.initialize()
         self.send(2, "tools/call", {"name": "gw_check"})
@@ -852,22 +952,23 @@ class StartUp(unittest.TestCase):
         self.start()
         self.initialize()
         self.send(2, "tools/call", {"name": "gw_check"})
-        self.assertTrue(self.gw.call_started.wait(20))
+        self.gw.wait_call(0)
         self.send(3, "ping")
         self.out.answer(3)
         self.assertNotIn(2, [x.get("id") for x in self.out.msgs()])
-        self.gw.call_may_end.set()
+        self.gw.release_all()
         self.out.answer(2)
 
     def test_no_calls_once_the_client_stopped_reading(self):
         self.gw.answers.put(HELP_OK)
         self.start()
         self.initialize()
-        self.send(2, "tools/call", {"name": "gw_check"})
-        self.send(3, "tools/call", {"name": "gw_udm_backup"})
-        self.assertTrue(self.gw.call_started.wait(20))
+        self.call(2, "gw_udm_backups")
+        self.call(3, "gw_udm_backup")    # waits for its turn
+        self.gw.wait_call(0)
+        self.taken(2, 3)
         with unittest.mock.patch.object(self.out, "write", side_effect=BrokenPipeError):
-            self.gw.call_may_end.set()
+            self.gw.release_all()
             self.stdin.put(None)
             self.thread.join(20)
         self.assertFalse(self.thread.is_alive())
@@ -903,6 +1004,365 @@ class StartUp(unittest.TestCase):
         self.stdin.put(None)
         self.thread.join(20)
         self.assertFalse(self.s.loader.is_alive())
+
+
+class Turns(Serving):
+    """Which calls run side by side, and which wait."""
+
+    def setUp(self):
+        super().setUp()
+        self.gw.answers.put(HELP_OK)
+        self.start()
+        self.initialize()
+
+    def test_reads_run_side_by_side_up_to_the_limit(self):
+        for rid in range(10, 15):
+            self.read(rid, "pve")
+        self.taken(*range(10, 15))
+        self.assertEqual(self.running(), [10, 11, 12, 13])
+        self.gw.wait_call(3)
+        last = next(c for c in self.gw.calls if c.words[-1] == "/proxy/13")
+        last.end("the last one first")
+        self.assertEqual(self.out.answer(13)["result"]["content"][0]["text"], "the last one first")
+        self.gw.wait_call(4)
+        self.assertEqual(self.running(), [10, 11, 12, 14])
+
+    def test_writes_one_at_a_time_in_order(self):
+        for rid, target in ((10, "pve"), (11, "udm"), (12, "pve")):
+            self.write(rid, target)
+        self.taken(10, 11, 12)
+        for n, rid in enumerate((10, 11, 12)):
+            call = self.gw.wait_call(n)
+            self.assertEqual(self.running(), [rid])
+            self.assertEqual(call.words[-1], f"/proxy/{rid}")
+            call.end()
+            self.out.answer(rid)
+
+    def test_a_read_waits_for_an_earlier_write_to_the_same_target_only(self):
+        self.write(10, "pve")
+        self.read(11, "pve")
+        self.read(12, "pbs")
+        self.call(13, "gw_check")
+        self.taken(10, 11, 12, 13)
+        self.assertEqual(self.running(), [10, 12, 13])
+        self.gw.wait_call(2)
+        next(c for c in self.gw.calls if c.ctl.write).end()
+        self.assertEqual(self.gw.wait_call(3).words[-1], "/proxy/11")
+
+    def test_a_write_waits_for_an_earlier_read_of_the_same_target(self):
+        self.read(10, "pve")
+        self.write(11, "pve")
+        self.read(12, "pve")       # behind the write, so it shows what the write did
+        self.taken(10, 11, 12)
+        self.assertEqual(self.running(), [10])
+        for n in range(3):
+            self.gw.wait_call(n).end()
+        self.assertEqual([c.words[-1] for c in self.gw.calls], ["/proxy/10", "/proxy/11", "/proxy/12"])
+
+    def test_what_follows_a_refresh_sees_the_new_tools(self):
+        doc = json.loads(FIXTURE.read_text())
+        doc["targets"] = doc["targets"][:1]
+        self.send(10, "tools/call", {"name": "gw_refresh_tools"})
+        self.send(11, "tools/list")
+        self.read(12, "pve")
+        self.ping()
+        self.gw.answers.put(m.Result(0, json.dumps(doc), ""))
+        names = [t["name"] for t in self.out.answer(11)["result"]["tools"]]
+        self.assertIn("gw_udm_call", names)
+        self.assertNotIn("gw_pve_call", names)
+        self.assertEqual(self.out.answer(12)["error"]["code"], -32602)
+
+    def test_refused_calls_take_no_turn(self):
+        for rid in range(10, 14):
+            self.read(rid, "pve")
+        self.call(20, "gw_pve_call", method="GET", path="no-slash\n")
+        self.assertIn("refused before sending", self.out.answer(20)["result"]["content"][0]["text"])
+
+    def test_end_of_input_still_answers_everything(self):
+        for rid in range(10, 16):
+            self.read(rid, "pve")
+        self.write(16, "pve")
+        self.stdin.put(None)
+        self.gw.release_all()
+        self.thread.join(20)
+        self.assertEqual(sorted(self.answers()), [1, *range(10, 17)])
+
+
+class Cancel(Serving):
+    def setUp(self):
+        super().setUp()
+        self.gw.answers.put(HELP_OK)
+        self.start()
+        self.initialize()
+
+    def test_before_it_starts(self):
+        self.write(10, "pve")
+        self.write(11, "pve")
+        self.write(12, "pve")
+        self.taken(10, 11, 12)
+        self.cancel(11, reason="changed my mind")
+        self.ping()
+        self.gw.wait_call(0).end()
+        self.assertEqual(self.gw.wait_call(1).words[-1], "/proxy/12")
+        self.gw.release_all()
+        self.out.answer(12)
+        self.assertNotIn(11, self.answers())
+        self.assertEqual(len(self.gw.calls), 2)
+        self.assertIn("cancelled gw_pve_call_write ('changed my mind'): it hadn't been sent", self.err.getvalue())
+
+    def test_before_it_is_checked(self):
+        # The scheduler waits behind a refresh, so 11 isn't checked yet
+        self.send(10, "tools/call", {"name": "gw_refresh_tools"})
+        self.write(11, "pve")
+        self.cancel(11)
+        self.ping()
+        self.gw.answers.put(HELP_OK)
+        self.out.answer(10)
+        self.read(12, "pve")
+        self.assertEqual(self.gw.wait_call(0).words[-1], "/proxy/12")
+        self.assertNotIn(11, self.answers())
+
+    def test_while_it_runs(self):
+        self.write(10, "pve")
+        self.read(11, "pve")
+        call = self.gw.wait_call(0)
+        self.cancel(10)
+        self.gw.wait_call(1).end()      # its turn came: the cancelled one is over
+        self.out.answer(11)
+        self.assertTrue(call.ctl.cancelled)
+        self.assertNotIn(10, self.answers())
+        self.assertIn("the change may have been made all the same", self.err.getvalue())
+
+    def test_a_dying_call_keeps_its_turn(self):
+        self.gw.kills_end_calls = False
+        self.write(10, "pve")
+        call = self.gw.wait_call(0)
+        self.write(11, "pve")
+        self.taken(10, 11)
+        self.cancel(10)
+        self.ping()
+        self.assertEqual(self.running(), [10])
+        call.end()
+        self.assertEqual(self.gw.wait_call(1).words[-1], "/proxy/11")
+        self.assertNotIn(10, self.answers())
+
+    def test_after_it_finished_and_the_id_used_again(self):
+        self.read(10, "pve")
+        self.gw.wait_call(0).end("first")
+        self.out.answer(10)
+        self.cancel(10)
+        self.read(10, "pbs")
+        call = self.gw.wait_call(1)
+        self.assertFalse(call.ctl.cancelled)
+        call.end("second")
+        self.out.wait(lambda x: "second" in json.dumps(x), "second answer")
+        self.assertEqual(self.answers().count(10), 2)
+
+    def test_the_id_used_again_while_the_cancelled_call_dies(self):
+        self.gw.kills_end_calls = False
+        self.read(10, "pve")
+        old = self.gw.wait_call(0)
+        self.cancel(10)
+        self.read(10, "pve")
+        new = self.gw.wait_call(1)
+        old.end("old")
+        new.end("new")
+        self.assertEqual(self.out.answer(10)["result"]["content"][0]["text"], "new")
+        self.gw.release_all()
+        self.stdin.put(None)
+        self.thread.join(20)
+        self.assertEqual(self.answers().count(10), 1)
+
+    def test_unknown_and_malformed_are_ignored(self):
+        self.read(10, "pve")
+        call = self.gw.wait_call(0)
+        for bad in (99, "10", None, True, [10], 10.5):
+            self.cancel(bad)
+        self.stdin.put('{"jsonrpc":"2.0","method":"notifications/cancelled","params":[10]}')
+        self.ping()
+        self.assertFalse(call.ctl.cancelled)
+        call.end()
+        self.out.answer(10)
+
+    def test_a_cancelled_refresh_keeps_its_tools(self):
+        self.send(10, "tools/call", {"name": "gw_refresh_tools"})
+        self.taken(10)
+        self.cancel(10)
+        self.ping()
+        doc = json.loads(FIXTURE.read_text())
+        doc["targets"] = doc["targets"][:1]
+        self.gw.answers.put(m.Result(0, json.dumps(doc), ""))
+        self.out.wait(lambda x: x.get("method") == "notifications/tools/list_changed", "list_changed")
+        self.assertNotIn(10, self.answers())
+
+
+class Progress(Serving):
+    def setUp(self):
+        super().setUp()
+        self.gw.answers.put(HELP_OK)
+        # The test sends the notifications itself
+        patch = unittest.mock.patch.object(self.s, "tick", lambda: None)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.start()
+        self.initialize()
+
+    def sent(self):
+        return [x["params"] for x in self.out.msgs() if x.get("method") == "notifications/progress"]
+
+    def age(self, seconds):
+        with self.s.turn:
+            for r in self.s.requests:
+                r.since -= seconds
+
+    def test_while_waiting_and_running_and_never_after(self):
+        self.write(10, "pve", progress="a")
+        self.write(11, "pve", progress=7)
+        self.write(12, "pve")             # no token
+        self.taken(10, 11, 12)
+        self.age(5)
+        self.s.send_progress()
+        got = self.sent()
+        self.assertEqual([p["progressToken"] for p in got], ["a", 7])
+        self.assertIn("running", got[0]["message"])
+        self.assertIn("waiting for its turn", got[1]["message"])
+        self.age(5)
+        self.s.send_progress()
+        mine = [p["progress"] for p in self.sent() if p["progressToken"] == "a"]
+        self.assertEqual(len(mine), 2)
+        self.assertLess(mine[0], mine[1])
+        self.cancel(11)
+        self.ping()
+        self.gw.wait_call(0).end()
+        self.out.answer(10)
+        self.age(5)
+        self.s.send_progress()
+        self.assertEqual(len(self.sent()), 4)
+
+    def test_value_always_grows(self):
+        self.read(10, "pve", progress="a")
+        self.taken(10)
+        self.age(5)
+        with unittest.mock.patch.object(m.time, "monotonic", return_value=time.monotonic()):
+            self.s.send_progress()
+            self.s.send_progress()        # the clock hasn't moved
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_an_answered_request_gets_none(self):
+        req = m.Request(10, "tools/call", progress_id="a", ready=True, running=True)
+        req.since -= 5
+        self.s.result(req, {})
+        with self.s.turn:
+            self.s.requests.append(req)
+        self.s.send_progress()
+        with self.s.turn:
+            self.s.requests.remove(req)
+        self.assertEqual(self.sent(), [])
+
+    def test_bad_tokens_are_ignored(self):
+        for rid, token in enumerate((True, 1.5, ["a"], {}), 10):
+            self.read(rid, "pve", progress=token)
+        self.taken(10, 11, 12, 13)
+        self.age(5)
+        self.s.send_progress()
+        self.assertEqual(self.sent(), [])
+
+
+class StopSSH(FakeSSH):
+    """Real processes: what happens to ssh on a cancel, a disconnect and a SIGTERM."""
+
+    def setUp(self):
+        super().setUp()
+        self.gate = Path(self.tmp.name) / "gate"
+        os.environ["FAKE_SSH_GATE"] = str(self.gate)
+        self.addCleanup(self.gate.touch)
+
+    def until(self, test, what):
+        end = time.monotonic() + 20
+        while not (got := test()):
+            self.assertLess(time.monotonic(), end, f"no {what}")
+            time.sleep(0.02)
+        return got
+
+    def pid(self, path):
+        """The pid of the fake ssh that got this path, once it runs."""
+        return self.until(lambda: next((c["pid"] for c in self.calls() if path in (c.get("words") or [])), 0),
+                          f"ssh for {path}")
+
+    def ended(self, pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    def finished(self, pid):
+        return any(c.get("done") == pid for c in self.calls())
+
+    def test_cancel_kills_and_reaps_only_that_ssh(self):
+        gw = m.Gateway(HOST, "ssh", 60)
+        one, two, got = m.Control(), m.Control(), {}
+        threads = [threading.Thread(target=lambda k=k, c=c: got.update({k: gw.run([k], ctl=c)}), daemon=True)
+                   for k, c in (("one", one), ("two", two))]
+        for t in threads:
+            t.start()
+        first, second = self.pid("one"), self.pid("two")
+        self.assertTrue(gw.cancel(one))
+        threads[0].join(20)
+        self.assertIsNone(got["one"].code)
+        self.assertTrue(self.ended(first))
+        self.assertFalse(self.ended(second))
+        self.gate.touch()
+        threads[1].join(20)
+        self.assertEqual(got["two"].code, 0)
+
+    def test_cancel_before_the_start_sends_nothing(self):
+        gw, ctl = m.Gateway(HOST, "ssh", 60), m.Control()
+        self.assertFalse(gw.cancel(ctl))
+        self.assertIsNone(gw.run(["one"], ctl=ctl).code)
+        self.assertEqual(self.calls(), [])
+
+    def program(self):
+        """The server with a read and a write running."""
+        p = subprocess.Popen([sys.executable, str(MCP_DIR / "labgate_mcp.py"), "--host", HOST], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=os.environ.copy())
+        self.addCleanup(p.stderr.close)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait, 20)
+        self.addCleanup(p.kill)
+        for msg in (
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            {"id": 2, "method": "tools/call", "params": {"name": "gw_pve_call", "arguments": {
+                "method": "GET", "path": "/read"}}},
+            {"id": 3, "method": "tools/call", "params": {"name": "gw_pbs_call_write", "arguments": {
+                "method": "POST", "path": "/write"}}},
+            {"id": 4, "method": "tools/call", "params": {"name": "gw_pbs_call_write", "arguments": {
+                "method": "POST", "path": "/never-sent"}}},
+        ):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", **msg}) + "\n")
+        p.stdin.flush()
+        return p, self.pid("/read"), self.pid("/write")
+
+    def check_stopped(self, p, code, read, write):
+        self.assertEqual(p.wait(20), code)
+        self.until(lambda: self.ended(read), "end of the read's ssh")
+        self.assertFalse(self.finished(read))
+        self.assertFalse(self.ended(write))
+        self.gate.touch()
+        self.until(lambda: self.finished(write), "end of the write")
+        self.assertNotIn("/never-sent", json.dumps(self.calls()))
+
+    def test_a_client_that_closed_both_ends(self):
+        p, read, write = self.program()
+        p.stdin.close()
+        p.stdout.close()
+        self.check_stopped(p, 0, read, write)
+
+    def test_sigterm(self):
+        p, read, write = self.program()
+        p.stdin.close()
+        p.send_signal(signal.SIGTERM)
+        self.check_stopped(p, 128 + signal.SIGTERM, read, write)
 
 
 class StartUpProcess(FakeSSH):

@@ -7,7 +7,10 @@ command with shlex, as the gateway's forced command does, and then:
     with $FAKE_SSH_HELP_STDERR on stderr;
   * anything else: prints {"argv", "words", "stdin"} as JSON, writes $FAKE_SSH_STDERR to
     stderr and exits $FAKE_SSH_EXIT (default 0); $FAKE_SSH_STDOUT replaces the JSON.
-Every call is appended to $FAKE_SSH_LOG as one JSON line.
+$FAKE_SSH_STDIN_SLEEP: seconds before it starts reading stdin, like an ssh that is slow to connect.
+With $FAKE_SSH_GATE (a file's path), anything but help waits for that file to exist, a minute at most, and then
+logs {"done": <pid>}.
+Every call is appended to $FAKE_SSH_LOG as one JSON line, with this process's pid.
 """
 import json
 import os
@@ -16,18 +19,25 @@ import sys
 import time
 
 argv = sys.argv[1:]
+time.sleep(float(os.environ.get("FAKE_SSH_STDIN_SLEEP", "0")))
 stdin = sys.stdin.buffer.read().decode("utf-8", "replace")
 log = os.environ.get("FAKE_SSH_LOG")
 ok_shape = len(argv) == 6 and argv[:4] == ["-T", "-o", "BatchMode=yes", "--"]
 words = shlex.split(argv[5]) if ok_shape else None
 if log:
     with open(log, "a") as f:
-        f.write(json.dumps({"argv": argv, "words": words, "stdin": stdin}) + "\n")
+        f.write(json.dumps({"argv": argv, "words": words, "stdin": stdin, "pid": os.getpid()}) + "\n")
 if not ok_shape:
     print("fake ssh: unexpected argv shape", file=sys.stderr)
     sys.exit(254)
 if os.environ.get("FAKE_SSH_SLEEP"):
     time.sleep(float(os.environ["FAKE_SSH_SLEEP"]))
+if os.environ.get("FAKE_SSH_GATE") and words != ["help", "--json"]:
+    end = time.monotonic() + 60
+    while not os.path.exists(os.environ["FAKE_SSH_GATE"]) and time.monotonic() < end:
+        time.sleep(0.02)
+    with open(log, "a") as f:
+        f.write(json.dumps({"done": os.getpid()}) + "\n")
 if words == ["help", "--json"]:
     with open(os.environ["FAKE_SSH_HELP"]) as f:
         sys.stdout.write(f.read())

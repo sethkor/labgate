@@ -156,7 +156,13 @@ class Steps(Case):
         opened = HASS + "    writes: open\n"
         both = (said.replace("door, ", "") + "note: `writes: open` now also allows listening to every Home Assistant "
                 "event, codes in them included: home-assistant (docs/upgrading.md)\n")
+        ruled = HASS + "    writes: {ws: [subscribe_events]}\n"
+        by_rule = (said.replace("door, ", "") + "note: a `ws:` rule for subscribe_events or subscribe_trigger now "
+                   "allows listening, to events with codes in them too: home-assistant (docs/upgrading.md)\n")
+        other = HASS + "    writes: {ws: [config/entity_registry/update]}\n"
         for text, old, new, want in ((self.BOTH, "0.10.0", "0.11.0", said), (opened, "0.10.0", "0.11.0", both),
+                                     (ruled, "0.10.0", "0.11.0", by_rule),
+                                     (other, "0.10.0", "0.11.0", said.replace("door, ", "")),
                                      (self.BOTH, "0.11.0", "0.12.0", ""),
                                      (pve, "0.10.0", "0.11.0", "")):
             with self.subTest(old=old, new=new):

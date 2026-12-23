@@ -13,6 +13,10 @@ what changed in every version since yours, so you can skip versions. For each on
 It never adds a permission to your file. Installing the same version again changes nothing. A file you give with
 `--config` is never changed: you only get the warnings.
 
+**New features work straight after an upgrade**, with nothing to set, unless their notes below say otherwise. Your agent
+can only use them within what your file already allows: a target without a `writes:` line stays read-only. The notes say
+what's new and how to turn it off.
+
 ## From 0.10.0 to 0.11.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
@@ -23,8 +27,8 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   - It can see what changes in Home Assistant, rings and detections in Protect, and Access's notifications. These are
     reads, so they need no `writes:` line and are only in the log.
   - Home Assistant's other events and its triggers count as writes. A target with `writes: open` now allows them, and
-    `install.sh` names it; so does a `ws:` rule for their type. Some can hold codes, such as an
-    alarm's ([which, and how to keep them out](threat-model.md#residual-risks)).
+    so does one with a `ws:` rule for `subscribe_events` or `subscribe_trigger`; `install.sh` names both. Some can hold
+    codes, such as an alarm's ([which, and how to keep them out](threat-model.md#residual-risks)).
   - **To turn it off,** put `max_listeners: 0` under `gateway:`.
 
 **Going back to 0.10.0:** first take out `max_listeners`, `max_listen_seconds` and `max_listen_events`, if you used them.

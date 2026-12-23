@@ -24,9 +24,10 @@ targets: labgate.yaml's, by the names it gives them (by default their types: uni
          secrets.env can enable fewer
 body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgate-ssh)
 --jq:    filter the output with jq before printing (saves tokens)
---max:   truncate output to N chars (default 20000, 0 = no limit)
+--max:   truncate output to N chars (default 20000, 0 = no limit); the "…[truncated" line goes to stderr
 --:      ends the options: every word after it is a path, body or argument, even one starting with -
-exit:    0 done, 1 HTTP 400 or more or the device couldn't be reached, 2 usage, 3 refused (nothing sent)
+exit:    0 done, 1 HTTP 400 or more or the device couldn't be reached, 2 usage, 3 refused (nothing sent),
+         5 the call was made but --jq failed on its answer
 
 Credentials come from the secrets file labgate.yaml names (default ~/.config/labgate/secrets.env, KEY=value lines,
 chmod 600), every value the key itself. A key can instead come from a secrets manager: a NAME=<source>:<ref> line in
@@ -55,9 +56,10 @@ from labgate.targets import typemap
 # the user's ~/.jq through getpwuid), which is also its cwd
 # and its only -L, a time limit, an address-space limit and an output limit (its stdout and stderr go to unnamed
 # temporary files under RLIMIT_FSIZE, so labgate-api never holds more than that of jq's output); past any of them it's killed
-# and the answer says so.
+# and stderr says so. jq failing in any way is exit EXIT_JQ, never an answer on stdout: the call itself was made.
 JQ_WORDS = re.compile(r"\$(?:ENV|__loc__|__prog_args)\b"
                       r"|\b(?:import|include|modulemeta|get_search_list|env|input_filename)\b")
+EXIT_JQ = 5                          # jq's own code for a filter that failed on its input
 JQ_TIMEOUT = 10                      # seconds
 JQ_MEMORY = 128 * 1024 * 1024        # RLIMIT_AS, bytes
 JQ_OUTPUT = 32 * 1024 * 1024         # RLIMIT_FSIZE on its output files, bytes (SIGXFSZ past it)
@@ -82,8 +84,9 @@ def refuse_bad_jq(jq):
 
 
 def run_jq(jq, text):
-    """jq -c <filter> on text, sandboxed (JQ_WORDS' comment): its output, its error, or a line saying which limit
-    stopped it. Never raises for jq's sake; jq not installed reads as jq's own error would."""
+    """jq -c <filter> on text, sandboxed (JQ_WORDS' comment): (its output, None), or (what it printed before it
+    failed, why): jq's own error, or a line saying which limit stopped it (nothing printed then). Never raises for
+    jq's sake; jq not installed reads as jq's own error would."""
     exe = shutil.which("jq") or "/usr/bin/jq"
     def limits():
         resource.setrlimit(resource.RLIMIT_AS, (JQ_MEMORY, JQ_MEMORY))
@@ -97,30 +100,47 @@ def run_jq(jq, text):
                                env={"HOME": empty},
                                cwd=empty, timeout=JQ_TIMEOUT, preexec_fn=limits)
         except subprocess.TimeoutExpired:   # run() kills it first
-            return f"{gateway.PROG}: --jq stopped: past its {JQ_TIMEOUT} s time limit (killed); {narrow}"
+            return "", f"{gateway.PROG}: --jq stopped: past its {JQ_TIMEOUT} s time limit (killed); {narrow}"
         except OSError as e:
-            return f"{gateway.PROG}: --jq couldn't run jq ({type(e).__name__})"
+            return "", f"{gateway.PROG}: --jq couldn't run jq ({type(e).__name__})"
         if p.returncode == -signal.SIGXFSZ:
-            return (f"{gateway.PROG}: --jq stopped: its output passed {JQ_OUTPUT // (1024 * 1024)} MB (killed); "
-                    f"{narrow}")
+            return "", (f"{gateway.PROG}: --jq stopped: its output passed {JQ_OUTPUT // (1024 * 1024)} MB (killed); "
+                        f"{narrow}")
         out.seek(0); errf.seek(0)
         stdout = out.read(JQ_OUTPUT).decode(errors="replace")
         err = errf.read(JQ_OUTPUT).decode(errors="replace").strip()
-    if p.returncode < 0 or "out of memory" in err.lower() or "cannot allocate" in err.lower():
-        return (f"{gateway.PROG}: --jq stopped: past its {JQ_MEMORY // (1024 * 1024)} MB memory limit "
-                f"({'signal ' + str(-p.returncode) if p.returncode < 0 else 'out of memory'}); {narrow}")
-    return stdout.strip() or err
+    # past RLIMIT_AS jq says so, aborts, or crashes on the failed allocation; any other signal is something else
+    if p.returncode in (-signal.SIGABRT, -signal.SIGSEGV) or "out of memory" in err.lower() \
+            or "cannot allocate" in err.lower():
+        return "", (f"{gateway.PROG}: --jq stopped: past its {JQ_MEMORY // (1024 * 1024)} MB memory limit "
+                    f"({'signal ' + str(-p.returncode) if p.returncode < 0 else 'out of memory'}); {narrow}")
+    if p.returncode < 0:
+        return "", f"{gateway.PROG}: --jq stopped: jq was killed by signal {-p.returncode}"
+    if p.returncode:
+        return stdout.strip(), err or f"{gateway.PROG}: --jq failed: jq exit {p.returncode}"
+    return stdout.strip(), None
 
 
 def emit(status, out, jq, limit, raw):
     text = out if isinstance(out, str) else json.dumps(out, separators=(",", ":"))
+    failed = None
     if jq and not isinstance(out, str):
-        text = run_jq(jq, text)
-    if limit and len(text) > limit:
-        text = text[:limit] + f"\n…[truncated {len(text) - limit} chars; narrow with --jq]"
+        text, failed = run_jq(jq, text)
+    cut = len(text) - limit if limit and len(text) > limit else 0
+    if cut:   # stdout has only the device's text, cut; the marker goes to stderr
+        text = text[:limit]
     if not raw and status >= 400:
         print(f"HTTP {status}", file=sys.stderr)
-    print(text)
+    if text or not failed:
+        print(text, flush=bool(cut or failed))   # flushed first, so with 2>&1 the lines below follow the answer
+    if cut:
+        print(f"…[truncated {cut} chars; narrow with --jq, or --max 0 for all of it]", file=sys.stderr)
+    if failed:   # never as the answer, exit 0: a script would read it as data
+        print(failed, file=sys.stderr)
+        if status < 400:
+            print(f"{gateway.PROG}: only --jq failed: the answer had come (HTTP {status}), so don't repeat a write",
+                  file=sys.stderr)
+            return EXIT_JQ
     return 0 if status < 400 else 1
 
 

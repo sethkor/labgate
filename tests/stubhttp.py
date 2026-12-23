@@ -70,10 +70,11 @@ def _make_certs(d):
              "-days", "2", "-out", "server.pem", "-extfile", "ext.cnf", cwd=d)
 
 
-def _ws_frame(obj):
-    p = json.dumps(obj).encode()
+def _ws_frame(obj, op=0x1):
+    """One unmasked frame: obj as JSON, or bytes as they are (a control frame's)."""
+    p = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
     n = len(p)
-    hdr = bytes([0x81]) + (bytes([n]) if n < 126 else bytes([126]) + n.to_bytes(2, "big") if n < 65536
+    hdr = bytes([0x80 | op]) + (bytes([n]) if n < 126 else bytes([126]) + n.to_bytes(2, "big") if n < 65536
                            else bytes([127]) + n.to_bytes(8, "big"))
     return hdr + p
 
@@ -94,6 +95,7 @@ def _ws_read(f):
 class Stub:
     def __init__(self):
         self.requests, self.routes, self.ws_auth, self.ws_messages = [], [], [], []
+        self.ws_control, self.ws_pongs = None, []   # "ping" or "close": sent before the reply; each pong's payload
         self._ws_reply = None
         self._dir = None
         self._server = None
@@ -158,6 +160,15 @@ class Stub:
                 self.wfile.write(_ws_frame({"type": "auth_ok"})); self.wfile.flush()
                 msg = _ws_read(self.rfile)
                 stub.ws_messages.append(msg)
+                if stub.ws_control == "close":
+                    self.wfile.write(_ws_frame((1001).to_bytes(2, "big") + b"going away", 0x8)); self.wfile.flush()
+                    self.close_connection = True
+                    return
+                if stub.ws_control == "ping":
+                    self.wfile.write(_ws_frame(b"{hi", 0x9)); self.wfile.flush()
+                    b1, b2 = self.rfile.read(2)   # masked, under 126 bytes
+                    mask, p = self.rfile.read(4), self.rfile.read(b2 & 0x7F)
+                    stub.ws_pongs.append((b1 & 0x0F, bytes(c ^ mask[i % 4] for i, c in enumerate(p))))
                 self.wfile.write(_ws_frame(stub._ws_reply(msg))); self.wfile.flush()
                 self.close_connection = True
 

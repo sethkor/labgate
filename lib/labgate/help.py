@@ -23,12 +23,13 @@ FORMAT, VERSION = "labgate-help", 1
 # A path word as a client should send it: no space, and no leading - (a gateway older than can't take --)
 PATH_PATTERN = r"(?!-)\S{1,2000}"
 PATH_DESC = "relative to the API root; a leading / is added if missing; may carry a query string"
-GUARDS = ["no-percent", "no-webhook-segment"]   # policy.is_read's, on every target
+GUARDS = ["no-percent", "no-webhook-segment"]   # policy.is_read's (no-percent per rule with read_encoded)
 DOTDOT = "no-dotdot-or-double-slash"
 EXIT = {"0": "done, HTTP status below 400",
         "1": "HTTP 400 or more (stderr: HTTP <status>), or the device couldn't be reached",
         "2": "usage",
         "3": "refused by the gateway, nothing sent (journal event=refused)",
+        "5": "the call was made, but --jq failed on its answer (stderr says why): don't repeat a write",
         "255": "ssh itself failed, not the gateway"}
 OPTIONS = [{"name": "jq", "flag": "--jq", "type": "string", "description": "jq filter on the JSON before printing"},
            {"name": "max", "flag": "--max", "type": "integer", "minimum": 0, "default": gateway.DEFAULT_MAX,
@@ -90,7 +91,10 @@ def writes_doc(w, role):
 
 def default_access(t, role):
     """A device target's access: policy.is_read's rules (GET and HEAD anywhere, but a GET with one of get_denied's
-    segments; each read_posts regex, guarded against .. and //) and its writes."""
+    segments; each read_posts regex, guarded against .. and //) and its writes. A target with read_encoded
+    (Proxmox Backup Server's task paths): no-percent moves from path_guards onto each read rule and each allowlist
+    write rule (writes refuse any %), and each read_encoded regex is a GET and HEAD read rule without it, as is_read
+    decides."""
     if t.reads:   # its verbs are all it takes: every REST call to it is refused, so no read rule either
         return {"methods": METHODS, "path_guards": list(GUARDS), "reads": [], "writes": {"mode": "none"}}
     if t.get_denied:
@@ -103,7 +107,14 @@ def default_access(t, role):
         w = {"mode": "announced"}   # posted first (write_refusal lets it by), for every role
     else:
         w = writes_doc(t.writes, role)
-    return {"methods": METHODS, "path_guards": list(GUARDS), "reads": reads, "writes": w}
+    guards = list(GUARDS)
+    if t.read_encoded:
+        guards.remove("no-percent")
+        reads = [dict(r, guards=["no-percent"] + r.get("guards", [])) for r in reads]
+        reads += [{"methods": ["GET", "HEAD"], "path": p} for p in t.read_encoded]
+        if w["mode"] == "allowlist":
+            w = dict(w, allow=[dict(r, guards=["no-percent"] + r["guards"]) for r in w["allow"]])
+    return {"methods": METHODS, "path_guards": guards, "reads": reads, "writes": w}
 
 
 def call_verb(name, methods, description):
@@ -198,7 +209,7 @@ def text(doc):
     lines = [f"{gateway.PROG} on {doc['gateway']['name']} (labgate {doc['gateway']['labgate']}), role {doc['role']}: "
              + ("nothing is posted (notify: none): every call is in the journal only" if not policy.notifying() else
                 "every call is posted first" if doc["posts"] == "all" else
-                "writes are posted first, reads are journal only"), ""]
+                "writes are posted first, reads are in the journal only unless a plugin posts one"), ""]
     for t in doc["targets"]:
         a = t["access"]
         lines.append(f"{t['name']}: {t['title']} (writes: {a['writes']['mode']})")
@@ -252,7 +263,7 @@ def classify(names, target, method, path):
     if why:   # refused whatever is_read says (a GET with .. on access): not a read the gateway makes
         return {"effect": "write", "allowed": False, "why": why}
     admin = gateway.restricted() and role == "admin"
-    told = "posted to the alerts channel first" if policy.notifying() else "in the journal only (notify: none)"
+    told = "posted first" if policy.notifying() else "in the journal only (notify: none)"
     posted = ", " + told
     if policy.is_read(target, m, sent):
         return {"effect": "read", "allowed": True,

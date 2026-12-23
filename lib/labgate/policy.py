@@ -241,8 +241,8 @@ def is_read(target, method, path, msg=None):
     """True for calls on the read allowlist: GET/HEAD (any case) anywhere but a UDM GET of a dl/ download, hass POST
     /template, UniFi queries (POST …/stat/report/…, …/stat/ips/event, …/v2/…/system-log/all), hass WS read types (incl.
     config/*/list and supervisor/api with method get). Anything else, or anything odd (.., unknown WS type, other
-    methods), is a write. The generic rules are here; what differs per device is its Target's get_denied, read_posts and
-    ws_read."""
+    methods, a % outside read_encoded), is a write. The generic rules are here; what differs per device is its Target's
+    get_denied, read_posts, read_encoded and ws_read."""
     m = str(method).upper()
     t = TARGETS.get(target)   # an unknown name gets only the generic rules (never more reads)
     if t and t.reads and (str(method).lower() in t.methods or str(method).lower() in t.commands):
@@ -250,7 +250,9 @@ def is_read(target, method, path, msg=None):
     if m == "WS" and t and t.ws_read:
         return t.ws_read(msg)
     p = str(path).split("?", 1)[0]
-    if "%" in p:   # encoded characters can hide a webhook or traversal from the checks below: never a read
+    # encoded characters can hide a webhook or traversal from the checks below: never a read, but for a GET or HEAD
+    # whose whole path is one of its target's read_encoded (Proxmox Backup Server's task IDs)
+    if "%" in p and not (m in ("GET", "HEAD") and t and any(re.fullmatch(r, p) for r in t.read_encoded)):
         return False
     if "webhook" in (seg.lower() for seg in p.split("/")):   # a hass webhook can take GET and run an automation
         return False
@@ -328,7 +330,8 @@ def announce_admin(target, method="", path=""):
 # Exit codes: 0 done (HTTP status below 400),
 # 1 HTTP 400 or more, a device that couldn't be reached or a failed read, 2 usage (bad words, a body or WebSocket
 # message that isn't JSON, a key name that isn't one), 3 refused by the gateway, nothing sent (its journal
-# event=refused line; posted when it's a security refusal). A client tells a refusal from an HTTP error by the code.
+# event=refused line; posted when it's a security refusal), 5 the call was made but --jq failed on its
+# answer (cli.EXIT_JQ). A client tells a refusal from an HTTP error by the code.
 EXIT_USAGE, EXIT_REFUSED = 2, 3
 # The refusals that are usage (exit 2): labgate-ssh reads this set too (through the entry), with its own fallback
 USAGE_REASONS = frozenset({"usage", "bad-body", "bad-ws-message", "setkey-bad-name", "delkey-bad-name",
@@ -365,7 +368,8 @@ def refuse_disabled(name, env=None):
     """A known target this gateway doesn't enable (HL_TARGETS), or one whose key isn't in secrets.env yet
     (Target.needs): refused before anything is sent, journal only."""
     needs = TARGETS[name].needs
-    if needs and env is not None and needs not in env:
+    # the key is the reason only where the target would be on with it: elsewhere setkey wouldn't help
+    if needs and env is not None and needs not in env and name in enabled_targets({**env, needs: "set"}):
         refuse("target-disabled", f"{gateway.PROG}: {name} isn't set up on this gateway: no {needs} in secrets.env "
                                   f"(an admin: {gateway.hint('admin_ssh')} setkey {needs})", name)
     where = f"{gateway.TARGETS_KEY} in secrets.env" + (

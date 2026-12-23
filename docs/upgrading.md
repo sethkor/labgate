@@ -23,7 +23,8 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   - It can see what changes in Home Assistant, rings and detections in Protect, and Access's notifications. These are
     reads, so they need no `writes:` line and are only in the log.
   - Home Assistant's other events and its triggers count as writes. A target with `writes: open` now allows them, and
-    `install.sh` names it; so does a `ws:` rule for their type. Some hold private data, such as an alarm's code.
+    `install.sh` names it; so does a `ws:` rule for their type. Some can hold codes, such as an
+    alarm's ([which, and how to keep them out](threat-model.md#residual-risks)).
   - **To turn it off,** put `max_listeners: 0` under `gateway:`.
 
 **Going back to 0.10.0:** first take out `max_listeners`, `max_listen_seconds` and `max_listen_events`, if you used them.

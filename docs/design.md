@@ -208,8 +208,9 @@ What the JSON object can have:
   `state_changed`, `shopping_list_updated`, and those that say its own setup changed, such as `entity_registry_updated`
   (`READ_EVENTS` in `lib/labgate/targets/home_assistant.py`).
 - **Why the rest are writes:** a trigger can register a webhook or subscribe to a message queue, `call_service` events
-  hold what was sent to a service, such as an alarm's code, and a custom event can hold anything. A `ws:` rule can
-  allow either type of message, by its `type`. The MCP server offers a tool for them only if the target has a REST rule too.
+  hold what was sent to a service, such as an alarm's code, and a custom event can hold anything. `writes: open`
+  allows them all ([what an agent could pick up](threat-model.md#residual-risks)), and a `ws:` rule allows either type
+  of message, by its `type`. The MCP server offers a tool for them only if the target has a REST rule too.
 - **Two calls can listen at once.** One more is refused (`listen-busy`) until one ends. A listener stops as soon as its
   SSH client has gone. `gateway.max_listeners` in `labgate.yaml` changes the number, and **`max_listeners: 0` turns
   listening off**, for your admin key too.

@@ -523,6 +523,8 @@ None by default. This lets the agent turn on one light and nothing else:
 ```
 
 Be careful with `open` here: with this token it would let the agent control every device in your home, locks included.
+It would also let the agent listen to events that can hold codes, such as your alarm's
+([which ones](threat-model.md#residual-risks)).
 Allowed and refused writes are posted to Slack [as above](#before-you-start). The post names the call
 (`/services/light/turn_on`), not the entity.
 

@@ -4,7 +4,8 @@
 # audit line; no downloads: line is open, a read-only target staying read-only; none refuses it before anything is sent,
 # for the admin role too; rules (path, match, query, roles); a download that counts as a write needs writes: as well; the
 # size cap, with and without a Content-Length; an answer cut short; the device's error never on stdout; without --binary
-# a clear error; --binary where it means nothing; help --json, help and classify; bad config lines; every downloads: example in the docs.
+# a clear error; --binary where it means nothing; help --json, help and classify; bad config lines;
+# every downloads: example in the docs.
 # No network beyond 127.0.0.1. Needs python3-yaml and openssl. Run: tests/test-labgate-downloads.sh
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1

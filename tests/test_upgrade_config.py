@@ -169,7 +169,7 @@ class Steps(Case):
     def test_files_are_told_from_0_11(self):
         said = "your agent can now fetch files, such as camera pictures (`downloads: none` on a target turns it off): "
         set_ = "".join(f"  {name}:\n    type: proxmox-ve\n    url: https://pve.home.arpa:8006\n    downloads: {line}\n"
-                       for name, line in (("a", "open"), ("b", "none"), ("c", "{rules: [GET /x]}")))
+                       for name, line in (("pve-a", "open"), ("pve-b", "none"), ("pve-c", "{rules: [GET /x]}")))
         for text, old, new, names in ((HASS + set_, "0.10.0", "0.11.0", "home-assistant"),
                                       (self.BOTH, "0.10.0", "0.11.0", "door, proxmox-ve, home-assistant"),
                                       ("targets:\n" + set_, "0.10.0", "0.11.0", None),

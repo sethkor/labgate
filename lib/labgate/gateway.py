@@ -76,7 +76,8 @@ VERBS = frozenset({"check", "git", "setkey", "delkey", "actions", "init", "allow
 # box's MAILBOX_<BOX>_PASSWORD): no device target's key slot may be one, or labgate-api would send that secret to
 # the device. A name ending in _ is a prefix. Kept in step by hand until the plugins declare their keys.
 PLUGIN_SECRET_KEYS = ("GITHUB_TOKEN", "MAIL_", "MAILBOX_")
-PLUGIN_DIR = os.path.join(INSTALL, "lib", "plugins")
+# Beside the labgate package, whatever the directory they share is called (lib/ as installed)
+PLUGIN_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "plugins")
 
 
 def _plugin_names():

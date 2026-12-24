@@ -41,6 +41,7 @@ ROUTINE_KINDS = {"write", "admin"}
 
 SECURITY_REFUSALS = {"setkey-not-admin", "delkey-not-admin", "setkey-reserved", "delkey-reserved",
                      "slack-flush-restricted",   # posted; a plugin's role adds its own
+                     "actions-role",   # --actions under another role: the timer's, as the caller role
                      "secret-unavailable",   # a credential its secret source didn't give
                      "fetch-secrets-restricted",   # labgate-api --fetch-secrets from a client: the boot fetch's
                      "import-keys-restricted",   # labgate-api --import-keys from a client: the deploy's, as root
@@ -206,7 +207,7 @@ def _group_summary(kind, n, late=False, items=()):
     text = (f"{GROUP_ICONS[kind]} {gateway.GW}: {n} more {kind} event(s) in {GROUP_WINDOW // 60} min"
             f"{' (summary late)' if late else ''}: {gateway.GW}'s journal has each one "
             f"(`{gateway.hint('log')}`"
-            + (f"; the timer's: `{gateway.hint('log_unit', unit='labgate-actions.service')}`" if kind in TIMER_KINDS
+            + (f"; the timer's: `{gateway.hint('log_unit', unit=gateway.CFG.units['actions'])}`" if kind in TIMER_KINDS
                else "") + ")")
     if not items:
         return text

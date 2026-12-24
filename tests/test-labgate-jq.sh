@@ -57,6 +57,17 @@ with stubhttp.Stub() as p:
     rc, out, err, _ = gw.run("pve", "GET", "/version", "--jq", ".version, .version.a", stub=p)
     check("... after a first output: that on stdout, still exit 5", rc == 5 and out.strip() == '"9.1"'
           and "jq: error" in err, (rc, out, err))
+    long = "[range(5000)] | debug | .x"   # debug writes the whole value to stderr before .x fails
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--jq", long, "--max", "2000", stub=p)
+    check("... a long error is cut at --max, saying so, jq's own error at its end kept, still exit 5",
+          rc == 5 and out == "" and len(err) < 2400 and "characters left out; --max 0 for all of it" in err
+          and "jq: error" in err and "the answer had come" in err, (rc, len(err), err[:120] + err[-150:]))
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--jq", long, "--max", "10", stub=p)
+    check("... never under 1,000 characters", rc == 5 and 1000 < len(err) < 1400 and "jq: error" in err, (rc, len(err)))
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--jq", long, "--max", "0", stub=p)
+    check("... whole with --max 0", rc == 5 and len(err) > 20000 and "left out" not in err, (rc, len(err)))
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--jq", ".version.a", "--max", "10", stub=p)
+    check("... a short one is never cut", rc == 5 and "jq: error" in err and "left out" not in err, (rc, err))
     rc, out, err, _ = gw.run("pve", "GET", "/nope", "--jq", ".error.a", stub=p)
     check("... on an HTTP error: exit 1, as without --jq", rc == 1 and "jq: error" in err
           and "the answer had come" not in err, (rc, out, err))

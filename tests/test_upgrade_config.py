@@ -172,12 +172,22 @@ class Steps(Case):
                 self.assertEqual((rc, out, err), (0, text, want))
 
     def test_notifications_are_told_from_0_11(self):
+        def rule(roles):
+            return HASS + f"    writes: {{ws: [{{type: persistent_notification/get, roles: [{roles}]}}]}}\n"
+        ops = "gateway: {caller_role: ops}\n"
         said = ("note: your agent can now list Home Assistant's notifications, which can hold codes, such as HomeKit's "
                 "for pairing: home-assistant (docs/upgrading.md)\n")
         for text, old, new, told in ((HASS, "0.10.0", "0.11.0", True), (HASS, "0.11.0", "0.12.0", False),
                                      (HASS + "    writes: open\n", "0.10.0", "0.11.0", False),   # it could already
                                      (HASS + "    writes: {ws: [persistent_notification/get]}\n", "0.10.0", "0.11.0", False),
                                      (HASS + "    writes: {ws: [call_service]}\n", "0.10.0", "0.11.0", True),
+                                     (rule("other"), "0.10.0", "0.11.0", True),   # not the caller role's
+                                     (rule("agent"), "0.10.0", "0.11.0", False),
+                                     (rule("other, agent"), "0.10.0", "0.11.0", False),
+                                     (ops + rule("agent"), "0.10.0", "0.11.0", True),
+                                     (ops + rule("ops"), "0.10.0", "0.11.0", False),
+                                     (ops + HASS + "    writes: {ws: [persistent_notification/get]}\n",
+                                      "0.10.0", "0.11.0", False),
                                      (ACCESS, "0.10.0", "0.11.0", False)):
             with self.subTest(text=text, old=old):
                 rc, out, err = self.run_on(text, old, new)

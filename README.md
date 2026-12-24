@@ -144,7 +144,7 @@ These are the names, and you can list several: `writes: [lights, media-players]`
 | Device | Name | What it allows |
 |---|---|---|
 | Home Assistant | `lights` | Any light: on, off, brightness, colour, effects |
-| Home Assistant | `media-players` | Any speaker or TV: power, volume, play, pause, skip, and its source, which on some (Sonos) can be a saved favourite. Not playing anything else you name |
+| Home Assistant | `media-players` | Any speaker or TV: power, volume, playback controls (play, pause, stop, skip, seek, shuffle, repeat), sound mode, and its source, which on some (Sonos) can be a saved favourite. Not playing anything else you name |
 | Home Assistant | `switches` | Any switch, on or off. **A switch can be wired to anything**, such as a garage door, a siren or a server's plug |
 | Home Assistant | `scenes` | Any scene. **A scene can unlock a lock or turn an alarm off**, if one of yours is set up to |
 | UniFi Network | `restart-devices` | Restart any UniFi device, the router included. For just one, see the next example |

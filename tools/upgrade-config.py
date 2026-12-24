@@ -106,9 +106,9 @@ def ignored_before_0_7(root, lines):
     return out
 
 
-def open_sends_files(targets):
+def open_sends_files(cfg):
     """0.8.0, tell. writes: open allows any write, and from 0.8.0 a write can send a file."""
-    names = [name for name, t in targets.items() if t.writes == "open"]
+    names = [name for name, t in cfg.targets.items() if t.writes == "open"]
     return [f"`writes: open` now also allows sending files: {', '.join(names)}"] if names else []
 
 
@@ -120,9 +120,10 @@ def allows_dl(rule):
         for seg, w in zip(rule.segs, want, strict=False))
 
 
-def files_are_returned(targets):
+def files_are_returned(cfg):
     """0.11.0, tell. A target without a downloads: line returned no files; now it's as with open."""
-    on = {name: t for name, t in targets.items() if t.url and t.downloads is None}   # without a url it's switched off
+    # without a url it's switched off
+    on = {name: t for name, t in cfg.targets.items() if t.url and t.downloads is None}
     said = "your agent can now fetch files, such as camera pictures (`downloads: none` on a target turns it off): "
     out = [said + ", ".join(on)] if on else []
     backups = [name for name, t in on.items() if t.type == "unifi-network" and t.writes == "open"]
@@ -143,25 +144,25 @@ def raw_targets(targets):
             if t.writes not in (None, "open") and any(r.files == RAW for r in t.writes.rules)]
 
 
-def raw_refuses_parameters(targets):
+def raw_refuses_parameters(cfg):
     """0.9.0, tell. A files: raw rule refuses the content types a device reads parameters from."""
-    names = raw_targets(targets)
+    names = raw_targets(cfg.targets)
     return [f"rules with `files: raw` now refuse JSON and form content types: {', '.join(names)}"] if names else []
 
 
-def raw_refuses_older_json(targets):
+def raw_refuses_older_json(cfg):
     """0.10.0, tell. The older names of JSON's content types too."""
-    names = raw_targets(targets)
+    names = raw_targets(cfg.targets)
     said = "rules with `files: raw` now also refuse x-json and ndjson content types: "
     return [said + ", ".join(names)] if names else []
 
 
-def listening_is_on(targets):
+def listening_is_on(cfg):
     """0.11.0, tell. New: an agent can listen to these devices' events, unless gateway.max_listeners is 0. Home
     Assistant's sensitive ones are writes, which writes: open allows, or a ws: rule for a subscription."""
-    names = [name for name, t in targets.items() if t.type in ("home-assistant", "unifi-access", "unifi-protect")]
+    names = [name for name, t in cfg.targets.items() if t.type in ("home-assistant", "unifi-access", "unifi-protect")]
     said = "your agent can now listen to events as they happen (`max_listeners: 0` turns it off): "
-    hass = {name: targets[name].writes for name in names if targets[name].type == "home-assistant"}
+    hass = {name: cfg.targets[name].writes for name in names if cfg.targets[name].type == "home-assistant"}
     opened = [name for name, w in hass.items() if w == "open"]
     ruled = [name for name, w in hass.items() if w not in (None, "open")
              and any(r.type in ("subscribe_events", "subscribe_trigger") for r in w.ws)]
@@ -172,18 +173,21 @@ def listening_is_on(targets):
          "too: " + ", ".join(ruled)] if ruled else [])
 
 
-def notifications_are_reads(targets):
+def notifications_are_reads(cfg):
     """0.11.0, tell. Listing Home Assistant's notifications was a write; now it's a read. Not said where writes: allowed
-    it already: open or a ws: rule, as no version before 0.11.0 had a preset."""
+    the caller role it already: open or a ws: rule, as no version before 0.11.0 had a preset. A rule without roles: is
+    for the caller role (r.roles is still None here: the target's module fills it in)."""
     def allowed(w):
-        return w == "open" or w is not None and any(r.type == "persistent_notification/get" and not r.values for r in w.ws)
-    names = [name for name, t in targets.items() if t.type == "home-assistant" and t.url and not allowed(t.writes)]
+        return w == "open" or w is not None and any(
+            r.type == "persistent_notification/get" and not r.values and (r.roles is None or cfg.caller_role in r.roles)
+            for r in w.ws)
+    names = [name for name, t in cfg.targets.items() if t.type == "home-assistant" and t.url and not allowed(t.writes)]
     said = "your agent can now list Home Assistant's notifications, which can hold codes, such as HomeKit's for pairing: "
     return [said + ", ".join(names)] if names else []
 
 
 # (version, kind, function), oldest first. convert: f(root node, lines) -> [(first line, last line, what it is)] to
-# comment out, or ByHandError where a line holds something else too. tell: f({name: config.Target}) -> [what to say].
+# comment out, or ByHandError where a line holds something else too. tell: f(config.Config) -> [what to say].
 STEPS = (
     ("0.7.0", "convert", ignored_before_0_7),
     ("0.8.0", "tell", open_sends_files),
@@ -233,9 +237,9 @@ def upgrade(text, path, old, new, given=False):
         else:
             text, found = comment_out(text, path, ver, step)
             said += [f"commented out, {f}" for f in found]
-    targets = config.parse(text, path, later=True).targets   # the new version's own loader
+    cfg = config.parse(text, path, later=True)   # the new version's own loader
     for _, _, step in (s for s in due if s[1] == "tell"):   # a target a convert step made read-only isn't named
-        said += [f"note: {s} (docs/upgrading.md)" for s in step(targets)]
+        said += [f"note: {s} (docs/upgrading.md)" for s in step(cfg)]
     return text, said
 
 

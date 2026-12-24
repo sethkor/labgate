@@ -38,10 +38,21 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   there is one. Before, it asked for `--uid`, which still works.
 - **If a script reads errors:** a failed `--jq`'s error is now cut at `--max` (20,000 characters unless you set it, and never
   under 1,000). `--max 0` gives all of it. A secrets file that can't be opened gives one plain line.
+- **If you wrote a plugin:** it works as it is, and can now add a command, `--help` lines and more
+  ([extending](extending.md#a-command-that-isnt-a-call-to-a-device)).
+- **If your plugin has its own secret** (a copy of the TrueNAS example too), add a `SECRET_KEYS` line to it, so
+  `labgate.yaml` can't give that secret to another device by mistake
+  ([how](extending.md#keep-the-plugins-secret-its-own)). A plugin that already uses that name for something else is left
+  out until you rename it.
+- A target may now be called `git`.
 
 **Going back to 0.10.0:** first take out `max_listeners`, `max_listen_seconds`, `max_listen_events`, `refs_file`,
 `run_dir`, `units` and `wait_for`, if you used them. An older version refuses every call when it finds a line it doesn't
 know.
+
+Also first take out any plugin that uses the new calls (`api.command`, `api.usage`,
+`api.timer_posts`, `api.secret_key`), which 0.10.0 leaves out, and rename a target called `git`, with which 0.10.0 refuses
+every call. A plugin with only a `SECRET_KEYS` line still loads there, but the line does nothing.
 
 ## From 0.9.0 to 0.10.0
 

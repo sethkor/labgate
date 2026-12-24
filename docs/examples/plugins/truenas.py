@@ -14,6 +14,7 @@ from labgate.targets import Target
 PLUGIN_API = 1            # the plugin contract this file was written for (labgate.PLUGIN_API)
 NAME = "truenas"          # the target's name, and the plugins.<name> section of labgate.yaml (the file's name)
 KEY = "TRUENAS_API_KEY"   # its API key in secrets.env
+SECRET_KEYS = ("TRUENAS_API_KEY",)   # no device in labgate.yaml may be given it as its key (a plain list: KEY won't do)
 
 # The only paths the agent may read (GET or HEAD). Many TrueNAS GETs answer with secrets (SSH host keys,
 # certificates' private keys, cloud and mail passwords), so reads are an allowlist: add a path only once you've seen

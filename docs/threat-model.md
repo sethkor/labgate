@@ -114,7 +114,7 @@ command the agent can, including `ssh` with the agent key.
 
 | Can | Can't |
 |---|---|
-| Make any read on an enabled target, quietly (it shows in the journal only), including data the device holds that is itself secret: Wi-Fi passphrases in a network controller's settings, passwords in a VM's cloud-init, Home Assistant configuration, the addresses of a camera's live video. Where `downloads:` allows them, pictures and files too | Read a device credential, the secrets file, the webhook or the journal |
+| Make any read on an enabled target, quietly (it shows in the journal only), including data the device holds that is itself secret: Wi-Fi passphrases in a network controller's settings, passwords in a VM's cloud-init, Home Assistant configuration, the addresses of a camera's live video. Pictures and files too, unless `downloads:` limits them | Read a device credential, the secrets file, the webhook or the journal |
 | Make the writes each target's `writes:` allows. With the Slack notifier, each is posted before it is sent (but see bursts, the next row) | Make a write `writes:` doesn't allow: it is refused before anything is sent, and the refusal posts |
 | Make a short burst of writes: at most `gateway.max_writes_per_window` (default 30) from its key's role and address in 5 minutes from the first. The first write of each 5-minute window posts at once; the rest go through and are listed in one summary posted when the window ends, each distinct `who: target method path` (up to 20; any more are counted). The window is shared by every caller, so a harmless write just before (anyone's) takes the one immediate post | Get a shell, a port forward or an agent forward (`@file` bodies are refused, and a `--jq` filter can't load a module, read a file or see the environment) |
 | | Make more writes than its budget: past it a write is refused `write-budget` before anything is sent (posted to the alerts channel, exit 3) until 5 minutes after its first write |
@@ -300,16 +300,22 @@ credentials. The second is up to the agent platform, not the gateway.
   It could then use a code, to disarm the alarm for example. These listens count as writes, so with Slack each one is
   posted. It can't see what was sent before it listened. To keep them out, use `writes:` rules instead of `open`, and
   don't add a `ws:` rule for `subscribe_events` or `subscribe_trigger`.
-- **`downloads:` hands over files, and nobody is told.** It's off unless you set it. What it allows goes to whoever
-  holds the agent's key, or controls the agent, and a download that counts as a read is in the journal only (its path,
-  size and type), never posted. Think about what the files hold:
+- **An agent can fetch files, and nobody is told.** This is on unless a target's `downloads:` line limits it or says
+  `none`. A read-only target hands over any file its device key can read. The file goes to whoever holds the agent's
+  key, or controls the agent, and a download that counts as a read is in the journal only (its path, size and type),
+  never posted. Think about what the files hold:
   - **Camera pictures show people's homes**, and who is there.
-  - **Files from a guest's backup can hold anything the guest had**, passwords and keys included.
-  - **A UniFi Network backup file holds the console's secrets.** It needs a `writes:` rule as well, but with both lines
-    set to `open` nothing stops it.
-  - **A UniFi Access visitor's QR code opens doors.** It's a working credential, not a picture of one.
+  - **Files from a guest's backup can hold anything the guest had**, passwords and keys included. The read-only roles in
+    [devices.md](devices.md) don't let the agent read them; a role that can read backups does.
+  - **A Home Assistant backup holds its secrets.** Only an administrator's token can fetch one, so give labgate a user
+    that isn't one.
+  - **A UniFi Network backup file holds the console's secrets.** It counts as a write, so a read-only target never
+    returns it, but `writes: open` is enough on its own.
+  - **A UniFi Access visitor's QR code opens doors.** It's a working credential, not a picture of one. The token needs
+    `view:credential` for it: leave that scope off unless you need it.
 
-  Prefer rules that name one camera or one path to `downloads: open`. The file then goes to the agent's machine and,
+  **The device key is the first limit**, so give it only what the agent needs. Where that isn't narrow enough, use
+  `downloads:` rules that name one camera or one path, or `downloads: none`. The file goes to the agent's machine and,
   if the agent looks at it, to its model provider.
 - **An upload's content isn't checked.** A `files:` rule decides where a file may go, under which field and, with
   `values:`, which name. What's in it is up to whoever controls the agent: an ISO image a guest later boots, for

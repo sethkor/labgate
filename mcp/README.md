@@ -34,15 +34,15 @@ flowchart LR
   the second. A target your role may not write to (the default, until its `writes:` in `labgate.yaml` allows some) has
   no `_write` tool. Unsure which a call is? `<gw>_classify` asks the gateway, which runs its own check and sends
   nothing.
-- **Files have tools of their own**, only for a target whose `labgate.yaml` entry has a [`downloads:`
-  line](../docs/design.md#downloads-which-files-may-be-returned): `<gw>_<target>_fetch` for calls that are reads, and
+- **Files have tools of their own**, unless the target's `labgate.yaml` entry [turns them off (`downloads:
+  none`)](../docs/design.md#downloads-which-files-may-be-returned): `<gw>_<target>_fetch` for calls that are reads, and
   `<gw>_<target>_fetch_write` for the rest, where there can be any. A JPEG, PNG, GIF or WebP picture up to 3.75 MB comes
   back as a picture the agent can see, and isn't kept. **Any other file is saved on your machine**, readable by you
   only, and the agent gets its path. It goes in a new private directory in the system's temporary one, or in
   `--download-dir`, under a name the adapter makes. Nothing deletes it for you there and then, so delete a backup or
-  anything else private once you're done. A download that fails part-way leaves no file. A
-  big one can take up to an hour, and until it ends, changes to that device wait their turn. While a `_fetch_write`
-  runs, other changes on the same gateway wait too.
+  anything else private once you're done. A download that fails part-way leaves no file. A big one can take up to an
+  hour, and until it ends, changes to that device wait their turn. While a `_fetch_write` runs, other changes on the
+  same gateway wait too.
 - **It can't send files.** An upload tool would let the model name any file on your machine. Where `writes:` allows an
   upload, the agent can use [SSH](../docs/design.md#uploads-sending-a-file).
 - **No credentials, no HTTP, no shell.** It holds nothing but the host alias. ssh gets an argv list; the call's words

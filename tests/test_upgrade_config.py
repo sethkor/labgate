@@ -166,7 +166,9 @@ class Steps(Case):
                                      (self.BOTH, "0.11.0", "0.12.0", ""),
                                      (pve, "0.10.0", "0.11.0", "")):
             with self.subTest(old=old, new=new):
-                self.assertEqual(self.run_on(text, old, new), (0, text, want))
+                rc, out, err = self.run_on(text, old, new)
+                err = "".join(l for l in err.splitlines(True) if "now fetch files" not in l)   # that step's own test
+                self.assertEqual((rc, out, err), (0, text, want))
 
     def test_nothing_open_says_nothing(self):
         _, out, err = self.converted(HASS, "0.7.0", "0.8.0")
@@ -184,6 +186,32 @@ class Steps(Case):
         self.assertEqual((rc, out), (0, ""))
         self.assertIn("could now unlock doors", err)
         self.assertIn(self.FILES + "unifi-access (", err)
+
+    def test_files_are_told_from_0_11(self):
+        said = "your agent can now fetch files, such as camera pictures (`downloads: none` on a target turns it off): "
+        set_ = "".join(f"  {name}:\n    type: proxmox-ve\n    url: https://pve.home.arpa:8006\n    downloads: {line}\n"
+                       for name, line in (("pve-a", "open"), ("pve-b", "none"), ("pve-c", "{rules: [GET /x]}")))
+        for text, old, new, names in ((HASS + set_, "0.10.0", "0.11.0", "home-assistant"),
+                                      (self.BOTH, "0.10.0", "0.11.0", "door, proxmox-ve, home-assistant"),
+                                      ("targets:\n" + set_, "0.10.0", "0.11.0", None),
+                                      (HASS, "0.10.0", "0.10.1", None), (HASS, "0.11.0", "0.12.0", None)):
+            with self.subTest(old=old, new=new, names=names):
+                rc, out, err = self.run_on(text, old, new)
+                self.assertEqual((rc, out), (0, text), err)
+                if names:
+                    self.assertIn(f"note: {said}{names} (docs/upgrading.md)\n", err)
+                else:
+                    self.assertNotIn(said, err)
+
+    def test_files_from_0_11_name_open_writes_and_skip_a_target_that_is_off(self):
+        text = ("targets:\n  unifi-network:\n    url: https://unifi.home.arpa\n    writes: open\n"
+                "  net-b:\n    type: unifi-network\n    url: https://unifi.home.arpa\n"
+                "  net-c:\n    type: unifi-network\n    url: https://unifi.home.arpa\n    writes: open\n    downloads: none\n"
+                "  home-assistant:\n    writes: open\n")
+        rc, out, err = self.run_on(text, "0.10.0", "0.11.0")
+        self.assertEqual((rc, out), (0, text), err)
+        self.assertIn("turns it off): unifi-network, net-b (docs/upgrading.md)\n", err)
+        self.assertIn("the console's backup file, which holds its secrets: unifi-network (docs/upgrading.md)\n", err)
 
     def test_bad_versions_are_usage(self):
         for old in ("0.6", "x", "0.6.0-rc1", ""):

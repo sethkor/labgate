@@ -55,7 +55,8 @@ things decide what works for you:
 - **Your `writes:` lines** in `labgate.yaml`: which changes the agent may make. Without them it can only look.
 - **`files:` in those lines:** which files it may send, such as an ISO image for Proxmox VE
   ([how](docs/design.md#uploads-sending-a-file)). A rule without it never allows one.
-- **Your `downloads:` lines** there: which pictures and other files the agent may fetch. Without them, none.
+- **Your `downloads:` lines** there: which pictures and other files the agent may fetch. Without them, any the device's
+  key can read. `downloads: none` turns that off.
 - **The key you gave labgate:** a device refuses what its key has no permission for.
 - **The kind of call:** a few kinds aren't built yet ([below](#what-it-cant-do-yet)).
 
@@ -106,9 +107,9 @@ it](#example-draft-the-rules-from-what-your-agent-did)) and a key with the permi
 - Proxmox VE: *"Restart the test container."*
 - Proxmox Backup Server: *"Start a verify job on the main datastore."*
 
-**These fetch a picture or a file,** so each needs a `downloads:` line that allows it ([how to write
-one](docs/design.md#downloads-which-files-may-be-returned), and [what to think about
-first](docs/threat-model.md#residual-risks)) and a key with the permission:
+**These fetch a picture or a file,** and need only a key with the permission ([how to limit it or turn it
+off](docs/design.md#downloads-which-files-may-be-returned), and [what to think about
+first](docs/threat-model.md#residual-risks)):
 
 - UniFi Protect: *"Show me the driveway camera."* ([how](docs/devices.md#8-pictures-from-a-camera))
 - Home Assistant: *"Is there a parcel at the front door? Look at the camera."*
@@ -472,8 +473,9 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
-**From 0.10.0 to 0.11.0:** nothing to change, but your agent can now listen to events from Home Assistant, UniFi Protect
-and UniFi Access as they happen ([details, and how to turn it off](docs/upgrading.md#from-0100-to-0110)).
+**From 0.10.0 to 0.11.0:** nothing to change, but your agent can now do two new things: fetch pictures and files, such as
+a camera's, and listen to events from Home Assistant, UniFi Protect and UniFi Access as they happen ([details, and how to
+turn them off](docs/upgrading.md#from-0100-to-0110)).
 
 **From 0.9.0 to 0.10.0:** nothing to change, unless your agent uploads JSON under a rule with `files: raw`: a few more
 JSON content types are refused ([details](docs/upgrading.md#from-090-to-0100)).

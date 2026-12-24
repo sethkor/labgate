@@ -112,6 +112,18 @@ def open_sends_files(targets):
     return [f"`writes: open` now also allows sending files: {', '.join(names)}"] if names else []
 
 
+def files_are_returned(targets):
+    """0.11.0, tell. A target without a downloads: line returned no files; now it's as with open."""
+    on = {name: t for name, t in targets.items() if t.url and t.downloads is None}   # without a url it's switched off
+    said = "your agent can now fetch files, such as camera pictures (`downloads: none` on a target turns it off): "
+    out = [said + ", ".join(on)] if on else []
+    backups = [name for name, t in on.items() if t.type == "unifi-network" and t.writes == "open"]
+    if backups:
+        out.append("`writes: open` now also allows fetching the console's backup file, which holds its secrets: "
+                   + ", ".join(backups))
+    return out
+
+
 def raw_targets(targets):
     """The targets with a files: raw rule."""
     return [name for name, t in targets.items()
@@ -155,6 +167,7 @@ STEPS = (
     ("0.9.0", "tell", raw_refuses_parameters),
     ("0.10.0", "tell", raw_refuses_older_json),
     ("0.11.0", "tell", listening_is_on),
+    ("0.11.0", "tell", files_are_returned),
 )
 
 

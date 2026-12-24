@@ -193,8 +193,9 @@ class Target:
     """One targets.<name> entry: type, url (a string, or a list for a type that takes one; None: the target is off),
     site (unifi-network), cert_sha256 (unifi-access: its certificate's pin, lower-case hex; None when unset, and then
     every connection to it is refused), writes (None: read-only, the default; "open": any write; else a writes.Spec,
-    its presets looked up when the target's module makes it: labgate.writes.resolve), downloads (None: no file may be
-    downloaded, the default; "open": any; else a writes.Spec whose rules are DownloadRules), keys ({slot: secrets.env key},
+    its presets looked up when the target's module makes it: labgate.writes.resolve), downloads (None: no line, so
+    any file may be downloaded, as with "open"; "none": no file; else a writes.Spec whose rules are DownloadRules),
+    keys ({slot: secrets.env key},
     the overrides only: key() works out the rest), line (for messages)."""
 
     def __init__(self, name, line):
@@ -780,12 +781,13 @@ def _writes(path, node, where, ws):
 
 
 def _downloads(path, node, where):
-    """targets.<name>.downloads: "open", or a writes.Spec of DownloadRules (rules:); no line at all is None (off). The
-    roles are checked when the target is made, as writes:'s are."""
-    if isinstance(node, yaml.ScalarNode) and node.value == "open":
-        return "open"
+    """targets.<name>.downloads: "open", "none" (off), or a writes.Spec of DownloadRules (rules:); no line at all is
+    None (open too). A line that's empty or anything else is an error, never taken for open. The roles are checked when
+    the target is made, as writes:'s are."""
+    if isinstance(node, yaml.ScalarNode) and node.value in ("open", "none"):
+        return node.value
     if not isinstance(node, yaml.MappingNode):
-        raise _err(path, node, f"{where}: open, or rules: lines (no downloads: line allows no download)")
+        raise _err(path, node, f"{where}: open, none (no files), or rules: lines (no downloads: line is open)")
     entries = _mapping(path, node, where)
     _check_keys(path, entries, {"rules"}, where)
     spec = writes.Spec(line=node.start_mark.line + 1)

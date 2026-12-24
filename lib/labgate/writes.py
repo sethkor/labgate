@@ -23,8 +23,8 @@ note}. Reads never come here (policy.is_read decides them); admin isn't limited 
   rule never allows one by accident. What's in a file isn't checked.
 - roles: the roles a rule allows (absent: the gateway's caller role).
 
-downloads: (which files --binary may return) is here too: absent, open, or rules: of the same shape, without body: and
-values: (DownloadRule, Downloads).
+downloads: (which files --binary may return) is here too: absent or open, none, or rules: of the same shape, without
+body: and values: (DownloadRule, Downloads).
 
 Stdlib only, nothing from labgate: config.py parses with it, the target modules resolve with it. Every import at the
 top (install.sh swaps lib/ under running calls).
@@ -475,8 +475,8 @@ class Writes:
 
 
 class Downloads:
-    """A target's resolved downloads: open (any file), rules, or neither (off: no downloads: line, or one that lists no
-    rule), when nobody can download, role admin included."""
+    """A target's resolved downloads: open (any file: no downloads: line, or open), rules, or neither (off: downloads:
+    none, or one that lists no rule), when nobody can download, role admin included."""
 
     def __init__(self, open=False, rules=()):
         self.open, self.rules = open, tuple(rules)
@@ -485,7 +485,8 @@ class Downloads:
     def refusal(self, method, path, role):
         """None when a call may return a file, else why not (one short clause; the caller names the call)."""
         if self.off:
-            return "downloads are off (no downloads: line, or one that lists nothing)"
+            return ("downloads are off here: its downloads: line is none or lists no rule. Take the line out to allow "
+                    "files")
         if self.open:
             return None
         path, _, query = path.partition("?")
@@ -496,7 +497,8 @@ class Downloads:
             return "no . or .. in a download's path"
         names = _query_names(query)
         why = [r.download_refusal(method, segs, names, role) for r in self.rules]
-        return None if None in why else next((w for w in why if w != "no rule"), "no rule in downloads: allows it")
+        return None if None in why else next((w for w in why if w != "no rule"), (
+            "no rule in downloads: allows it (add one, or take the downloads: line out to allow any file)"))
 
 
 EMPTY = "writes: allows nothing here (its presets and rules come to no rule), so the target is read-only"
@@ -522,11 +524,12 @@ def _fill_roles(rules, roles, caller_role, where, setting):
 
 
 def resolve_downloads(downloads, roles, caller_role, where="downloads"):
-    """A target's Downloads from config.Target.downloads (None, "open" or a Spec); roles and caller_role as resolve's."""
-    if downloads is None:
-        return DOWNLOADS_OFF
-    if downloads == "open":
+    """A target's Downloads from config.Target.downloads (None, "open", "none" or a Spec); roles and caller_role as
+    resolve's. No line is open: files work with nothing to set, within what its reads and writes: allow."""
+    if downloads is None or downloads == "open":
         return DOWNLOADS_OPEN
+    if downloads == "none":
+        return DOWNLOADS_OFF
     return Downloads(rules=_fill_roles(downloads.rules, roles, caller_role, where, "downloads"))
 
 

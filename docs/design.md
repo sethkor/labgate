@@ -210,7 +210,8 @@ What the JSON object can have:
 - **Why the rest are writes:** a trigger can register a webhook or subscribe to a message queue, `call_service` events
   hold what was sent to a service, such as an alarm's code, and a custom event can hold anything. `writes: open`
   allows them all ([what an agent could pick up](threat-model.md#residual-risks)), and a `ws:` rule allows either type
-  of message, by its `type`. The MCP server offers a tool for them, `listen_write`, only with one of these.
+  of message, by its `type`. The MCP server offers a tool for them, `<gw>_<target>_listen_write`, only with one of
+  these.
 - **Two calls can listen at once.** One more is refused (`listen-busy`) until one ends. A listener stops as soon as its
   SSH client has gone. `gateway.max_listeners` in `labgate.yaml` changes the number, and **`max_listeners: 0` turns
   listening off**, for your admin key too.

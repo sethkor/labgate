@@ -173,9 +173,13 @@ def listening_is_on(targets):
 
 
 def notifications_are_reads(targets):
-    """0.11.0, tell. Listing Home Assistant's notifications was a write; now it's a read."""
-    names = [name for name, t in targets.items() if t.type == "home-assistant" and t.url and t.writes != "open"]
-    return [f"your agent can now list Home Assistant's notifications: {', '.join(names)}"] if names else []
+    """0.11.0, tell. Listing Home Assistant's notifications was a write; now it's a read. Not said where writes: allowed
+    it already."""
+    def allowed(w):
+        return w == "open" or w is not None and any(r.type == "persistent_notification/get" and not r.values for r in w.ws)
+    names = [name for name, t in targets.items() if t.type == "home-assistant" and t.url and not allowed(t.writes)]
+    said = "your agent can now list Home Assistant's notifications, which can hold codes, such as HomeKit's for pairing: "
+    return [said + ", ".join(names)] if names else []
 
 
 # (version, kind, function), oldest first. convert: f(root node, lines) -> [(first line, last line, what it is)] to

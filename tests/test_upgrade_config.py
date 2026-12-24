@@ -172,13 +172,16 @@ class Steps(Case):
                 self.assertEqual((rc, out, err), (0, text, want))
 
     def test_notifications_are_told_from_0_11(self):
-        said = "note: your agent can now list Home Assistant's notifications: home-assistant (docs/upgrading.md)\n"
+        said = ("note: your agent can now list Home Assistant's notifications, which can hold codes, such as HomeKit's "
+                "for pairing: home-assistant (docs/upgrading.md)\n")
         for text, old, new, told in ((HASS, "0.10.0", "0.11.0", True), (HASS, "0.11.0", "0.12.0", False),
                                      (HASS + "    writes: open\n", "0.10.0", "0.11.0", False),   # it could already
+                                     (HASS + "    writes: {ws: [persistent_notification/get]}\n", "0.10.0", "0.11.0", False),
+                                     (HASS + "    writes: {ws: [call_service]}\n", "0.10.0", "0.11.0", True),
                                      (ACCESS, "0.10.0", "0.11.0", False)):
             with self.subTest(text=text, old=old):
                 rc, out, err = self.run_on(text, old, new)
-                self.assertEqual((rc, out, said in err, "notifications:" in err), (0, text, told, told), err)
+                self.assertEqual((rc, out, said in err, "now list Home" in err), (0, text, told, told), err)
 
     def test_nothing_open_says_nothing(self):
         _, out, err = self.converted(HASS, "0.7.0", "0.8.0")

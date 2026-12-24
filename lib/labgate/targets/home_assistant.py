@@ -22,7 +22,9 @@ READ_WS_TYPES = {"get_states", "get_config", "get_services", "get_panels", "rend
                  # validate_config: it can install the packages of an integration the message names
                  "extract_from_target", "get_triggers_for_target", "config/entity_registry/list_for_display",
                  "homeassistant/expose_entity/list",
-                 "persistent_notification/get",   # creating and dismissing one are service calls, which write
+                 # creating and dismissing one are service calls, which write. One can hold a code (HomeKit's, say): the
+                 # owner's decision, docs/threat-model.md's residual risks
+                 "persistent_notification/get",
                  "backup/info"}   # the list of backups; the other backup/* types write
 
 # Services that only return data (registered SupportsResponse.ONLY in Home Assistant's source, 2026.12), so a POST to one

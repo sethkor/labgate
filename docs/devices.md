@@ -543,6 +543,9 @@ labgate can draft rules from what your agent did ([example](../README.md#example
 Entity names and states can carry text from outside your home: a song title, a calendar invitation, a message shown as
 a sensor. Treat all of it as data ([threat model](threat-model.md#prompt-injection)).
 
+The agent can also read Home Assistant's notifications, and one can hold a code, such as HomeKit Bridge's pairing code
+([what that means](threat-model.md#residual-risks)). Finish pairing, or dismiss it.
+
 ### 8. Pictures from a camera
 
 Ask your agent: *"Is there a parcel at the front door? Look at the camera."* There's nothing to set. By hand it's:

@@ -47,9 +47,12 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
 - **New settings, if you want them:** `refs_file`, `run_dir` and `units` under `gateway:`, for an install that uses other
   names ([configuration](design.md#configuration)), and `wait_for` on a secret source
   ([secret sources](design.md#secret-sources)). Without them everything is where it was.
-- **Your agent can now list Home Assistant's notifications** (`persistent_notification/get`) without a `writes:` line. It
-  only reads. Creating or dismissing one is still a write. No setting turns it off alone. `install.sh` names the
-  targets.
+- **Your agent can now list Home Assistant's notifications** (`persistent_notification/get`) without a `writes:` line.
+  `install.sh` names the targets. Creating or dismissing one is still a write.
+  - **A notification can hold a code.** HomeKit Bridge shows its pairing code in one until something pairs with it, and
+    whoever has that code can control what the bridge exposes, locks included ([more](threat-model.md#residual-risks)).
+  - No setting turns this off alone. Before you upgrade, look through your notifications: finish pairing HomeKit, or
+    dismiss any that holds a code.
 - **Over MCP, a Home Assistant target with only `ws:` rules now has its write tool,** for the message types those rules
   allow, once the plugin or MCP server on your computer is updated too. A target with only REST rules no longer has a `ws`
   or `listen` write tool, which could do nothing.

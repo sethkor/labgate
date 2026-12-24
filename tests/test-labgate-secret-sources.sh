@@ -825,11 +825,60 @@ real_cache = secrets.CACHE_FILE
 secrets.CACHE_FILE = os.path.join(T, "no-such-dir", "secrets")
 rc, out, log = fetch()
 check("fetch, no directory: exits saying so", rc not in (0, 1) and "can't write" in str(out), out)
+def unwritten(why):   # one post, of a fixed reason and where to read the rest
+    return len(posts) == 1 and posts[0].startswith(":warning:") and why in posts[0] and "labgate-secrets.service" in posts[0]
+check("fetch, no directory: posted, saying no copy is left", unwritten("no-such-dir/secrets can't be written")
+      and "No copy is left" in posts[0], posts)
 secrets.CACHE_FILE = real_cache
 write(gateway.SECRETS, "OP_SERVICE_ACCOUNT_TOKEN=x\n", 0o644)   # load_env refuses it: not 600
 rc, out, log = fetch()
 check("fetch, any failure before the new copy is in place: the earlier copy is removed (never an older value)",
       rc != 0 and not os.path.exists(secrets.CACHE_FILE), out)
+check("fetch, secrets.env not 600: posted", unwritten("secrets.env, or a key in it, can't be used"), posts)
+write_secrets({**BOOT2, "OP_SERVICE_ACCOUNT_TOKEN": GOOD, "HASS_TOKEN": "literal"})
+rc, out, log = fetch()
+check("fetch, a key in both files: posted (the run isn't through labgate-ssh, so its refusal isn't)",
+      rc == 3 and unwritten("secrets.env, or a key in it, can't be used")
+      and "Every call is refused until that's fixed" in posts[0], (rc, posts))
+write_secrets({**BOOT2, "OP_SERVICE_ACCOUNT_TOKEN": GOOD})
+write(secrets.REFS_FILE, f"HASS_TOKEN={GH}\nLEAKME\n", 0o644)
+rc, out, log = fetch()
+check("fetch, a bad secret-refs line: posted, without the line, which only the unit's journal has",
+      rc not in (0, 1) and "LEAKME" in out and unwritten("secret-refs file can't be used") and "LEAKME" not in posts[0], (out, posts))
+refs({"HASS_TOKEN": GH, "PBS_TOKEN_SECRET": MAIL})
+fetch()
+write(secrets.REFS_FILE, "LEAKME\n", 0o644)
+fetch()
+check("... with a copy from before: the post still says every call is refused", os.path.exists(secrets.CACHE_FILE)
+      and unwritten("Every call is refused until that's fixed"), posts)
+def stop_in_post(text):
+    os.kill(os.getpid(), signal.SIGTERM); time.sleep(0.05)
+    return posts.append(text) or "posted"
+real_post, policy.post_or_spool = policy.post_or_spool, stop_in_post
+rc, out, log = fetch()
+policy.post_or_spool = real_post
+check("... a stop during that post: the run still ends with its own reason", unwritten("secret-refs file can't be used")
+      and "a line labgate-api doesn't take" in out and "stopped (" not in out, (out, posts))
+refs({"HASS_TOKEN": GH, "PBS_TOKEN_SECRET": MAIL})
+real_load = secrets.load_env
+def stopped_load():
+    os.kill(os.getpid(), signal.SIGTERM); time.sleep(5)
+secrets.load_env = stopped_load
+rc, out, log = fetch()
+secrets.load_env = real_load
+for s in secrets.STOP_SIGNALS:
+    signal.signal(s, signal.SIG_DFL)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, secrets.STOP_SIGNALS)
+check("fetch, stopped before any read: no copy left, and posted", "no copy left" in out
+      and not os.path.exists(secrets.CACHE_FILE) and unwritten("stopped (SIGTERM) before any read"), (out, posts))
+fetch()
+# every read fails, and the kept copy has one key without a value: the post says that, not that the key isn't there
+c = cache(); c["keys"]["HASS_TOKEN"] = {k: v for k, v in c["keys"]["HASS_TOKEN"].items() if k != "value"} | {
+    "status": "error", "error": "exit status 1"}; write(secrets.CACHE_FILE, json.dumps(c))
+write_secrets({**BOOT2, "OP_SERVICE_ACCOUNT_TOKEN": BAD})
+fetch()
+check("fetch, every read fails: a key the kept copy has no value for is said so", len(posts) == 1
+      and "(HASS_TOKEN still refused: no value in that copy)" in posts[0], posts)
 write_secrets({**BOOT2, "OP_SERVICE_ACCOUNT_TOKEN": GOOD})
 fetch()
 

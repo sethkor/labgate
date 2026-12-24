@@ -756,6 +756,9 @@ Sources are read by the boot fetch only. A call never runs one: it reads the cop
   control group is what stops the sources. A tool that puts a process in a process group of its own (`setpgid`, a
   shell's job control) escapes the group kill but not the control group; one that also leaves the control group
   can't be contained by either.
+- A fetch that fails before it can write a new copy posts to the alerts channel every time: the `secret-refs` file or
+  the secrets file can't be used, or `/run/labgate` can't be written. So does a stop that removed the copy before any
+  read. The post names which; the full reason is in the unit's journal only, as it can quote a line of the file.
 - Each entry in the copy records its reference and a hash of its source's definition (command, `env:`, token key
   and variable, reference rules). A call reads only an entry fetched for the reference and the definition there are
   now: change either, and the key is refused until the next fetch.

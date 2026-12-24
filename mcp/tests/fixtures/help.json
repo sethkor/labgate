@@ -36,7 +36,7 @@
       "type": "integer",
       "minimum": 0,
       "default": 20000,
-      "description": "truncate to N characters, 0 = no limit"
+      "description": "truncate to N characters, 0 = no limit; stderr says when it cut"
     },
     {
       "name": "raw",

@@ -427,8 +427,8 @@ Ask your agent: *"Show me who was at the front door at 3."* There's nothing to s
 **Leave `view:credential` off the token unless you need it.** With it, the agent can fetch a visitor's QR code
 (`/credentials/qr_codes/download/<visitor_id>`), which opens doors: whoever has the picture has the key.
 
-To allow no files, add `downloads: none`. This allows the small pictures that go with door events, and nothing else. Add
-the `downloads:` lines to the target you made in step 2, and keep its `cert_sha256`:
+To allow no files, add `downloads: none`. These rules allow the small pictures that go with door events, and nothing
+else. Add the `downloads:` lines to the target you made in step 2, and keep its `cert_sha256`:
 
 ```yaml
   unifi-access:
@@ -555,7 +555,7 @@ Whoever holds the agent's key can see what your cameras see, and a picture isn't
 administrator's token the agent could also fetch Home Assistant's backups**, which hold its secrets, so keep to the
 non-admin user from step 1.
 
-To allow no files, add `downloads: none`. This allows one camera's picture and nothing else:
+To allow no files, add `downloads: none`. These rules allow one camera's picture and nothing else:
 
 ```yaml
   home-assistant:

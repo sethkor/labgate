@@ -75,6 +75,13 @@ goes beyond what such a file allowed before, and a download that is a read is on
 Up to 0.10.0, a target without the line returned no files. How it works now is in
 [the design](docs/design.md#downloads-which-files-may-be-returned).
 
+**Decided by the owner for 0.11.0: listing Home Assistant's notifications is a read** (2026-12-24). From that release,
+an agent can list them (`persistent_notification/get`) on any Home Assistant target, with no `writes:` line, and that's
+only logged. Up to 0.10.0 it counts as a write. A notification can hold a code: HomeKit Bridge shows its pairing code in
+one until something pairs with it, and whoever has that code and can reach the bridge can control all it exposes, locks
+included. That is accepted, on the condition that the threat model, the upgrade notes and `install.sh` say so. No setting
+turns this read off alone. Creating or dismissing a notification stays a write.
+
 Before you change what an existing line does:
 
 1. **Look for a way that breaks nothing.** Add a new, optional setting, say, or leave the old behaviour alone. A small

@@ -338,6 +338,21 @@ for args, want in ((("suggest", "pve"), 2), (("suggest", "pve", "--since", "-1h"
     rc, out, err, audit = sg.run("allow", *args, env=LOCAL)
     check(f"allow {' '.join(args)}: exit {want}", rc == want and out == "", (rc, out, err))
 
+from labgate import setup
+class Users:   # the machine's users, in pwd's place
+    def __init__(self, **uids): self.uids = uids
+    def getpwnam(self, n): return type("P", (), {"pw_uid": self.uids[n]})
+def uid(**users):
+    real, setup.pwd = setup.pwd, Users(**users)
+    try:
+        return setup._gateway_uid()
+    except KeyError:
+        return None
+    finally:
+        setup.pwd = real
+got = [uid(labgate=990), uid(hl=1000), uid(hl=1000, labgate=990), uid(other=5)]
+check("suggest: the journal lines' uid is user labgate's, else an older install's (hl), else none", got == [990, 1000, 990, None], got)
+
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)
 PY

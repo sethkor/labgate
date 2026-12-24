@@ -20,7 +20,7 @@ context stays small). No shell, no forwarding, no free-form access: every SSH ke
 
 | Device | Target type | Agent writes | Docs |
 |---|---|---|---|
-| UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | Device code [in daily use](#in-daily-use) with a Dream Machine; UDR and Cloud Gateway not tried yet. Documented end to end (the [try](#try-it-in-10-minutes-docker-try-only) uses it) |
+| UniFi Network (UDM, UDR, Cloud Gateway) | `unifi-network` | Only those `writes:` allows | Device code [in daily use](#in-daily-use) with a Dream Machine; UDR and Cloud Gateway not tried yet; [setup guide](docs/devices.md#unifi-network) |
 | UniFi Protect | `unifi-protect` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-protect) |
 | UniFi Access | `unifi-access` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#unifi-access) |
 | Home Assistant | `home-assistant` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#home-assistant) |

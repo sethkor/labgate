@@ -1,7 +1,7 @@
 {
   "name": "labgate",
   "displayName": "labgate",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Typed MCP tools for a labgate API gateway (UniFi, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server) over SSH with your own key, plus the labgate-api skill",
   "author": {"name": "labgate contributors"},
   "license": "Apache-2.0",

@@ -77,7 +77,11 @@ notify: none
 # IP address the device's certificate usually won't name it (docs/names-and-certificates.md).
 #
 # writes: absent is read-only (every write refused, the default); open lets any write through (logged, and posted
-# first with Slack; check warns); presets and rules allow exactly what they list:
+# first with Slack; check warns); presets and rules allow exactly what they list. A preset is a ready-made set of rules
+# (home-assistant: lights, media-players, switches, scenes; unifi-network: restart-devices; README.md says what each can
+# reach):
+#     writes: [lights]
+# or
 #     writes:
 #       rules:
 #         - 'POST /proxy/network/api/s/{site}/cmd/devmgr'

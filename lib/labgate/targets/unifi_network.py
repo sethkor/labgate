@@ -143,8 +143,14 @@ def udm_backup_verb(verb, ts, t):
         policy.audit("call", *logged, status=status)
     return status, out
 
-# Named write rule sets for writes: [<preset>, …] (none yet)
-PRESETS = {}
+# Named write rule sets for writes: [<preset>, …]. Once released, a preset never gains a call or a key: a labgate.yaml
+# that names it would allow more after an upgrade. A wider one gets a name of its own (a test pins these).
+PRESETS = {
+    "restart-devices": {
+        "note": "restart any UniFi device, the router included",
+        "rules": [{"method": "POST", "path": "/proxy/network/integration/v1/sites/{site}/devices/{device}/actions",
+                   "body": ["action"], "values": {"action": "RESTART"}}]},
+}
 
 # help --json (labgate.help): backup posts (a write: labgate.yaml's writes: sees backup_call, so it's listed only
 # to a role writes: lets send it; make adds write_calls), backups is a read (COMMAND_READS; its POST of list-backups is

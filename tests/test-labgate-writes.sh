@@ -379,6 +379,41 @@ check("{name}: only [A-Za-z0-9._:-]", R("/a/v1.2:3_x-y") is None and R("/a/x y")
 w = resolve("      presets: [vm-power]\n", {"vm-power": {"rules": ["POST /nodes/{node}/qemu/{vmid}/status/start"]}})
 check("a preset's rules come from its module's PRESETS", R("/nodes/a/qemu/1/status/start") is None
       and R("/nodes/a/qemu/1/status/stop") is not None)
+# The presets labgate ships, written out in full. A released one never changes: a labgate.yaml that names it would allow
+# more (or less) after an upgrade. A wider set gets a new name, and a line of its own here.
+WHERE = "area_id device_id entity_id floor_id label_id"
+LIGHT = WHERE + (" brightness brightness_pct brightness_step brightness_step_pct color_name color_temp color_temp_kelvin"
+                 " effect flash hs_color kelvin profile rgb_color rgbw_color rgbww_color transition white xy_color")
+SHIPPED = {
+    ("home-assistant", "lights"): {
+        "/services/light/turn_on": LIGHT, "/services/light/toggle": LIGHT,
+        "/services/light/turn_off": WHERE + " flash transition"},
+    ("home-assistant", "switches"): {
+        "/services/switch/turn_on": WHERE, "/services/switch/turn_off": WHERE, "/services/switch/toggle": WHERE},
+    ("home-assistant", "scenes"): {"/services/scene/turn_on": WHERE + " transition"},
+    ("home-assistant", "media-players"): {"/services/media_player/" + s: WHERE + extra for s, extra in {
+        "turn_on": "", "turn_off": "", "toggle": "", "volume_up": "", "volume_down": "",
+        "volume_mute": " is_volume_muted", "volume_set": " volume_level", "media_play_pause": "", "media_play": "",
+        "media_pause": "", "media_stop": "", "media_next_track": "", "media_previous_track": "",
+        "media_seek": " seek_position", "select_source": " source", "select_sound_mode": " sound_mode",
+        "shuffle_set": " shuffle", "repeat_set": " repeat"}.items()},
+    ("unifi-network", "restart-devices"): {
+        "/proxy/network/integration/v1/sites/{site}/devices/{device}/actions": "action"},
+}
+VALUES = {("unifi-network", "restart-devices"): {"action": "RESTART"}}
+from labgate.targets import typemap
+have = {(ty, name): p for ty, m in typemap.TYPE_MODULES.items() for name, p in m.PRESETS.items()}
+check("every preset shipped is pinned here, and none is gone", set(have) == set(SHIPPED), sorted(have))
+for key, want in SHIPPED.items():
+    p = have.get(key, {})
+    w = writes.resolve(writes.Spec(presets=[(key[1], None)]), {key[1]: p}, {"agent"}, "agent")
+    check(f"preset {key[1]} ({key[0]}) allows what it did when it was released, nothing more or less",
+          {r.path: r.body for r in w.rules} == {k: frozenset(v.split()) for k, v in want.items()}
+          and len(w.rules) == len(want) and not w.ws
+          and all(r.method == "POST" and not r.query and not r.match and r.files is None
+                  and {k: v.pattern for k, v in r.values.items()} == VALUES.get(key, {}) for r in w.rules),
+          [(r.method, r.path, sorted(r.body or ())) for r in w.rules])
+    check(f"preset {key[1]} says in one line what it allows", writes._note(p.get("note"), key[1]) != "")
 check("absent resolves read-only, open any write", writes.resolve(None, {}, set(), "agent") is writes.READ_ONLY
       and writes.resolve("open", {}, set(), "agent").refusal("DELETE", "/x?y", {"a": 1}, "?") is None)
 w = resolve("      rules: ['POST /nodes/{node}/qemu/{vmid}/status/start']\n")
@@ -434,7 +469,8 @@ bad("an unquoted {name} in a flow mapping isn't YAML", "      rules:\n        - 
 
 # --- every writes: example in the docs loads, and allows the call beside it and not its neighbour ----------------------
 REPO = os.path.dirname(TESTS)
-documented = {}   # {type: [(file, Writes), …]}
+documented = {}   # {type: [Writes, …]}, of the examples with rules alone
+preset_docs = {}   # and of those that name a preset, which allow more by design
 for f in [os.path.join(REPO, "README.md"), *sorted(glob.glob(os.path.join(REPO, "docs", "*.md")))]:
     for block in re.findall(r"^ *```yaml\n(.*?)^ *```", open(f).read(), re.M | re.S):
         if not re.search(r"^\s*writes:", block, re.M) or re.search(r"^\s*plugins:", block, re.M):
@@ -443,14 +479,19 @@ for f in [os.path.join(REPO, "README.md"), *sorted(glob.glob(os.path.join(REPO, 
         if not re.search(r"^(targets|gateway):", text, re.M):
             text = "targets:\n" + textwrap.indent(text, "  ")
         try:
-            loaded = [(t.type, writes.resolve(t.writes, {}, {"agent"}, "agent", ws="ws" in config.TYPES[t.type]))
+            loaded = [(t.type, writes.resolve(t.writes, typemap.TYPE_MODULES[t.type].PRESETS, {"agent"}, "agent",
+                                              ws="ws" in config.TYPES[t.type]), getattr(t.writes, "presets", ()))
                       for t in config.parse(text, os.path.basename(f)).targets.values() if t.writes is not None]
             why = None if loaded else "no writes: in it"
         except (config.ConfigError, writes.RuleError) as e:
             loaded, why = [], e
-        check(f"the docs' example loads: {os.path.basename(f)}: {' '.join(t for t, _ in loaded)}", why is None, (why, text))
-        for typ, w in loaded:
-            documented.setdefault(typ, []).append(w)
+        check(f"the docs' example loads: {os.path.basename(f)}: {' '.join(t for t, _, _ in loaded)}", why is None, (why, text))
+        for typ, w, named in loaded:
+            (preset_docs if named else documented).setdefault(typ, []).append(w)
+ws = preset_docs.get("home-assistant", [])
+check("the docs' examples with a preset: any light goes, a lock doesn't", ws and all(
+    w.refusal("POST", "/services/light/turn_on", {"entity_id": "light.hall"}, "agent") is None
+    and w.refusal("POST", "/services/lock/unlock", {"entity_id": "lock.front"}, "agent") for w in ws), len(ws))
 DOOR = "/doors/11111111-2222-3333-4444-555555555555/"
 V1 = "/proxy/network/integration/v1/sites/s1/"
 AP = V1 + "devices/11111111-2222-3333-4444-555555555555/actions"

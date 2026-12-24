@@ -30,9 +30,18 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
     so does one with a `ws:` rule for `subscribe_events` or `subscribe_trigger`; `install.sh` names both. Some can hold
     codes, such as an alarm's ([which, and how to keep them out](threat-model.md#residual-risks)).
   - **To turn it off,** put `max_listeners: 0` under `gateway:`.
+- **New settings, if you want them:** `refs_file`, `run_dir` and `units` under `gateway:`, for an install that uses other
+  names ([configuration](design.md#configuration)), and `wait_for` on a secret source
+  ([secret sources](design.md#secret-sources)). Without them everything is where it was.
+- **With Slack:** `--actions` tried with a key that may not run it is now posted. Before, only the log had it.
+- **`allow suggest` on a machine with no `labgate` user** now reads the log lines of a user called `hl`, the older name, if
+  there is one. Before, it asked for `--uid`, which still works.
+- **If a script reads errors:** a failed `--jq`'s error is now cut at `--max` (20,000 characters unless you set it, and never
+  under 1,000). `--max 0` gives all of it. A secrets file that can't be opened gives one plain line.
 
-**Going back to 0.10.0:** first take out `max_listeners`, `max_listen_seconds` and `max_listen_events`, if you used them.
-An older version refuses every call when it finds a line it doesn't know.
+**Going back to 0.10.0:** first take out `max_listeners`, `max_listen_seconds`, `max_listen_events`, `refs_file`,
+`run_dir`, `units` and `wait_for`, if you used them. An older version refuses every call when it finds a line it doesn't
+know.
 
 ## From 0.9.0 to 0.10.0
 

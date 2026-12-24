@@ -71,6 +71,7 @@ from labgate.targets import typemap
 JQ_WORDS = re.compile(r"\$(?:ENV|__loc__|__prog_args)\b"
                       r"|\b(?:import|include|modulemeta|get_search_list|env|input_filename)\b")
 EXIT_JQ = 5                          # jq's own code for a filter that failed on its input
+JQ_ERROR_MIN = 1000                  # a failed --jq's error is cut at --max, but never under this many characters
 JQ_TIMEOUT = 10                      # seconds
 JQ_MEMORY = 128 * 1024 * 1024        # RLIMIT_AS, bytes
 JQ_OUTPUT = 32 * 1024 * 1024         # RLIMIT_FSIZE on its output files, bytes (SIGXFSZ past it)
@@ -147,6 +148,9 @@ def emit(status, out, jq, limit, raw):
     if cut:
         print(f"…[truncated {cut} chars; narrow with --jq, or --max 0 for all of it]", file=sys.stderr)
     if failed:   # never as the answer, exit 0: a script would read it as data
+        over = len(failed) - (max(limit, JQ_ERROR_MIN) if limit else len(failed))
+        if over > 0:   # `debug` or error(.) can write the whole answer here; its end is kept, where jq's own error is
+            failed = f"[jq's error: its first {over} characters left out; --max 0 for all of it]…\n{failed[over:]}"
         print(failed, file=sys.stderr)
         if status < 400:
             print(f"{gateway.PROG}: only --jq failed: the answer had come (HTTP {status}), so don't repeat a write",

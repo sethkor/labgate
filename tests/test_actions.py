@@ -31,10 +31,10 @@ class Actions(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.log = os.path.join(self.tmp, "actions.log")
 
-    def gateway(self, targets="tick"):
+    def gateway(self, targets="tick", notify="notify: none\n"):
         d = os.path.join(self.tmp, f"gw{len([n for n in os.listdir(self.tmp) if n.startswith('gw')])}")
         os.mkdir(d)
-        gw = stubhttp.Gateway(d, "notify: none\n", {"HL_TARGETS": targets})
+        gw = stubhttp.Gateway(d, notify, {"HL_TARGETS": targets})
         dst = os.path.join(gw.dir, "lib", "plugins", "ticks.py")
         shutil.copy(PLUGIN, dst)
         os.chmod(dst, 0o644)
@@ -215,6 +215,17 @@ class Actions(unittest.TestCase):
                 self.assertEqual((out, lines), ({}, []))
                 self.assertIn("reason=actions-role", audit)
                 self.assertFalse(os.path.exists(gw.state))
+
+    def test_another_role_is_posted(self):
+        # no webhook file there: the post is spooled, where it can be read
+        gw = self.gateway(notify=f"notify:\n  slack: {{webhook_file: {self.tmp}/no-webhook}}\n")
+        self.run_actions(gw, code=3, HL_ROLE="admin")
+        spool = os.path.join(gw.home, ".local", "state", "labgate", "slack-spool")
+        texts = []
+        for name in os.listdir(spool) if os.path.isdir(spool) else []:
+            with open(os.path.join(spool, name)) as f:
+                texts.append(f.read())
+        self.assertEqual(len([t for t in texts if "refused `actions-role`" in t]), 1, texts)
 
     # --- one run at a time ---------------------------------------------------------------------------------------
 

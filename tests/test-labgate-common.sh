@@ -14,9 +14,9 @@ sys.path.insert(0, sys.argv[1])
 from labgate import common
 T = sys.argv[3]
 fails = 0
-def check(name, cond):
+def check(name, cond, got=""):
     global fails
-    print(("ok   " if cond else "FAIL ") + name); fails += 0 if cond else 1
+    print(("ok   " if cond else "FAIL ") + name + ("" if cond or got == "" else f" (got {got!r})")); fails += 0 if cond else 1
 
 # clean
 check("clean: spaces, quotes, =, backslash and controls become _", common.clean('a b"c\'d=e\\f\x01g') == "a_b_c_d_e_f_g")
@@ -484,6 +484,29 @@ for text, want in (("25\n", 25), ("0\n", 0), ("999", 999), ("1000\n", 30), ("abc
     check(f"budget: a file holding {text!r}: {want}", gateway._max_writes() == want)
 os.unlink(mw); os.mkdir(mw)
 check("budget: a file that can't be read (a directory): labgate.yaml's", gateway._max_writes() == 30)
+
+# secrets.env's mode is checked on the file that was opened; one that can't be opened is one plain line
+sf = os.path.join(T, "mode-secrets.env")
+def loaded(mode):
+    os.chmod(sf, mode)
+    try:
+        return dict(secrets.load_env(sf))
+    except SystemExit as e:
+        return str(e)
+with open(sf, "w") as fh: fh.write("# a comment\n%s='%s'\n" % ("FIRST", "one"))
+check("secrets.env with mode 600 is read", loaded(0o600) == {"FIRST": "one"})
+for m in (0o640, 0o604, 0o620):
+    check(f"secrets.env with mode {m:o}: refused, naming the file that was read", loaded(m) == f"labgate-api: {sf} must be chmod 600", loaded(m))
+os.unlink(sf)
+check("no secrets.env: no keys", dict(secrets.load_env(sf)) == {})
+os.mkdir(sf)
+check("a directory in its place: one line naming it and what to fix, no traceback", loaded(0o700) ==
+      f"labgate-api: {sf} can't be read (IsADirectoryError): it must be a file of its user's, chmod 600", loaded(0o700))
+os.rmdir(sf)
+if os.getuid() != 0:   # root can open any file
+    open(sf, "w").close()
+    check("a file this user can't open: the same", "can't be read (PermissionError)" in str(loaded(0o000)), loaded(0o000))
+    os.unlink(sf)
 
 print("All labgate common checks passed" if not fails else f"{fails} labgate common check(s) failed")
 sys.exit(1 if fails else 0)

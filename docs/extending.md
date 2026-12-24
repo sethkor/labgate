@@ -64,7 +64,7 @@ A plugin's target is not a new `type:` for `labgate.yaml`'s `targets:` section: 
 (`lib/labgate/config.py`'s `TYPES`). Instead the plugin adds a target under a fixed name (`truenas` below), and keeps
 its settings, such as the device's URL and its write rules, under `plugins: <plugin's name>:` in `labgate.yaml`.
 For a second device of the same kind, copy the file under another name (`truenas2.py`), set `NAME` in it to the new
-file's name (lower-case letters and digits only) and `KEY` to its own key name (`TRUENAS2_API_KEY`).
+file's name (lower-case letters and digits only), and `KEY` and `SECRET_KEYS` to its own key name (`TRUENAS2_API_KEY`).
 
 ### The worked example: TrueNAS SCALE
 
@@ -101,6 +101,7 @@ from labgate.targets import Target
 PLUGIN_API = 1            # the plugin contract this file was written for (labgate.PLUGIN_API)
 NAME = "truenas"          # the target's name, and the plugins.<name> section of labgate.yaml (the file's name)
 KEY = "TRUENAS_API_KEY"   # its API key in secrets.env
+SECRET_KEYS = ("TRUENAS_API_KEY",)   # no device in labgate.yaml may be given it as its key (a plain list: KEY won't do)
 
 # The only paths the agent may read (GET or HEAD). Many TrueNAS GETs answer with secrets (SSH host keys,
 # certificates' private keys, cloud and mail passwords), so reads are an allowlist: add a path only once you've seen
@@ -199,6 +200,8 @@ What each part does:
 
 - `PLUGIN_API = 1`: the plugin contract it was written for. A labgate release that changes the contract bumps the
   number, and a plugin with the old one is left out (below) until it's updated: the release notes say what changed.
+- `SECRET_KEYS`: the plugin's own keys, so a slip in `labgate.yaml` can't send one to another device
+  ([below](#keep-the-plugins-secret-its-own)).
 - `TARGET`: where the device is (`base`), how to sign in (`auth`, from the key in secrets.env), how to check its
   certificate (`ctx`), what `check` calls (`probe`), which calls may go on (`allowed`: the reads in `READS`,
   every other read refused; writes go on to `writes:`), and `needs`: the target is off until its key is set.
@@ -212,7 +215,8 @@ What each part does:
 - `_url` and `_writes`: the checks for its two settings. A bad value stops every call and names the file and line,
   as a bad `labgate.yaml` does.
 - `register(api)`: what labgate calls to load it. `api.target` adds the target; `api.config_key` the settings.
-  `lib/labgate/plugins.py` lists the rest a plugin can add (roles, check lines, timed actions).
+  `lib/labgate/plugins.py` lists the rest a plugin can add (roles, check lines, timed actions,
+  [commands and `--help` lines](#a-command-that-isnt-a-call-to-a-device)).
 
 **3. Put it on the gateway**, as root, owned by root and not writable by anyone else (from the unpacked
 release or a clone; or save the file above):
@@ -341,6 +345,10 @@ This rule lets the agent make the same write too (`truenas POST /replication/id/
 run as the caller role: refusing a client in `nightly` hides only the command, not the write. Add only writes
 you'd let the agent make.
 
+If the action makes writes, also add `api.timer_posts("write")` to `register`. When several writes come close together,
+Slack gets one summary of them, and with this line the summary also says where the timer's log is. It takes labgate's own
+kinds of post: `write`, `admin` and `refused`. (For a kind of your own, use `api.group_kind(kind, icon, timer=True)`.)
+
 **2. Add the timer.** labgate's core ships no actions and installs no timer: a gateway runs actions only once
 it has one. It's two small systemd files, and the AWS add-on installs a pair you can copy:
 [`labgate-actions.service`](../packaging/aws/labgate-actions.service) runs `labgate-api --actions` as the gateway
@@ -395,6 +403,73 @@ Add `import time` and `from datetime import datetime` too. The `+ 60` covers the
 keep it over 30, or the job can run twice. The hour is in `gateway.timezone` (UTC unless you set it). A gateway
 that's down at 07:00 runs the job at its first tick after, the same day; if it's down until after midnight, that
 day's run is skipped.
+
+### A command that isn't a call to a device
+
+Some jobs aren't a method and a path on a device, such as taking a `git push` from the agent with a bundle on stdin.
+For those a plugin can add a command, a first word of its own: `ssh labgate@<gateway> 'backup-note "before the upgrade"'`
+(the outer quotes are for your own shell, the inner ones for the gateway).
+This whole plugin, `/etc/labgate/lib/plugins/notes.py`, writes a line to the gateway's log:
+
+```python
+from labgate import gateway, policy
+
+PLUGIN_API = 1
+
+
+def backup_note(args, argv, env, ts):
+    """backup-note <text>: one line in the gateway's log. Returns the exit code."""
+    if gateway.role(gateway.CALLER_ROLE) != gateway.CALLER_ROLE:   # who may run it is up to you: here, the agent alone
+        policy.refuse("backup-note-role", f"{gateway.PROG}: backup-note is for the {gateway.CALLER_ROLE} key only",
+                      "backup-note")
+    if len(args) != 2:
+        policy.refuse("usage", f"{gateway.PROG}: backup-note takes one text, in quotes", "backup-note")
+    policy.audit("call", target="backup-note", path=policy.path_only("/" + args[1][:100]), status="done")
+    print("noted")
+    return 0
+
+
+def register(api):
+    api.command("backup-note", backup_note)
+    api.usage("backup-note <text>", "write a line to the gateway's log")
+```
+
+- **`api.command(word, fn)`** runs `fn(args, argv, env, ts)` when a call starts with that word, and its return value is
+  the call's exit code. `args` are the words left once labgate has taken its own options out, the command first; `argv`
+  is everything as it was sent; `env` is secrets.env; `ts` the enabled targets. What came on stdin is `sys.stdin`.
+- **labgate checks the role first.** A key with a role that a plugin added can't run it: such a role runs only the
+  commands in its own `Role(commands=…)`. The agent's key and **your admin key both can**, so refuse the one that shouldn't.
+- **Everything else is yours:** refusals (`policy.refuse`), log lines (`policy.audit`), Slack posts and output.
+  `--jq`, `--max` and `--raw` are checked as for any call, then ignored; `--binary` and the upload options are refused. `writes:` rules don't cover a command. If it changes something,
+  call `policy.announce_call` just before, as [timed actions](#timed-actions-jobs-the-gateway-runs-by-itself) do: that logs
+  and posts it, and counts it in the agent's write budget.
+- **The word** can't be one of labgate's own (`check`, `setkey`, …), a target's name, or one another plugin has. The
+  later plugin is left out.
+- While the plugin is left out, a call of its command is refused, naming the plugin and why.
+- **`api.usage(call, note)`** adds a line to `labgate-api --help`, after labgate's own: up to 20 lines a plugin, 60
+  characters for the call and 100 for the note, on one line each. `help` and `help --json` don't list
+  a plugin's commands.
+
+### Keep the plugin's secret its own
+
+A target's `keys:` line in `labgate.yaml` says which secret goes to that device. If it named your plugin's secret by
+mistake, labgate would send that secret to the wrong device. So name the plugin's keys in its file, on a line of its own:
+
+```python
+SECRET_KEYS = ("NOTES_TOKEN", "NOTES_BOX_")   # a name ending in _ covers every key that starts with it
+```
+
+A device target that would use one of them then refuses **every** call, naming the line to fix.
+
+- **It has to be a plain list** of names in quotes, starting at the beginning of the line, with a comma after a single
+  name. labgate reads the line without running the file. So it holds even when the plugin is left out because it fails
+  to load, has a mistake in its code or is for another `PLUGIN_API`. A plugin whose line isn't like that is left out.
+  The names in quotes that labgate can still read there hold; one it can't, such as a name built by code, doesn't.
+- **It doesn't hold** for a file labgate can't read or doesn't trust (not root's, writable by others, a link), or once you
+  remove the file. Then take the secret out too: `delkey NOTES_TOKEN`.
+- If the names are only known once the plugin runs, call `api.secret_key("NOTES_TOKEN")` in `register`. Those hold only
+  if `register` gets that far.
+- `GITHUB_TOKEN` and names starting `MAIL_` or `MAILBOX_` are always covered.
 
 ## Rules for plugins
 

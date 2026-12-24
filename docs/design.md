@@ -156,7 +156,8 @@ and so is a short list of Home Assistant WebSocket message types. Everything els
   id's colons as they are: a `%3A` makes it a write);
 - any non-GET path with `..` or `//`;
 - any path with a `webhook` segment, whatever the method;
-- unknown WebSocket message types and unknown methods.
+- unknown WebSocket message types and unknown methods;
+- [listening](#listen-a-devices-events-for-a-while) to Home Assistant for anything but a short list of event types.
 
 UniFi Access is stricter about paths: one with `%`, `..`, `//` or `\` is refused outright, a read's too, for every role
 and whatever `writes:` says. Its API has no such paths.
@@ -165,9 +166,58 @@ A new read is added with a test, never inferred, and only when it's certain to c
 configuration checks (`POST /config/core/check_config` and the WebSocket message `validate_config`) stay writes for that
 reason: either can install the packages an integration needs. A rule can allow them.
 
-A WebSocket call returns one answer and closes, so subscriptions don't work, except `render_template`: Home Assistant
+A `ws` call returns one answer and closes, so subscriptions don't work with it, except `render_template`: Home Assistant
 sends its text as an event, and labgate waits up to 30 seconds for the first one. A template that fails is an error with
-Home Assistant's reason.
+Home Assistant's reason. For other events, there's `listen`.
+
+### `listen`: a device's events for a while
+
+Ask your agent *"Tell me if someone rings the doorbell in the next two minutes"*. It works as installed, with nothing to
+set: labgate opens the device's event feed, waits, and returns what came as one answer. By hand, that's:
+
+```sh
+ssh gw "unifi-protect listen '{\"feed\": \"events\", \"seconds\": 120, \"events\": 1, \"match\": {\"item.type\": \"ring\"}}'"
+```
+
+And this waits up to a minute for a door to open, with Home Assistant:
+
+```sh
+ssh gw "home-assistant listen '{\"type\": \"subscribe_events\", \"event_type\": \"state_changed\", \"seconds\": 60, \"events\": 1, \"match\": {\"data.entity_id\": \"binary_sensor.front_door\", \"data.new_state.state\": \"on\"}}'"
+```
+
+What the JSON object can have:
+
+| Key | What it does |
+|---|---|
+| `seconds` | How long to listen at most: 30 unless given, up to `gateway.max_listen_seconds` (default 300) |
+| `events` | How many events to return at most, up to `gateway.max_listen_events` (default 100) |
+| `match` | Return only events with these values: a dotted path to a value, or to a list of values, any of which will do. Every path must match. A number in a path picks from a list |
+| The rest | What to listen to, by device, in the next table |
+
+| Device | What to listen to | Read or write |
+|---|---|---|
+| UniFi Protect | `"feed"`: `events` (motion, rings, detections), `devices` or `updates` | Always a read |
+| UniFi Access | Nothing to give: it has one feed, its notifications. The token needs `view:device` | Always a read |
+| Home Assistant | `"type": "subscribe_events"` with an `event_type`, or `"type": "subscribe_trigger"` with a `trigger` | A read for one of the event types below. A write for any other, for `*` or no event type, and for every trigger |
+
+- **The answer** is `{"events": […], "ended": …, "seconds": …, "seen": …}`. `ended` says why it stopped: `events` (it has
+  as many as you asked for), `time`, `size` (`max_response_mib`), or `lost` (the connection ended first, and the exit
+  code is 1). `seen` counts every event that came, those `match` left out too.
+- **Only what happens while it listens is returned.** Something that happened between two calls isn't in either.
+- **Home Assistant's event types that are reads** are the ones it lets a user who isn't an administrator listen to:
+  `state_changed`, `shopping_list_updated`, and those that say its own setup changed, such as `entity_registry_updated`
+  (`READ_EVENTS` in `lib/labgate/targets/home_assistant.py`).
+- **Why the rest are writes:** a trigger can register a webhook or subscribe to a message queue, `call_service` events
+  hold what was sent to a service, such as an alarm's code, and a custom event can hold anything. `writes: open`
+  allows them all ([what an agent could pick up](threat-model.md#residual-risks)), and a `ws:` rule allows either type
+  of message, by its `type`. The MCP server offers a tool for them only if the target has a REST rule too.
+- **Two calls can listen at once.** One more is refused (`listen-busy`) until one ends. A listener stops as soon as its
+  SSH client has gone. `gateway.max_listeners` in `labgate.yaml` changes the number, and **`max_listeners: 0` turns
+  listening off**, for your admin key too.
+- **The log** has a line for each when it starts, and one when it ends, with `events=` and `seconds=`, never an event's
+  content.
+- The feeds of UniFi Protect and UniFi Access are built from Ubiquiti's API references and haven't been tried on a real
+  console yet.
 
 ### `writes:`, the write allowlist
 
@@ -214,7 +264,8 @@ The check runs before anything is sent, and before any secret-source read. To wr
 actually does, run with `open` for a while, then run `labgate-api allow suggest <target> --since <when>` on the
 gateway. It reads the journal and prints rules that allow exactly the writes it saw. Calls with a body (`POST`,
 `PUT`, `PATCH`) and Home Assistant WebSocket writes are printed commented out, because the journal doesn't record
-bodies, so a person has to finish them.
+bodies, so a person has to finish them ([an example, step by
+step](../README.md#example-draft-the-rules-from-what-your-agent-did)).
 
 Query parameters are the exception to "exactly". With `open` the journal doesn't name them, so a write that had some is
 only listed in a comment, for you to write its rule with `query:`. For a write that a rule allowed, the journal has the
@@ -449,6 +500,9 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
   the bytes that were passed on.
 - An upload's result line has the files' names, `file=` (none for `--upload`), and their total `size=`, never their
   content. One that failed part-way has the bytes that were passed on.
+- A `listen` has a `status=start` line, a read's too, and one when it ends, `method=LISTEN`, with how many events it
+  returned, `events=`, and how long it listened, `seconds=`. Its `path=` is the feed, or Home Assistant's message type
+  and, for a read, the event type.
 - Values are single tokens: spaces, quotes, `=`, `\` and control characters become `_`, at most 200 characters.
 - **Never logged:** bodies, `--jq` filters, responses, the values in a query string, and key values. Home
   Assistant webhook ids in a path are redacted, because they work as credentials.
@@ -492,7 +546,7 @@ What posts, how bursts are grouped, what happens when Slack is down, and the man
 `labgate.yaml` holds the site settings: the gateway's name, the caller role, where the secrets and state live, the
 time zone, the certificate check's hour and days, the write budget (`max_writes_per_window`, default 30 writes per
 caller in 5 minutes), the caps on a device's answer (`max_response_mib`) and on a file fetched (`max_download_mib`) or
-sent (`max_upload_mib`), the
+sent (`max_upload_mib`), listening (`max_listeners`, `max_listen_seconds` and `max_listen_events`), the
 notifier, and each target. It holds no
 secrets. A root-owned `max-writes-per-window` file beside it, one number from 0 to 999, sets one gateway's own
 budget over the file's value (a bad file is ignored).
@@ -504,6 +558,28 @@ budget over the file's value (a bad file is ignored).
 - It must be a regular file owned by root and not writable by group or other.
 - `labgate-api init`, run on the gateway itself (never over SSH), asks for the settings on a terminal and writes a
   read-only file. It writes only once the file loads as the gateway will load it, and never over an existing file.
+
+**Other names, for an install that already has them.** Leave these out and nothing changes:
+
+| Setting under `gateway:` | Default | What |
+|---|---|---|
+| `refs_file` | `secret-refs` | The name of the file of secret references, beside `labgate.yaml`. A plain name (a-z, 0-9 and `-`, starting with a letter), never one of labgate's own files |
+| `run_dir` | `/run/labgate` | The directory the boot fetch keeps its copy in. It must be under `/run`, which is in memory, so the values never reach a disk or a backup. Make it with your unit's `RuntimeDirectory=` |
+| `units.secrets` | `labgate-secrets.service` | Your boot fetch unit's name, for messages and Slack posts |
+| `units.actions` | `labgate-actions.service` | Your actions timer's service, for the Slack posts that say where its log is |
+
+`units` only changes what messages say: it doesn't create or rename a unit. This page uses the default names.
+
+```yaml
+gateway:
+  refs_file: key-refs
+  run_dir: /run/gateway
+  units: {secrets: gateway-fetch.service, actions: gateway-timer.service}
+```
+
+After changing `refs_file` or `run_dir`, move the file, change your units to match (and a path unit that watches the
+file) and run the fetch. With a new `run_dir`, calls that need a fetched key are refused until it has run. While the file
+isn't under its new name, its keys are taken as not set.
 
 ## Secrets backends
 
@@ -538,6 +614,7 @@ Then a `secret-refs` line `UNIFI_NETWORK_API_KEY=1password:op://Gateway/unifi/cr
 | `env_prefix` | Optional. The prefix of the tool's own variables (`OP_`, `BAO_`): `env:` may set any name that starts with it |
 | `env_allow` | Optional. Other names `env:` may set, one by one |
 | `timeout` | Optional. Seconds, 1 to 120, default 20 |
+| `wait_for` | Optional. A host name, such as `vault.example.com`, that the boot fetch waits for DNS to resolve before it reads anything ([below](#the-boot-fetch-and-its-cache)) |
 | `ref_spaces` | Optional. `true` lets a reference hold spaces (1Password item names may); default `false` |
 | `ref_pattern` | Optional. A regular expression every reference to this source must match whole, checked before the command runs. Use it to narrow references to the shape your tool expects |
 
@@ -545,7 +622,7 @@ Then a `secret-refs` line `UNIFI_NETWORK_API_KEY=1password:op://Gateway/unifi/cr
 make a reference. A secrets-file value that looks like one (`op://…`, or `<source>:…` for a defined source)
 refuses every call, saying to move it, so a reference is never sent to a device as a key. A key in both the secrets
 file and `secret-refs` refuses every call too (delkey the secrets-file one), so a stale literal can't come back if
-`secret-refs` goes missing. While a file named `hl-keys` (the old name of `secret-refs`) sits beside
+`secret-refs` goes missing. While a file named `hl-keys` (the old name of `secret-refs`, unless `refs_file` names it) sits beside
 `labgate.yaml`, every call is refused.
 
 **The environment is an allowlist.** The command gets `PATH=/usr/bin:/bin` (not `/usr/local/bin`: a wrapper script
@@ -614,9 +691,14 @@ Sources are read by the boot fetch only. A call never runs one: it reads the cop
   messages; none is shipped) at boot, when the file changes and daily, reads each reference once into
   `/run/labgate/secrets`. That is the unit's `RuntimeDirectory`: tmpfs, owned by the gateway user, the file mode
   600, at most 8 MiB. Over SSH it is refused (`fetch-secrets-restricted`, posted) for every role.
+- **Waiting for DNS.** A container or VM can start the unit before its DNS answers, and then every read fails until the
+  unit's next try. With `wait_for: <host name>` on a source, the fetch first looks that name up every 2 seconds until it
+  resolves, for about 60 seconds at most (all sources together), then reads anyway. Only sources the `secret-refs` file
+  uses count. Without the line nothing waits. If it's stopped while waiting, the copy stays as it was. Slack gets
+  a post, so a `TimeoutStartSec` too short for the wait shows.
 - The unit must use `KillMode=control-group` (systemd's default), so that stopping it kills every process a source
   started, even one that left its process group, and a `TimeoutStartSec` longer than all its reads can take
-  (the references times each source's `timeout`, plus a margin):
+  (the references times each source's `timeout`, plus 60 seconds if a source has `wait_for`, plus a margin):
 
   ```ini
   [Unit]
@@ -638,7 +720,8 @@ Sources are read by the boot fetch only. A call never runs one: it reads the cop
   the reads that finished are written as any run's and the ones not reached as errors, and the stop is posted. So a
   fetch that keeps being stopped (a `TimeoutStartSec` too short) shows, rather than leaving an old copy looking
   current. A stop during the reads with none of them finished leaves a working copy as it was; a stop before the reads
-  begin (while the fetch reads its files) removes the copy, failing closed. `SIGKILL` can't be caught; then the unit's
+  begin (while the fetch reads its files) removes the copy, failing closed, but one during a `wait_for` wait leaves it
+  as it was. `SIGKILL` can't be caught; then the unit's
   control group is what stops the sources. A tool that puts a process in a process group of its own (`setpgid`, a
   shell's job control) escapes the group kill but not the control group; one that also leaves the control group
   can't be contained by either.

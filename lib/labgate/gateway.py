@@ -77,7 +77,8 @@ VERBS = frozenset({"check", "setkey", "delkey", "actions", "init", "allow", "hel
 # the device. A name ending in _ is a prefix. These always hold; any other plugin names its own in its file
 # (SECRET_KEYS, api.secret_key: labgate.plugins), checked too once lib/plugins/ has loaded (labgate.cli).
 PLUGIN_SECRET_KEYS = ("GITHUB_TOKEN", "MAIL_", "MAILBOX_")
-PLUGIN_DIR = os.path.join(INSTALL, "lib", "plugins")
+# Beside the labgate package, whatever the directory they share is called (lib/ as installed)
+PLUGIN_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "plugins")
 
 
 def _plugin_names():
@@ -132,6 +133,8 @@ DEFAULT_MAX = 20000
 MAX_RESPONSE = CFG.max_response_mib * 1024 * 1024   # gateway.max_response_mib: a device answer past it is refused
 MAX_DOWNLOAD = CFG.max_download_mib * 1024 * 1024   # gateway.max_download_mib: a --binary answer's own cap, 0 none
 MAX_UPLOAD = CFG.max_upload_mib * 1024 * 1024   # gateway.max_upload_mib: the files one call may send, 0 no limit
+MAX_LISTENERS = CFG.max_listeners   # gateway.max_listeners: listening at once (labgate.listen), 0 off
+MAX_LISTEN_SECONDS, MAX_LISTEN_EVENTS = CFG.max_listen_seconds, CFG.max_listen_events   # one listen's, at most
 STATE_DIR = CFG.state_dir if not CONFIG_ERROR else "/dev/null/no-state"   # nowhere: every call is refused anyway
 SEQ_FILE = os.path.join(STATE_DIR, "seq")
 ACTIONS_STATE = os.path.join(STATE_DIR, "actions-last.json")   # labgate-api --actions: each row's last run (labgate.cli)

@@ -12,7 +12,7 @@ Both are for an admin on the gateway itself: from any SSH key (labgate-ssh sets 
 admin's key too: gateway.restricted()) labgate.cli refuses them first (setup-not-local), so neither reads a key, a
 journal or a terminal for a client. Every import at the top (install.sh swaps lib/ under running calls).
 """
-import json, os, pwd, re, subprocess, sys
+import contextlib, json, os, pwd, re, subprocess, sys
 
 from labgate import config, gateway, policy, writes
 from labgate.targets import typemap
@@ -255,7 +255,8 @@ def _questions(ask):
 
 # --- allow suggest ---------------------------------------------------------------------------------------------------
 
-HL_USER = "labgate"   # the user labgate-api runs as on a gateway (install.sh's, the timer's User=): its lines' _UID
+# The user labgate-api runs as on a gateway (install.sh's, the timer's User=; hl: an older install's): its lines' _UID
+GATEWAY_USERS = ("labgate", "hl")
 BODY_METHODS = ("POST", "PUT", "PATCH")   # may have sent a body, which the journal doesn't record
 
 
@@ -326,9 +327,13 @@ def seen_writes(lines, t):
         if len(method) > 200 or len(role) > 200:
             seen.notes[f"{method[:40]} {path[:80]}"] = "a logged field was cut at 200 characters"
             continue
-        if method == "WS":
-            typ = path[5:] if path.startswith("type:") else path
-            if policy.is_read(t.name, "WS", "", {"type": typ}):
+        if method == "LISTEN" and not path.startswith("type:"):   # a UniFi feed: always a read
+            continue
+        if method in ("WS", "LISTEN"):   # a listen's message is a WebSocket one, to the ws: rules
+            typ, event = path[5:] if path.startswith("type:") else path, ""
+            if method == "LISTEN":   # type:<type>, and for a read its event type
+                typ, _, event = typ.partition(":")
+            if policy.is_read(t.name, method, "", {"type": typ, "event_type": event}):
                 continue
             if role == "admin":
                 seen.admin += 1
@@ -464,6 +469,8 @@ def suggest(t, seen, since, source):
                  "# (any service, any entity), and the journal has only the type. Each needs values: to narrow it:"]
         for typ, s in sorted(seen.ws.items()):
             head.append(f"#   - {{type: {_q(typ)}, values: {{<key>: <pattern>}}{_roles_part(sorted(s['roles']))}}}"
+                        + ("   # values: {event_type: …}, or it allows call_service's events, which can hold codes"
+                           if typ == "subscribe_events" else "")
                         + ("" if s["ok"] else "   # every one failed"))
     if notes:
         head += ["# Seen, but no rule:"] + [f"#   {w}: {why}" for w, why in sorted(notes.items())]
@@ -480,6 +487,14 @@ def load_back(text, t):
     cfg = config.parse(doc, "suggest", gateway.PLUGIN_KEYS, later=True)
     return writes.resolve(cfg.targets[t.name].writes, {}, policy.ROLES - {"admin"}, gateway.CALLER_ROLE,
                           f"targets.{t.name}.writes", ws="ws" in config.TYPES[t.type])
+
+
+def _gateway_uid():
+    """The uid of the first of GATEWAY_USERS there is here, or KeyError."""
+    for name in GATEWAY_USERS:
+        with contextlib.suppress(KeyError):
+            return pwd.getpwnam(name).pw_uid
+    raise KeyError(GATEWAY_USERS[0])
 
 
 def _journal(since, uid):
@@ -527,9 +542,9 @@ def allow(args):
             sys.exit(f"{gateway.PROG}: {opts['--journal-file']}: {type(e).__name__}")
     else:
         try:
-            uid = int(opts["--uid"]) if "--uid" in opts else pwd.getpwnam(HL_USER).pw_uid
+            uid = int(opts["--uid"]) if "--uid" in opts else _gateway_uid()
         except KeyError:
-            sys.exit(f"{gateway.PROG}: no user {HL_USER} here: give --uid <the uid {gateway.PROG} runs as>")
+            sys.exit(f"{gateway.PROG}: no user {GATEWAY_USERS[0]} here: give --uid <the uid {gateway.PROG} runs as>")
         source = f"journalctl -t {gateway.GW} _UID={uid} (only lines logged as that uid)"
         lines = _journal(opts["--since"], uid)
     text, checks = suggest(t, seen_writes(lines, t), opts["--since"], source)

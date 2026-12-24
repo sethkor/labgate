@@ -48,6 +48,13 @@ TYPES = {
 GATEWAY_NAME = re.compile(r"[a-z][a-z0-9]{1,15}")
 ROLE_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 TARGET_NAME = re.compile(r"[a-z][a-z0-9-]{1,30}")
+# The secret-refs file's name (gateway.refs_file), never another file labgate reads or runs there
+REFS_NAME = re.compile(r"(?!(?:instance|targets|max-writes-per-window|setkey-keys|source-keys|slack-webhook"
+                       r"|slack-webhook-routine|lib|modules|hl|hl-ssh|labgate-api|labgate-ssh)$)[a-z][a-z0-9-]{1,31}")
+UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.service")
+# A host the boot fetch waits for (a source's wait_for): a DNS name, no scheme, port or path
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+WAIT_HOST = re.compile(rf"(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*")
 SITE = re.compile(r"[A-Za-z0-9_-]+")
 # A certificate's SHA-256 (unifi-access's cert_sha256): 64 hex digits, either case, bare or in colon-separated pairs as
 # openssl x509 -fingerprint prints them (the part after "="); kept lower case without colons
@@ -102,10 +109,16 @@ DEFAULTS = {
     "min_days": 14,
     "hints": {"log": "journalctl -t {name}", "log_unit": "journalctl -u {unit}", "client_ssh": "ssh {name}",
               "admin_ssh": "ssh -t {name}-admin"},
+    "run_dir": "/run/labgate",
+    "refs_file": "secret-refs",
+    "units": {"secrets": "labgate-secrets.service", "actions": "labgate-actions.service"},
     "max_writes_per_window": 30,
     "max_response_mib": 32,
     "max_download_mib": 1024,
     "max_upload_mib": 1024,
+    "max_listeners": 2,   # leaves the MCP server half of its four calls at a time
+    "max_listen_seconds": 300,
+    "max_listen_events": 100,
     "alerts_label": "the alerts channel",
     "routine_label": "the routine channel",
     "webhook_source": "the installer's webhook file",
@@ -136,10 +149,16 @@ class Config:
         self.tz_name, self.tz = "UTC", timezone.utc
         self.check_hour, self.min_days = DEFAULTS["check_hour"], DEFAULTS["min_days"]
         self.hints = dict(DEFAULTS["hints"])
+        self.run_dir = DEFAULTS["run_dir"]
+        self.refs_file = DEFAULTS["refs_file"]
+        self.units = dict(DEFAULTS["units"])
         self.max_writes_per_window = DEFAULTS["max_writes_per_window"]
         self.max_response_mib = DEFAULTS["max_response_mib"]
         self.max_download_mib = DEFAULTS["max_download_mib"]
         self.max_upload_mib = DEFAULTS["max_upload_mib"]
+        self.max_listeners = DEFAULTS["max_listeners"]
+        self.max_listen_seconds = DEFAULTS["max_listen_seconds"]
+        self.max_listen_events = DEFAULTS["max_listen_events"]
         self.notify = None
         self.notifier = "none"
         self.alerts_label = DEFAULTS["alerts_label"]
@@ -205,12 +224,14 @@ class SecretSource:
     REF_SLOT), token (the secrets.env key of its token, or None), token_env (the environment variable the child gets
     it in; token's name by default), env ({name: value}: fixed, non-secret settings for the child; env_prefix and
     env_allow say which names), timeout (seconds), ref_spaces (a reference may hold spaces), ref_pattern (None, or a
-    compiled regex every reference must fullmatch too), line (for messages)."""
+    compiled regex every reference must fullmatch too), wait_for (None, or a host name the boot fetch waits for DNS to
+    resolve before its reads), line (for messages)."""
 
     def __init__(self, name, line):
         self.name, self.line = name, line
         self.command, self.token, self.token_env, self.env, self.timeout = (), None, None, {}, 20
         self.env_prefix, self.env_allow, self.ref_spaces, self.ref_pattern = None, (), False, None
+        self.wait_for = None
 
     def ref_ok(self, ref):
         """True when ref is a reference this source takes: the charset (spaces only with ref_spaces) and its
@@ -459,8 +480,9 @@ def defaults(path, plugin_keys=None):
 def _gateway(cfg, path, node):
     g = _mapping(path, node, "gateway")
     _check_keys(path, g, {"name", "caller_role", "secrets_file", "state_dir", "timezone", "certs", "hints",
-                          "max_download_mib", "max_response_mib", "max_upload_mib",
-                          "max_writes_per_window"}, "gateway")
+                          "refs_file", "run_dir", "units",
+                          "max_download_mib", "max_listen_events", "max_listen_seconds", "max_listeners",
+                          "max_response_mib", "max_upload_mib", "max_writes_per_window"}, "gateway")
     v = lambda k: g[k][1]
     if "name" in g:
         cfg.name = _matching(GATEWAY_NAME, "a lower-case name, 2 to 16 letters and digits")(path, v("name"),
@@ -494,6 +516,20 @@ def _gateway(cfg, path, node):
         _check_keys(path, h, set(HINT_FIELDS), "gateway.hints")
         for k, (_, n) in h.items():
             cfg.hints[k] = template(HINT_FIELDS[k])(path, n, f"gateway.hints.{k}")
+    if "refs_file" in g:   # its name only: it stays beside labgate.yaml, in root's directory
+        cfg.refs_file = _matching(REFS_NAME, "a file name of a-z, 0-9 and - (secret-refs), not one of labgate's own")(
+            path, v("refs_file"), "gateway.refs_file")
+    if "run_dir" in g:   # the boot fetch's copy goes in it: tmpfs, so never on a disk or in a backup
+        d = _file_path(path, v("run_dir"), "gateway.run_dir", home=False)
+        if os.path.normpath(d) != d or not d.startswith("/run/"):
+            raise _err(path, v("run_dir"), f"gateway.run_dir: a directory under /run (/run/labgate), not {d[:80]!r}")
+        cfg.run_dir = d
+    if "units" in g:   # the names of the units you wrote for the boot fetch and the actions timer
+        u = _mapping(path, v("units"), "gateway.units")
+        _check_keys(path, u, set(DEFAULTS["units"]), "gateway.units")
+        for k, (_, n) in u.items():
+            cfg.units[k] = _matching(UNIT_NAME, "a systemd service's name, ending in .service")(
+                path, n, f"gateway.units.{k}")
     if "max_writes_per_window" in g:   # a caller's writes per 5-minute window, 0 none
         cfg.max_writes_per_window = _int_range(0, 999)(path, v("max_writes_per_window"),
                                                         "gateway.max_writes_per_window")
@@ -503,6 +539,12 @@ def _gateway(cfg, path, node):
         cfg.max_download_mib = _int_range(0, 99999)(path, v("max_download_mib"), "gateway.max_download_mib")
     if "max_upload_mib" in g:   # a call sending more than this is refused (cli), 0 no limit
         cfg.max_upload_mib = _int_range(0, 99999)(path, v("max_upload_mib"), "gateway.max_upload_mib")
+    if "max_listeners" in g:   # labgate.listen: how many may listen to events at once, 0 none
+        cfg.max_listeners = _int_range(0, 20)(path, v("max_listeners"), "gateway.max_listeners")
+    if "max_listen_seconds" in g:
+        cfg.max_listen_seconds = _int_range(1, 3600)(path, v("max_listen_seconds"), "gateway.max_listen_seconds")
+    if "max_listen_events" in g:
+        cfg.max_listen_events = _int_range(1, 10000)(path, v("max_listen_events"), "gateway.max_listen_events")
 
 
 def _notify(cfg, path, node):
@@ -541,7 +583,7 @@ def _secret_sources(cfg, path, node):
         s = SecretSource(name, knode.start_mark.line + 1)
         e = _mapping(path, vnode, where)
         _check_keys(path, e, {"command", "token", "token_env", "env", "env_prefix", "env_allow", "timeout",
-                              "ref_spaces", "ref_pattern"}, where)
+                              "ref_spaces", "ref_pattern", "wait_for"}, where)
         if "command" not in e:
             raise _err(path, knode, f"{where}: command is required")
         cnode = e["command"][1]
@@ -625,6 +667,9 @@ def _secret_sources(cfg, path, node):
                 s.ref_pattern = re.compile(v)
             except (re.error, OverflowError) as x:   # OverflowError: a repeat count past re's limit (a{4294967296})
                 raise _err(path, e["ref_pattern"][1], f"{where}.ref_pattern: not a regular expression ({x})") from None
+        if "wait_for" in e:
+            s.wait_for = _matching(WAIT_HOST, "a host name (vault.example.com), no scheme or port")(
+                path, e["wait_for"][1], f"{where}.wait_for")
         cfg.secret_sources[name] = s
 
 

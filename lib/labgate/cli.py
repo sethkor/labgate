@@ -8,6 +8,7 @@ Usage:
                                                      # send a file in a form, its bytes on stdin (each option repeats)
   labgate-api <target> <METHOD> <path> --upload <bytes> [--upload-type <type>]   # the same, the file as the whole body
   labgate-api <home-assistant target> ws '<json message>' [--jq FILTER]  # Home Assistant WebSocket API
+  labgate-api <target> listen '<json message>' [--jq FILTER]   # a device's events for a while
   labgate-api check                                  # test every credential and every certificate
   labgate-api help [--json]                          # what this role may run here (--json: labgate-help version 1)
   labgate-api classify <target> <METHOD> <path>      # the gateway's verdict on a call, nothing sent: effect, allowed, why
@@ -54,7 +55,8 @@ Paths are relative to each target's API root, e.g.
 # (install.sh swaps lib/ under running calls).
 import contextlib, fcntl, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, time
 
-from labgate import certs, config, gateway, http, keys, plugins, policy, secrets, setup, targets, uploads, writes
+from labgate import (certs, config, gateway, http, keys, listen, plugins, policy, secrets, setup, targets, uploads,
+                     writes)
 from labgate import help as helpdoc   # not the builtin help
 from labgate.targets import typemap
 
@@ -69,6 +71,7 @@ from labgate.targets import typemap
 JQ_WORDS = re.compile(r"\$(?:ENV|__loc__|__prog_args)\b"
                       r"|\b(?:import|include|modulemeta|get_search_list|env|input_filename)\b")
 EXIT_JQ = 5                          # jq's own code for a filter that failed on its input
+JQ_ERROR_MIN = 1000                  # a failed --jq's error is cut at --max, but never under this many characters
 JQ_TIMEOUT = 10                      # seconds
 JQ_MEMORY = 128 * 1024 * 1024        # RLIMIT_AS, bytes
 JQ_OUTPUT = 32 * 1024 * 1024         # RLIMIT_FSIZE on its output files, bytes (SIGXFSZ past it)
@@ -145,6 +148,9 @@ def emit(status, out, jq, limit, raw):
     if cut:
         print(f"…[truncated {cut} chars; narrow with --jq, or --max 0 for all of it]", file=sys.stderr)
     if failed:   # never as the answer, exit 0: a script would read it as data
+        over = len(failed) - (max(limit, JQ_ERROR_MIN) if limit else len(failed))
+        if over > 0:   # `debug` or error(.) can write the whole answer here; its end is kept, where jq's own error is
+            failed = f"[jq's error: its first {over} characters left out; --max 0 for all of it]…\n{failed[over:]}"
         print(failed, file=sys.stderr)
         if status < 400:
             print(f"{gateway.PROG}: only --jq failed: the answer had come (HTTP {status}), so don't repeat a write",
@@ -588,6 +594,8 @@ def _main(argv):
             policy.check_write(target, "WS", "", msg=json.loads(path))
         except json.JSONDecodeError:
             pass
+    elif method.lower() == "listen" and policy.TARGETS[target].listen:   # its message too (listen.call checks again)
+        listen.check(target, path)
     if binary:   # labgate.yaml's downloads:, after writes: (a download that counts as a write needs both)
         policy.check_download(target, method, sent)
     if upload and gateway.MAX_UPLOAD and upload.size > gateway.MAX_UPLOAD:
@@ -603,6 +611,8 @@ def _main(argv):
     special = policy.TARGETS[target].methods.get(method.lower())   # hass ws
     if special:
         status, out = special(env, path)
+        if getattr(out, "lost", False):   # listen's: the events that came, then exit 1, as the device went away
+            return emit(status, out, opts["--jq"], int(opts["--max"]), raw) or 1
     else:
         if not path.startswith("/"):
             path = "/" + path

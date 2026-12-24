@@ -209,7 +209,7 @@ credentials. The second is up to the agent platform, not the gateway.
 | Journal lines deleted | Ids are `<gateway>-<boot>-<seq>`, so a gap in `seq` is a missing line. Each Slack post carries the id of its journal line |
 | Credential sent to the wrong place | Device URLs come from `labgate.yaml` only, and every one must be `https://`. Certificates are verified (chain and name) on every call, or pinned per site (UniFi Access: no pin, no call). A redirect to another host or to plain HTTP drops the credential headers |
 | An expiring device certificate | A daily check posts while any certificate it reaches has fewer than 14 days left or fails to verify (a pinned certificate is checked against its pin only) |
-| A reference is sent to a device as a key | References live only in the root-owned `secret-refs` file; every secrets-file value is literal. A secrets-file value that looks like a reference (`op://…`, `<source>:…`), or the old `hl-keys` file, refuses every call until it's moved |
+| A reference is sent to a device as a key | References live only in the root-owned `secret-refs` file; every secrets-file value is literal. A secrets-file value that looks like a reference (`op://…`, `<source>:…`), or the old `hl-keys` file (unless `refs_file` names it), refuses every call until it's moved |
 | A secret source misbehaves | Any error, a timeout, an answer over 64 KiB or an odd value leaves the key without a value, and its calls are refused before anything is sent, and posted. When the command ends, on success too, its whole process group is killed before it is reaped; it gets no core dumps, and on Linux dies with the CLI |
 | A source's error output leaks a secret or a reference | Its error text goes to the fetch's journal only. Refusals, posts, the fetch's copy and `check` carry the source's name and a fixed reason |
 | A reference smuggles an option or a shell word | No shell runs. The reference is one whole argument, can't start with `-`, takes only letters, digits and `. _ / : @ + = , -` (spaces only where a source opts in) and must match the source's `ref_pattern`; `labgate.yaml` must put `{ref}` as an argument of its own |
@@ -284,6 +284,22 @@ credentials. The second is up to the agent platform, not the gateway.
   refused unread past that size (`ResponseTooLarge`), Home Assistant's WebSocket (`hass ws`) included. The request
   was sent, so a write it carried still happened. An answer under the cap is read whole before `--jq` and `--max`.
   A file asked for with `--binary` is the exception: it's streamed, up to `gateway.max_download_mib`.
+- **Listening shows the agent things as they happen.** It's on unless you set `gateway.max_listeners` to 0. A
+  [`listen`](design.md#listen-a-devices-events-for-a-while) that counts as a read is in the journal only, like any
+  read, and tells the agent who is at the door or which light just went on. Events are also text other people can
+  influence, so treat them as data. Each holds a connection to the device open, for at most
+  `gateway.max_listen_seconds`, and no more than `max_listeners` run at once, whoever asks. An agent that uses every
+  place keeps others from listening, not from making calls.
+- **With `writes: open` on Home Assistant, a listening agent can pick up codes.** This is allowed on purpose: `open`
+  already lets an agent make an automation that captures the same events. While it listens, it can see:
+  - a code sent with an action, such as an alarm's when someone arms or disarms it from a dashboard, or a lock's;
+  - the digits pressed on some keypads connected to Home Assistant;
+  - the ID of an NFC tag that's scanned, which works as a key if an automation opens a door on it;
+  - text such as a reply to a phone notification, or whatever an automation puts in an event of its own.
+
+  It could then use a code, to disarm the alarm for example. These listens count as writes, so with Slack each one is
+  posted. It can't see what was sent before it listened. To keep them out, use `writes:` rules instead of `open`, and
+  don't add a `ws:` rule for `subscribe_events` or `subscribe_trigger`.
 - **`downloads:` hands over files, and nobody is told.** It's off unless you set it. What it allows goes to whoever
   holds the agent's key, or controls the agent, and a download that counts as a read is in the journal only (its path,
   size and type), never posted. Think about what the files hold:

@@ -32,6 +32,15 @@
 #   max_response_mib: 32        # a device answer bigger than this is refused, not read whole
 #   max_download_mib: 1024      # a file asked for with --binary is stopped past this (0 to 99999, 0 no limit)
 #   max_upload_mib: 1024        # a call sending more than this is refused (0 to 99999, 0 no limit)
+#   max_listeners: 2            # how many calls may listen to a device's events at once (0 to 20, 0 off)
+#   max_listen_seconds: 300     # how long one of them may listen (1 to 3600)
+#   max_listen_events: 100      # how many events one may return (1 to 10000)
+#   # Only for an install that already uses other names (docs/design.md, "Configuration"):
+#   refs_file: secret-refs      # the file of secret references beside this one: a plain name
+#   run_dir: /run/labgate       # where the boot fetch keeps its copy: a directory under /run, never on a disk
+#   units:                      # your units' names, for messages (this renames nothing)
+#     secrets: labgate-secrets.service
+#     actions: labgate-actions.service
 
 # The notifier: none (nothing is posted; the audit journal has every call) or slack (docs/slack.md).
 notify: none
@@ -60,6 +69,7 @@ notify: none
 #     # env_allow: [SSL_CERT_FILE]   # a name outside env_prefix (proxies, TLS trust: only when listed)
 #     # ref_spaces: true        # references with spaces (1Password names rather than IDs)
 #     # timeout: 20             # seconds, 1 to 120
+#     # wait_for: vault.example.com   # the boot fetch waits for this name to resolve first, about 60 seconds at most
 
 # The devices. A target's name is the first word of its calls (labgate-api unifi-network GET /...) and the start of
 # its key names in the secrets file (UNIFI_NETWORK_API_KEY); its type defaults to its name. A target without a url is

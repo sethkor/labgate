@@ -9,7 +9,7 @@
         "source": "git-subdir",
         "url": "https://github.com/sethkor/labgate.git",
         "path": "plugin",
-        "ref": "v0.11.0"
+        "ref": "v0.11.1"
       },
       "description": "MCP tools for a labgate API gateway over SSH with your own key, plus the labgate-api skill"
     }

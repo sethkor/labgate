@@ -181,7 +181,7 @@ TIMEOUT = 60                   # s, then its process group is killed, exit 3
 MAX_CALLS = 2                  # at once on the gateway (flocked slots in the state directory), else wait
 BUSY_WAIT = 30                 # s waited for a slot, then refused aws-busy
 ARGS_MAX = 4096                # bytes of the call's words
-MAX_ITEMS = 1000               # --max-items added unless a smaller one is given (s3 ls takes none)
+MAX_ITEMS = 1000               # --max-items added unless a smaller one is given (s3 ls and one_page's call take none)
 JSON_PARAMS_MAX = 64           # keys in a JSON object of the operation's options (help --json's parameters)
 
 ACCOUNT = re.compile(r"[a-z][a-z0-9-]{0,39}")
@@ -538,6 +538,19 @@ def parse_call(words, s):
     return account, service, op, own, ctl
 
 
+def one_page(service, op, own, ctl):
+    """Whether this is s3api list-object-versions with S3's own page size: exactly one --max-keys, 1 to MAX_ITEMS, and
+    no --max-items. It's sent with --no-paginate in place of --max-items (the CLI refuses --max-keys beside
+    --max-items), so it's one request of at most MAX_ITEMS entries. The caller pages with --key-marker and
+    --version-id-marker: resumed from a --starting-token, the CLI drops the delete markers of the page it resumes at.
+    Anything else is False, so it keeps --max-items."""
+    if (service, op) != ("s3api", "list-object-versions") or "--max-items" in ctl:
+        return False
+    sizes = [w.partition("=")[2] if "=" in w else "".join(own[i + 1:i + 2])
+             for i, w in enumerate(own) if w.partition("=")[0] == "--max-keys"]
+    return len(sizes) == 1 and bool(re.fullmatch(r"[1-9][0-9]{0,3}", sizes[0])) and int(sizes[0]) <= MAX_ITEMS
+
+
 # --- running the CLI ---------------------------------------------------------------------------------------------
 
 def _own_dir(path):
@@ -784,14 +797,14 @@ def aws_words(args, ts):
                     [s["cli"], "sts", "get-caller-identity", "--output", "json", "--region", s["regions"][0]])
     account, service, op, own, ctl = parse_call(words, s)
     argv = [s["cli"], service, op] + own + ["--region", ctl.get("--region", s["regions"][0])]
-    ls = (service, op) == ("s3", "ls")
+    ls, paged = (service, op) == ("s3", "ls"), one_page(service, op, own, ctl)
     if not ls:
         argv += ["--output", ctl.get("--output", "json")]
         if "--query" in ctl:
             argv += ["--query", ctl["--query"]]
-        argv += ["--max-items", ctl.get("--max-items", str(MAX_ITEMS))]
+        argv += ["--no-paginate"] if paged else ["--max-items", ctl.get("--max-items", str(MAX_ITEMS))]
     return call("CALL", f"{account}/{service}/{op}", f"acct-{account}", argv,
-                text=ls or ctl.get("--output") == "text", retry_items=not ls and "--max-items" not in ctl,
+                text=ls or ctl.get("--output") == "text", retry_items=not (ls or paged) and "--max-items" not in ctl,
                 detail=logged_options(own, ctl))
 
 

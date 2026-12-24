@@ -201,6 +201,50 @@ class AwsPlugin(unittest.TestCase):
         self.assertIn("a-bucket", out)
         self.assertNotIn("--max-items", self.runs()[0]["argv"])
 
+    def test_versions_one_s3_page(self):
+        """list-object-versions with S3's own page size: --no-paginate in place of --max-items, the rest as given."""
+        gw = self.gateway()
+        self.pair(gw)
+        head = ["s3api", "list-object-versions"]
+        tail = ["--region", "us-east-1", "--output", "json"]
+        for own in (["--bucket", "b", "--max-keys", "1000"],
+                    ["--bucket", "b", "--max-keys=1"],
+                    ["--bucket", "b", "--max-keys", "500", "--key-marker", "k", "--version-id-marker", "v"]):
+            rc, _, err, _ = gw.run("aws", "prod", *head, *own)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(self.runs()[-1]["argv"], head + own + tail + ["--no-paginate"])
+        rc, _, err, _ = gw.run("aws", "prod", *head, '{"bucket": "b", "max-keys": 1000}', "--query", "IsTruncated")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.runs()[-1]["argv"], head + ["--bucket", "b", "--max-keys", "1000"] + tail +
+                         ["--query", "IsTruncated", "--no-paginate"])
+        self.assertEqual(len(self.runs()), 4)
+
+    def test_versions_near_misses_keep_max_items(self):
+        gw = self.gateway()
+        self.pair(gw)
+        versions = ("s3api", "list-object-versions", "--bucket", "b")
+        cases = [
+            (versions, "1000"),
+            ((*versions, "--starting-token", "t"), "1000"),
+            ((*versions, "--max-keys"), "1000"),
+            ((*versions, "--max-keys="), "1000"),
+            ((*versions, "--max-keys", "0"), "1000"),
+            ((*versions, "--max-keys", "1001"), "1000"),
+            ((*versions, "--max-keys", "-5"), "1000"),
+            ((*versions, "--max-keys", "ten"), "1000"),
+            ((*versions, "--max-keys", "5", "--max-keys", "5"), "1000"),
+            ((*versions, "--max-keys", "5", "--max-keys=1001"), "1000"),
+            ((*versions, "--max-keys", "5", "--max-items", "7"), "7"),
+            (("s3api", "list-objects-v2", "--bucket", "b", "--max-keys", "5"), "1000"),
+        ]
+        for words, items in cases:
+            with self.subTest(words=words):
+                rc, _, err, _ = gw.run("aws", "prod", *words)
+                self.assertEqual(rc, 0, err)
+                argv = self.runs()[-1]["argv"]
+                self.assertEqual(argv[-2:], ["--max-items", items])
+                self.assertNotIn("--no-paginate", argv)
+
     def test_whoami(self):
         gw = self.gateway()
         self.pair(gw)

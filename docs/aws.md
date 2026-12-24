@@ -310,3 +310,27 @@ what it asked for; an answer longer than 20,000 characters is cut unless you add
 and exits 3 (2 for a mistake in the words). Nothing is sent to AWS for a refused call, except one that ran past the
 output or time limit: that call did reach AWS, and was cut (its journal line, with its options, says
 `status=cut:output` or `status=cut:time`).
+
+### Long lists
+
+One call returns at most 1,000 items of an operation's main list (`s3 ls` has no such limit). When there are more, the
+answer has a `NextToken`: give it back with `--starting-token` to get the next ones. If you use `--query` or `--jq`,
+keep `NextToken` in it, or nothing tells you there was more; and add `--max 0`, so the answer isn't cut before it.
+
+**A token only carries on the main list.** Some answers hold more than one, and when the AWS CLI carries on from a
+token it can leave entries out of the others, with no error. In `s3api list-object-versions` the ones you lose are
+`DeleteMarkers`, so deleted files go unseen. For that operation, use S3's own paging instead: add `--max-keys` (1 to
+1000) and no `--max-items`.
+
+```sh
+ssh labgate@aws-gw.example.com "aws prod s3api list-object-versions --bucket my-bucket --max-keys 1000 --max 0"
+```
+
+While the answer says `"IsTruncated": true`, there is more: make the same call again with `--key-marker` and
+`--version-id-marker` set to the answer's `NextKeyMarker` and `NextVersionIdMarker`. If you use `--query` or `--jq`,
+keep those three fields in it. Each call is one request to S3, and versions and delete markers count together towards
+`--max-keys`.
+
+The gateway refuses a few file names as a `--key-marker`, because of its rules for every word: one that starts with
+`-`, is just `help`, or contains `http://`, `https://`, `file://`, `fileb://` or `@=`. If a list stops at one, list the
+rest in parts with `--prefix`.

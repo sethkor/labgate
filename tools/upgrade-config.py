@@ -174,7 +174,7 @@ def listening_is_on(targets):
 
 def notifications_are_reads(targets):
     """0.11.0, tell. Listing Home Assistant's notifications was a write; now it's a read. Not said where writes: allowed
-    it already."""
+    it already: open or a ws: rule, as no version before 0.11.0 had a preset."""
     def allowed(w):
         return w == "open" or w is not None and any(r.type == "persistent_notification/get" and not r.values for r in w.ws)
     names = [name for name, t in targets.items() if t.type == "home-assistant" and t.url and not allowed(t.writes)]

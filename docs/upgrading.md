@@ -34,9 +34,11 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   names ([configuration](design.md#configuration)), and `wait_for` on a secret source
   ([secret sources](design.md#secret-sources)). Without them everything is where it was.
 - **Your agent can now list Home Assistant's notifications** (`persistent_notification/get`) without a `writes:` line. It
-  only reads. Creating or dismissing one is still a write. No setting turns it off alone.
+  only reads. Creating or dismissing one is still a write. No setting turns it off alone. `install.sh` names the
+  targets.
 - **Over MCP, a Home Assistant target with only `ws:` rules now has its write tool,** for the message types those rules
-  allow. A target with only REST rules no longer has a `ws` or `listen` write tool, which could do nothing.
+  allow, once the plugin or MCP server on your computer is updated too. A target with only REST rules no longer has a `ws`
+  or `listen` write tool, which could do nothing.
 - **A plugin's own command** now has a `status=start` line in the log before it runs, beside any the plugin writes.
 - **With Slack:** `--actions` tried with a key that may not run it is now posted. Before, only the log had it.
 - **`allow suggest` on a machine with no `labgate` user** now reads the log lines of a user called `hl`, the older name, if

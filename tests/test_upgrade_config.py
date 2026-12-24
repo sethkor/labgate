@@ -166,7 +166,18 @@ class Steps(Case):
                                      (self.BOTH, "0.11.0", "0.12.0", ""),
                                      (pve, "0.10.0", "0.11.0", "")):
             with self.subTest(old=old, new=new):
-                self.assertEqual(self.run_on(text, old, new), (0, text, want))
+                rc, out, err = self.run_on(text, old, new)
+                err = "".join(l for l in err.splitlines(True) if "now list Home" not in l)   # that step's own test
+                self.assertEqual((rc, out, err), (0, text, want))
+
+    def test_notifications_are_told_from_0_11(self):
+        said = "note: your agent can now list Home Assistant's notifications: home-assistant (docs/upgrading.md)\n"
+        for text, old, new, told in ((HASS, "0.10.0", "0.11.0", True), (HASS, "0.11.0", "0.12.0", False),
+                                     (HASS + "    writes: open\n", "0.10.0", "0.11.0", False),   # it could already
+                                     (ACCESS, "0.10.0", "0.11.0", False)):
+            with self.subTest(text=text, old=old):
+                rc, out, err = self.run_on(text, old, new)
+                self.assertEqual((rc, out, said in err, "notifications:" in err), (0, text, told, told), err)
 
     def test_nothing_open_says_nothing(self):
         _, out, err = self.converted(HASS, "0.7.0", "0.8.0")

@@ -206,7 +206,8 @@ its log.
 
 **1. Run with `writes: open` for a few days** and use your agent as you normally would. While it's open, the agent
 can do anything its key allows. **Don't do this where that includes locks, an alarm or a garage door:** UniFi Access,
-UniFi Protect (its webhooks set off your alarm rules), or a Home Assistant that controls any. Write the rules by hand there, from [the device's examples](docs/devices.md).
+UniFi Protect (its webhooks set off your alarm rules), or a Home Assistant that controls any. Write the rules by hand
+there, from [the device's examples](docs/devices.md).
 
 **2. Print the draft,** as root on the gateway, with your target's name:
 

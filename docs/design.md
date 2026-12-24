@@ -210,7 +210,7 @@ What the JSON object can have:
 - **Why the rest are writes:** a trigger can register a webhook or subscribe to a message queue, `call_service` events
   hold what was sent to a service, such as an alarm's code, and a custom event can hold anything. `writes: open`
   allows them all ([what an agent could pick up](threat-model.md#residual-risks)), and a `ws:` rule allows either type
-  of message, by its `type`. The MCP server offers a tool for them only if the target has a REST rule too.
+  of message, by its `type`. The MCP server offers a tool for them, `listen_write`, only with one of these.
 - **Two calls can listen at once.** One more is refused (`listen-busy`) until one ends. A listener stops as soon as its
   SSH client has gone. `gateway.max_listeners` in `labgate.yaml` changes the number, and **`max_listeners: 0` turns
   listening off**, for your admin key too.
@@ -457,7 +457,7 @@ It promises:
   the rules, each with `query` and either `raw` or `files` and `body_keys`. If a role's only rules are uploads, its
   `writes` mode is `none`. The mode leaves out `ws:` rules too: Home Assistant's `ws` and `listen` verbs have a
   `write_messages` key instead, the message types the role's `ws:` rules allow. It isn't there with `writes: open`, for
-  the admin key or on a read-only target.
+  the admin key or on a read-only target. A client that doesn't know it loses only the write tool it could have offered.
 
 `help` alone prints the same as text. `classify <target> <METHOD> <path>` returns the gateway's own verdict,
 `{"effect": "read"|"write", "allowed": true|false, "why": "…"}`, from the same code a real call runs. It sends
@@ -516,6 +516,8 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
 - Writes and admin calls log a `status=start` line before acting and a result line after. Hang-up and Ctrl-C are
   ignored while a request is in flight, so the result line is written. With `notify: none` the start line
   carries `reason=unnotified`.
+- [A plugin's own command](extending.md#a-command-that-isnt-a-call-to-a-device) logs a `status=start` line too, with the
+  command as its `target=`. How it ended is logged only if the plugin does so, or if it fails without a line of its own.
 - A run that ends early for any reason still logs a `refused` line.
 
 Make the journal persistent and capped (for example `Storage=persistent`, `SystemMaxUse=100M`). Shipping it off the

@@ -443,7 +443,7 @@ def register(api):
 - **Everything else is yours:** refusals (`policy.refuse`), log lines (`policy.audit`), Slack posts and output.
   `--jq`, `--max` and `--raw` are checked as for any call, then ignored; `--binary` and the upload options are refused. `writes:` rules don't cover a command. If it changes something,
   call `policy.announce_call` just before, as [timed actions](#timed-actions-jobs-the-gateway-runs-by-itself) do: that logs
-  and posts it, and counts it in the agent's write budget.
+  and posts it, with a second `status=start` line, and counts it in the agent's write budget.
 - **The word** can't be one of labgate's own (`check`, `setkey`, …), a target's name, or one another plugin has. The
   later plugin is left out.
 - While the plugin is left out, a call of its command is refused, naming the plugin and why.

@@ -141,7 +141,8 @@ def _allowed(method, path, body):
 def _access(role):
     """help --json's access entry: the listed reads, and what writes: allows this role. Its path guards hold because
     only READS' exact paths are read, and write rules check them on every write (but for a rule that spells out a
-    webhook path: none is expected here, and an MCP client would refuse it)."""
+    webhook path: none is expected here, and an MCP client would refuse it). With writes: open the gateway checks no
+    guard on a write; an MCP client still does."""
     return {"methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
             "path_guards": ["no-percent", "no-webhook-segment", "no-dotdot-or-double-slash"],
             "reads": [{"methods": ["GET", "HEAD"], "path": re.escape(p) + "(?:\\?" + QUERY + ")?"} for p in READS],

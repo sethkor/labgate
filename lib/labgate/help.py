@@ -79,9 +79,9 @@ def writes_doc(w, role):
     """A device target's writes, as the schema's access.writes: announced (open, or role admin: policy.write_refusal
     lets every admin write by, whatever the rules say, and every admin call posts first), allowlist (its REST rules
     this role is in; body_keys only for a rule with body:, absent meaning no body; values aren't listed, the gateway
-    checks them) or none (no REST rule for this role; a ws: rule is in write_messages). A rule with query: is in allow like any other, and again in allow_query with the
-    query parameters it takes: a key of its own, since a v0.6.0 client refuses a document whose allow rule has a key it
-    doesn't know. A rule that spells out a webhook segment moves that guard onto the others (default_access)."""
+    checks them) or none (no REST rule for this role; a ws: rule is in write_messages). A rule with query: is in allow
+    like any other, and again in allow_query with the query parameters it takes: a key of its own, since a v0.6.0
+    client refuses a document whose allow rule has a key it doesn't know. A rule that spells out a webhook segment moves that guard onto the others (default_access)."""
     if role == "admin" or (w is not None and w.open):
         return {"mode": "announced"}
     # a rule for uploads (files:) is uploads_doc's: here a client would take it for a call with a JSON body

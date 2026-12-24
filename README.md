@@ -205,8 +205,8 @@ you save it."*
 its log.
 
 **1. Run with `writes: open` for a few days** and use your agent as you normally would. While it's open, the agent
-can do anything its key allows. **Don't do this where that includes locks, an alarm or a garage door:** UniFi Access, or a
-Home Assistant that controls any. Write the rules by hand there, from [the device's examples](docs/devices.md).
+can do anything its key allows. **Don't do this where that includes locks, an alarm or a garage door:** UniFi Access,
+UniFi Protect (its webhooks set off your alarm rules), or a Home Assistant that controls any. Write the rules by hand there, from [the device's examples](docs/devices.md).
 
 **2. Print the draft,** as root on the gateway, with your target's name:
 
@@ -235,13 +235,14 @@ targets:
     url: https://homeassistant.home.arpa:8123
     writes:
       rules:
+        - "DELETE /states/sensor.old"
         - method: POST
           path: /services/light/turn_on
           body: [entity_id]
           values: {entity_id: 'light\.porch'}
 ```
 
-That allows the one light. `'light\.[a-z0-9_]+'` would allow any light.
+That allows the one light, and the deletion from the draft. `'light\.[a-z0-9_]+'` would allow any light.
 
 **4. Put them in `/etc/labgate/labgate.yaml`** in place of `writes: open`, leaving out any you don't want. There's
 nothing to restart. Then run `ssh gw check` from your computer: a mistake in the file stops every call, and the message

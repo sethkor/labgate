@@ -411,6 +411,31 @@ class Validation(FakeSSH):
                     with self.assertRaisesRegex(m.ArgError, want):
                         m.build_call(parsed, tool, args, 60)
 
+    def test_write_messages(self):
+        """A message verb's write_messages: its write tool follows that list, not the target's REST rules."""
+        rule = {"methods": ["POST"], "path": "/x", "guards": []}
+        ws, call = "gw_home-assistant_ws_write", "gw_home-assistant_call_write"
+        none, some = {"mode": "none"}, {"mode": "allowlist", "allow": [rule]}
+        for writes, types, want in ((none, ["call_service"], [ws]), (none, None, []), (none, [], []),
+                                    (some, ["call_service"], [call, ws]), (some, [], [call]),
+                                    (some, None, [call, ws]),  # a gateway that doesn't say decides itself
+                                    ({"mode": "announced"}, None, [call, ws])):
+            with self.subTest(writes=writes["mode"], types=types):
+                doc = json.loads(FIXTURE.read_text())
+                target = next(t for t in doc["targets"] if t["name"] == "home-assistant")
+                target["access"]["writes"] = writes
+                if types is not None:
+                    next(v for v in target["verbs"] if v["name"] == "ws")["write_messages"] = types
+                parsed = m.parse_help(doc)
+                tools = {t.name: t for t in m.build_tools(parsed)}
+                self.assertEqual(sorted(n for n in tools if n in (ws, call)), want)
+                self.assertEqual(tools["gw_home-assistant_ws"].write_tool, ws if ws in want else None)
+                self.assertNotIn(ws, {t.name for t in m.build_tools(parsed, read_only=True)})
+                if ws in want:
+                    self.assertEqual("message types are allowed (call_service)" in m.tool_description(tools[ws]),
+                                     bool(types))
+                    m.build_call(parsed, tools[ws], {"message": {"type": "call_service"}}, 60)
+
     def test_a_write_needs_one_rule_that_takes_its_body(self):
         rule = {"methods": ["PUT"], "path": "/x", "guards": []}
         doc = json.loads(FIXTURE.read_text())

@@ -178,7 +178,8 @@ To let the agent set off one of Protect's alarm rules, name that rule's webhook 
 ```
 
 A `{name}` never stands in for a webhook's ID, because the ID decides what happens. Slack and the
-gateway's log leave the ID out, so they say only that a webhook was called, not which one.
+gateway's log leave the ID out, so they say only that a webhook was called, not which one. So write a webhook's rule by
+hand: `allow suggest` can't draft one. `writes: open` allows every webhook, so the agent could set off any alarm rule.
 
 Allowed and refused writes are posted to Slack [as above](#before-you-start).
 

@@ -490,10 +490,10 @@ def load_back(text, t):
 
 
 def _gateway_uid():
-    """The uid of the first of GATEWAY_USERS there is here, or KeyError."""
+    """(name, uid) of the first of GATEWAY_USERS there is here, or KeyError."""
     for name in GATEWAY_USERS:
         with contextlib.suppress(KeyError):
-            return pwd.getpwnam(name).pw_uid
+            return name, pwd.getpwnam(name).pw_uid
     raise KeyError(GATEWAY_USERS[0])
 
 
@@ -542,10 +542,12 @@ def allow(args):
             sys.exit(f"{gateway.PROG}: {opts['--journal-file']}: {type(e).__name__}")
     else:
         try:
-            uid = int(opts["--uid"]) if "--uid" in opts else _gateway_uid()
+            user, uid = ("", int(opts["--uid"])) if "--uid" in opts else _gateway_uid()
         except KeyError:
-            sys.exit(f"{gateway.PROG}: no user {GATEWAY_USERS[0]} here: give --uid <the uid {gateway.PROG} runs as>")
-        source = f"journalctl -t {gateway.GW} _UID={uid} (only lines logged as that uid)"
+            sys.exit(f"{gateway.PROG}: no user {' or '.join(GATEWAY_USERS)} here: "
+                     f"give --uid <the uid {gateway.PROG} runs as>")
+        who = f"user {user}" if user else "that uid"
+        source = f"journalctl -t {gateway.GW} _UID={uid} (only lines logged as {who})"
         lines = _journal(opts["--since"], uid)
     text, checks = suggest(t, seen_writes(lines, t), opts["--since"], source)
     if checks:   # what it prints must load back and allow each write it was made from

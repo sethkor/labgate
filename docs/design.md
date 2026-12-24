@@ -455,7 +455,9 @@ It promises:
   query string for the gateway to check. A rule with `files:` isn't in `allow` at all, because a client would take it for
   a call with JSON. It's in the target's `access` under `uploads`: `flags`, the options that send a file; `mode`; and
   the rules, each with `query` and either `raw` or `files` and `body_keys`. If a role's only rules are uploads, its
-  `writes` mode is `none`.
+  `writes` mode is `none`. The mode leaves out `ws:` rules too: Home Assistant's `ws` and `listen` verbs have a
+  `write_messages` key instead, the message types the role's `ws:` rules allow. It isn't there with `writes: open`, for
+  the admin key or on a read-only target.
 
 `help` alone prints the same as text. `classify <target> <METHOD> <path>` returns the gateway's own verdict,
 `{"effect": "read"|"write", "allowed": true|false, "why": "…"}`, from the same code a real call runs. It sends
@@ -565,8 +567,8 @@ budget over the file's value (a bad file is ignored).
 |---|---|---|
 | `refs_file` | `secret-refs` | The name of the file of secret references, beside `labgate.yaml`. A plain name (a-z, 0-9 and `-`, starting with a letter), never one of labgate's own files |
 | `run_dir` | `/run/labgate` | The directory the boot fetch keeps its copy in. It must be under `/run`, which is in memory, so the values never reach a disk or a backup. Make it with your unit's `RuntimeDirectory=` |
-| `units.secrets` | `labgate-secrets.service` | Your boot fetch unit's name, for messages and Slack posts |
-| `units.actions` | `labgate-actions.service` | Your actions timer's service, for the Slack posts that say where its log is |
+| `units.secrets` | `labgate-secrets.service` | Your boot fetch unit's name, for messages and Slack posts. Letters, digits and `_ . @ -`, starting with a letter or digit and ending in `.service` |
+| `units.actions` | `labgate-actions.service` | Your actions timer's service, for the Slack posts that say where its log is. The same characters |
 
 `units` only changes what messages say: it doesn't create or rename a unit. This page uses the default names.
 
@@ -578,8 +580,9 @@ gateway:
 ```
 
 After changing `refs_file` or `run_dir`, move the file, change your units to match (and a path unit that watches the
-file) and run the fetch. With a new `run_dir`, calls that need a fetched key are refused until it has run. While the file
-isn't under its new name, its keys are taken as not set.
+file) and run the fetch. With a new `run_dir`, calls that need a fetched key are refused until it has run. Then
+delete the old directory: with `RuntimeDirectoryPreserve=yes` it keeps its copy of the keys in memory until a reboot.
+While the file isn't under its new name, its keys are taken as not set.
 
 ## Secrets backends
 
@@ -698,7 +701,8 @@ Sources are read by the boot fetch only. A call never runs one: it reads the cop
   a post, so a `TimeoutStartSec` too short for the wait shows.
 - The unit must use `KillMode=control-group` (systemd's default), so that stopping it kills every process a source
   started, even one that left its process group, and a `TimeoutStartSec` longer than all its reads can take
-  (the references times each source's `timeout`, plus 60 seconds if a source has `wait_for`, plus a margin):
+  (the references times each source's `timeout`, plus about 60 seconds and a DNS timeout if a source has `wait_for`,
+  plus a margin):
 
   ```ini
   [Unit]

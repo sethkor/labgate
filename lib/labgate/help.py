@@ -96,6 +96,19 @@ def writes_doc(w, role):
     return dict({"mode": "allowlist", "allow": allow}, **({"allow_query": asks} if asks else {}))
 
 
+def write_messages(verb, t, role, mode):
+    """verb (a WebSocket one: its read_when is rules on the message) with write_messages, the message types this role's
+    ws: rules allow it to send besides the reads: for listen, only a subscription's. mode "none" is said of the REST
+    rules alone, so without this a client can't tell that a target with only ws: rules takes writes. A key a client
+    may ignore. Left out where nothing limits the role, and on a read-only target. A rule's values: aren't said: the
+    gateway checks them."""
+    if not isinstance(verb.get("read_when"), list) or t.writes is None or mode == "announced":
+        return verb
+    types = sorted({r.type for r in t.writes.ws if role in r.roles
+                    and (verb["name"] != "listen" or t.listen.problem({"type": r.type}) is None)})
+    return dict(verb, write_messages=types) if types or mode != "none" else verb
+
+
 def downloads_doc(t, role):
     """A target's downloads for this role, as access.downloads, or None when it has none (then the key is left out, so
     a gateway whose labgate.yaml has no downloads: answers as before): mode open, or allowlist with the rules this role
@@ -197,7 +210,9 @@ def target_doc(name, t, role, prole):
     if prole is None:
         calls = h.get("write_calls", {})
         listens = listen.verb(t.listen) if t.listen is not None else None
-        verbs += [dict(v, argv=[name] + list(v["argv"])) for v in (*h.get("verbs", ()), *([listens] if listens else ()))
+        mode = access["writes"]["mode"]
+        verbs += [write_messages(dict(v, argv=[name] + list(v["argv"])), t, role, mode)
+                  for v in (*h.get("verbs", ()), *([listens] if listens else ()))
                   if v["name"] not in calls or policy.write_refusal(name, *calls[v["name"]]()) is None]
     return {"name": name, "title": t.title or name, "access": access, "verbs": verbs}
 
@@ -267,6 +282,8 @@ def text(doc):
             tag = "" if v["effect"] == "depends" else f" [{v['effect']}]"
             lines.append(f"  {gateway.PROG} {_usage_of(v)}{tag}")
             lines.append(f"      {v['description']}")
+            if v.get("write_messages"):
+                lines.append(f"      write messages allowed: {', '.join(v['write_messages'])}")
         reads = "; ".join(f"{' '.join(r['methods'])} {r['path']}"
                           + (f" (no {'/'.join(r['deny_segments'])} segment)" if r.get("deny_segments") else "")
                           for r in a["reads"])

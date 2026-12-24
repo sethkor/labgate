@@ -101,10 +101,12 @@ for svc in ("weather/get_forecasts/x", "todo/get_items_x", "todo/add_item", "xwe
 check("absent: hass check_config can install packages: a write",
       *refused(ro, "hass", "POST", "/config/core/check_config", want="read-only"))
 for typ in ("extract_from_target", "get_triggers_for_target", "config/entity_registry/list_for_display",
-            "homeassistant/expose_entity/list"):
+            "homeassistant/expose_entity/list", "persistent_notification/get"):
     check(f"absent: hass ws {typ} is a read", *sent(ro, "hass", "ws", json.dumps({"type": typ})))
-for typ in ("validate_config", "homeassistant/expose_entity", "config/entity_registry/update"):
+for typ in ("validate_config", "persistent_notification/dismiss", "homeassistant/expose_entity", "config/entity_registry/update"):
     check(f"absent: hass ws {typ} is a write", *refused(ro, "hass", "ws", json.dumps({"type": typ})))
+check("absent: hass ws, creating a notification is a write", *refused(ro, "hass", "ws", json.dumps(
+      {"type": "call_service", "domain": "persistent_notification", "service": "create", "service_data": {"message": "x"}})))
 check("absent: udm backups is a read", *sent(ro, "udm", "backups"))
 check("absent: role admin isn't limited", *sent(ro, "pve", "POST", "/nodes/pve-1/qemu/101/status/start", role="admin"))
 rc, out, err, audit = ro.run("check", stub=stub)
@@ -296,7 +298,26 @@ a = access(asks, "hass")
 check("help --json: a webhook rule moves its guard onto every read and the other rules",
       "no-webhook-segment" not in a["path_guards"] and all("no-webhook-segment" in r["guards"] for r in a["reads"])
       and ["no-webhook-segment" in r["guards"] for r in a["writes"]["allow"]] == [False, True], a)
-check("... and without one it stays on the target", "no-webhook-segment" in access(rules, "hass")["path_guards"])
+def messages(gw, role="agent"):
+    """hass's writes mode, and each message verb's write_messages (None: no such key)."""
+    rc, out, err, _ = gw.run("help", "--json", stub=stub, role=role)
+    t = next(t for t in json.loads(out)["targets"] if t["name"] == "hass")
+    return t["access"]["writes"]["mode"], {v["name"]: v.get("write_messages") for v in t["verbs"] if v["name"] != "call"}
+wsonly = gateway(f"  hass:\n    type: home-assistant\n    url: '{URL}'\n    writes:\n      ws: "
+                 "[config/entity_registry/update, subscribe_trigger, {type: call_service, roles: [scoped]}]\n", plugins=True)
+for name, gw, role, want in (
+        ("only ws: rules: this role's, listen's a subscription", wsonly, "agent",
+         ("none", {"ws": ["config/entity_registry/update", "subscribe_trigger"], "listen": ["subscribe_trigger"]})),
+        ("REST and ws: rules", rules, "agent", ("allowlist", {"ws": ["call_service"], "listen": []})),
+        ("only REST rules", asks, "agent", ("allowlist", {"ws": [], "listen": []})),
+        ("read-only: no key", ro, "agent", ("none", {"ws": None, "listen": None})),
+        ("open: no key", op, "agent", ("announced", {"ws": None, "listen": None})),
+        ("role admin: no key", wsonly, "admin", ("announced", {"ws": None, "listen": None}))):
+    got = messages(gw, role)
+    check(f"help --json, write_messages, {name}", got == want, got)
+rc, out, err, _ = wsonly.run("help", stub=stub)
+check("help: the text says them too", "write messages allowed: config/entity_registry/update, subscribe_trigger" in out, out)
+check("a webhook rule's guard: without one it stays on the target", "no-webhook-segment" in access(rules, "hass")["path_guards"])
 rc, out, err, _ = asks.run("help", stub=stub)
 check("help: a rule's query parameters", "(query: purge, skiplock)" in out, out)
 rc, out, err, _ = asks.run("classify", "pve", "DELETE", D + "?purge=1", stub=stub)

@@ -143,6 +143,8 @@ refused("op_bin is gone (secret_sources instead)", "gateway: {op_bin: /usr/local
 g = parse("gateway: {refs_file: key-refs, run_dir: /run/gateway, units: {secrets: gw-fetch.service}}\n")
 check("refs_file, run_dir and units load; a unit left out keeps its default", (g.refs_file, g.run_dir) == ("key-refs", "/run/gateway")
       and g.units == {"secrets": "gw-fetch.service", "actions": "labgate-actions.service"}, vars(g))
+check("units: a template's instance loads", parse("gateway: {units: {secrets: gw-fetch@site.service}}\n").units["secrets"]
+      == "gw-fetch@site.service")
 check("units: one file's setting doesn't change the defaults", parse("").units["secrets"] == "labgate-secrets.service")
 check("run_dir: deeper under /run", parse("gateway: {run_dir: /run/a/b}\n").run_dir == "/run/a/b")
 for bad in ("instance", "targets", "max-writes-per-window", "setkey-keys", "source-keys", "slack-webhook",
@@ -152,7 +154,7 @@ for bad in ("instance", "targets", "max-writes-per-window", "setkey-keys", "sour
             "f.yaml:1: gateway.refs_file")
 for bad in ("/run", "/run/", "/run/../etc", "/run/x/..", "/run//x", "/run/./x", "/run/x/", "/runx", "/tmp/x", "/", "~/x", "run/x", ""):
     refused(f"run_dir {bad!r}: not a directory under /run", f"gateway: {{run_dir: '{bad}'}}\n", "f.yaml:1: gateway.run_dir")
-for bad in ("gw-fetch", "gw-fetch.timer", "-x.service", "a b.service", "../x.service", "$(id).service", ".service",
+for bad in ("gw-fetch", "@site.service", "gw-fetch.timer", "-x.service", "a b.service", "../x.service", "$(id).service", ".service",
             "x" * 101 + ".service"):
     refused(f"units {bad[:24]!r}: not a service's name", f"gateway:\n  units: {{secrets: '{bad}'}}\n", "f.yaml:2: gateway.units.secrets")
 refused("units: one labgate doesn't name", "gateway:\n  units: {slack: x.service}\n", "f.yaml:2: unknown key gateway.units.slack")

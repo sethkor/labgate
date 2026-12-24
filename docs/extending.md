@@ -438,6 +438,8 @@ def register(api):
   is everything as it was sent; `env` is secrets.env; `ts` the enabled targets. What came on stdin is `sys.stdin`.
 - **labgate checks the role first.** A key with a role that a plugin added can't run it: such a role runs only the
   commands in its own `Role(commands=…)`. The agent's key and **your admin key both can**, so refuse the one that shouldn't.
+- **labgate logs that it ran:** one line before your function starts, with the word as `target` and `status=start`, and
+  never the other words. What it did, and how it ended, is for your own line.
 - **Everything else is yours:** refusals (`policy.refuse`), log lines (`policy.audit`), Slack posts and output.
   `--jq`, `--max` and `--raw` are checked as for any call, then ignored; `--binary` and the upload options are refused. `writes:` rules don't cover a command. If it changes something,
   call `policy.announce_call` just before, as [timed actions](#timed-actions-jobs-the-gateway-runs-by-itself) do: that logs

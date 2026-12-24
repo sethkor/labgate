@@ -183,8 +183,44 @@ def hass_ws_call(env, arg, t):
         policy.audit("call", *logged, status=status)
     return status, out
 
-# Named write rule sets for writes: [<preset>, …] (none yet)
-PRESETS = {}
+# Named write rule sets for writes: [<preset>, …]. Once released, a preset never gains a call or a key: a labgate.yaml
+# that names it would allow more after an upgrade. A wider one gets a name of its own (a test pins these).
+# Each is a list of calls to allow, never "everything but locks": homeassistant.turn_on, a script or an automation can
+# reach a lock, so none of those is here. A service acts only on its own domain's entities (light.turn_on on a lock does
+# nothing), so no values: is needed and one call may name several. REST only: a WebSocket call_service is logged
+# without its service. Keys: Home Assistant's services.yaml (2026.12), and color_temp and kelvin for older versions.
+_WHERE = ["entity_id", "device_id", "area_id", "floor_id", "label_id"]
+_LIGHT = ["transition", "rgb_color", "rgbw_color", "rgbww_color", "color_name", "hs_color", "xy_color",
+          "color_temp_kelvin", "color_temp", "kelvin", "brightness", "brightness_pct", "brightness_step",
+          "brightness_step_pct", "white", "profile", "flash", "effect"]
+
+
+def _services(domain, services):
+    """Rules for a domain's services: {service: the keys it takes besides where}."""
+    return [{"method": "POST", "path": f"/services/{domain}/{s}", "body": _WHERE + keys}
+            for s, keys in services.items()]
+
+
+PRESETS = {
+    "lights": {
+        "note": "any light: on, off, brightness, colour and effects",
+        "rules": _services("light", {"turn_on": _LIGHT, "turn_off": ["transition", "flash"], "toggle": _LIGHT})},
+    "switches": {
+        "note": "any switch on or off, whatever it's wired to: a garage door, a siren or a server's plug too",
+        "rules": _services("switch", {"turn_on": [], "turn_off": [], "toggle": []})},
+    "scenes": {
+        "note": "any scene. A scene can unlock a lock or turn an alarm off, if yours are set up to",
+        "rules": _services("scene", {"turn_on": ["transition"]})},
+    # Not play_media: it plays any address it's given, and a voice assistant may obey what a speaker says
+    "media-players": {
+        "note": "any media player: power, volume, playback and source (on some, a saved favourite or station)",
+        "rules": _services("media_player", {
+            "turn_on": [], "turn_off": [], "toggle": [], "volume_up": [], "volume_down": [],
+            "volume_mute": ["is_volume_muted"], "volume_set": ["volume_level"], "media_play_pause": [],
+            "media_play": [], "media_pause": [], "media_stop": [], "media_next_track": [],
+            "media_previous_track": [], "media_seek": ["seek_position"], "select_source": ["source"],
+            "select_sound_mode": ["sound_mode"], "shuffle_set": ["shuffle"], "repeat_set": ["repeat"]})},
+}
 
 # help --json (labgate.help): hass ws's read_when is hass_ws_read's rules (a test checks they agree)
 HELP = {"call": "REST call under /api, e.g. GET /states/sun.sun",

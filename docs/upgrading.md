@@ -43,6 +43,10 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
     so does one with a `ws:` rule for `subscribe_events` or `subscribe_trigger`; `install.sh` names both. Some can hold
     codes, such as an alarm's ([which, and how to keep them out](threat-model.md#residual-risks)).
   - **To turn it off,** put `max_listeners: 0` under `gateway:`.
+- **New, if you want it: ready-made `writes:` rules, by name.** `writes: [lights]` lets your agent control the lights in
+  Home Assistant and nothing else ([the names](../README.md#example-let-your-agent-control-the-lights)). Nothing changes
+  until you put a name in your file. `allow suggest` now offers one where it covers what your agent did, and says when it
+  allows more than that.
 - **New settings, if you want them:** `refs_file`, `run_dir` and `units` under `gateway:`, for an install that uses other
   names ([configuration](design.md#configuration)), and `wait_for` on a secret source
   ([secret sources](design.md#secret-sources)). Without them everything is where it was.
@@ -61,7 +65,9 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
 
 **Going back to 0.10.0:** first take out every `downloads: none`, and `max_listeners`, `max_listen_seconds`,
 `max_listen_events`, `refs_file`, `run_dir`, `units` and `wait_for`, if you used them. An older version refuses every
-call when it finds a line it doesn't know. Without a `downloads:` line it returns no files anyway.
+call when it finds a line it doesn't know. Also replace every ready-made name under `writes:`, such as `lights`, with rules
+of your own: 0.10.0 has none, and refuses every call when it finds one. Without a `downloads:` line it returns
+no files anyway.
 
 Also first take out any plugin that uses the new calls (`api.command`, `api.usage`,
 `api.timer_posts`, `api.secret_key`), which 0.10.0 leaves out, and rename a target called `git`, with which 0.10.0 refuses

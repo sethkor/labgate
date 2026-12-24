@@ -516,7 +516,9 @@ certificates](names-and-certificates.md).
 
 ### 6. Writes
 
-None by default. This lets the agent turn on one light and nothing else:
+None by default. The quickest start is a ready-made set: `writes: [lights]` lets the agent control any light and nothing
+else ([the others, and what they can reach](../README.md#example-let-your-agent-control-the-lights)). This is narrower,
+and lets it turn on one light:
 
 ```yaml
   home-assistant:

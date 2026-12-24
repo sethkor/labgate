@@ -228,6 +228,7 @@ Each device target in `labgate.yaml` says what may be written:
 | (absent) | **Read-only, the default.** Every write is refused, and the refusal posts |
 | `open` | Any write goes, posted first when Slack is set up |
 | rules | Only what a rule allows goes: a method and a path pattern, optionally the query parameters and the body's top-level keys it may have, required values, and the roles the rule applies to |
+| presets, such as `[lights]` | Only what those ready-made sets of rules allow ([the names](../README.md#example-let-your-agent-control-the-lights)). To add rules of your own, use `presets:` and `rules:` together |
 
 ```yaml
 targets:
@@ -245,6 +246,24 @@ targets:
           query: [purge]
 ```
 
+Presets and rules together:
+
+```yaml
+targets:
+  home-assistant:
+    url: https://homeassistant.home.arpa:8123
+    writes:
+      presets: [lights]
+      rules:
+        - DELETE /states/sensor.old
+```
+
+- **A preset lists what it allows.** None is "everything except locks": a script, a scene, an automation or Home
+  Assistant's `homeassistant.turn_on` can reach a lock too, so a list of what's refused couldn't keep that promise.
+- **A released preset never changes.** A wider one gets a new name, so an upgrade never lets an agent do more because of a
+  name already in your file.
+- Presets are for the caller role, and for ordinary calls: a WebSocket `call_service` still needs a `ws:` rule. The log
+  shows which service an ordinary call used, and only the message type of a WebSocket one.
 - `{name}` is one whole path segment, and `match:` narrows it with a pattern that must match in full.
 - With rules, a path with `..`, `.`, `//`, `%` or `\` is refused before any rule is looked at.
 - No `query:` means the call may have no query string. `query:` lists the parameters it may have, by name. Their values
@@ -262,9 +281,10 @@ targets:
 
 The check runs before anything is sent, and before any secret-source read. To write rules from what the agent
 actually does, run with `open` for a while, then run `labgate-api allow suggest <target> --since <when>` on the
-gateway. It reads the journal and prints rules that allow exactly the writes it saw. Calls with a body (`POST`,
-`PUT`, `PATCH`) and Home Assistant WebSocket writes are printed commented out, because the journal doesn't record
-bodies, so a person has to finish them ([an example, step by
+gateway. It reads the journal and prints rules that allow exactly the writes it saw. It never changes the file. The
+journal doesn't record bodies, so a call that may have had one (`POST`, `PUT`, `PATCH`) gets a preset if one covers it,
+which allows more than the call seen, and the draft says what. The others, and Home Assistant WebSocket writes, are
+printed commented out for a person to finish ([an example, step by
 step](../README.md#example-draft-the-rules-from-what-your-agent-did)).
 
 Query parameters are the exception to "exactly". With `open` the journal doesn't name them, so a write that had some is

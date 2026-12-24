@@ -93,8 +93,8 @@ The AWS and GitHub gateways have fixed lists of their own: [docs/aws.md](docs/aw
 - Several at once: *"The TV keeps dropping off the Wi-Fi. Check UniFi and Home Assistant and tell me when it happens."*
 
 **These change something,** so each needs a `writes:` line that allows it ([how to write
-one](docs/design.md#writes-the-write-allowlist), or [have labgate draft
-it](#example-draft-the-rules-from-what-your-agent-did)) and a key with the permission:
+one](docs/design.md#writes-the-write-allowlist), [use a ready-made one](#example-let-your-agent-control-the-lights), or
+[have labgate draft it](#example-draft-the-rules-from-what-your-agent-did)) and a key with the permission:
 
 - UniFi Network: *"Restart the downstairs Wi-Fi access point."* ([how](#example-restart-one-access-point))
 - UniFi Network: *"Draft a firewall rule that stops the cameras reaching the internet."*
@@ -102,7 +102,7 @@ it](#example-draft-the-rules-from-what-your-agent-did)) and a key with the permi
 - UniFi Network: *"Give the printer a fixed IP address."*
 - UniFi Protect: *"Rename the camera called G5 Bullet to Driveway."*
 - UniFi Access: *"Unlock the front door."* ([how, and what to think about first](docs/devices.md#6-writes-unlocking-a-door))
-- Home Assistant: *"Turn off all the lights downstairs."*
+- Home Assistant: *"Turn off all the lights downstairs."* ([how](#example-let-your-agent-control-the-lights))
 - Home Assistant: *"Create an automation that turns off the garage light if it's been on for 30 minutes."* ([how](#example-create-an-automation))
 - Proxmox VE: *"Restart the test container."*
 - Proxmox Backup Server: *"Start a verify job on the main datastore."*
@@ -124,6 +124,38 @@ first](docs/threat-model.md#residual-risks)):
 - UniFi Protect: *"Watch the doorbell for the next two minutes and tell me if someone rings."*
 
 If something is refused, ask the agent why: labgate's answer says whether it was the gateway or the device.
+
+### Example: let your agent control the lights
+
+Some sets of rules come ready-made, by name. This lets the agent turn any light on or off and change its brightness,
+colour or effect, and nothing else:
+
+```yaml
+targets:
+  home-assistant:
+    url: https://homeassistant.home.arpa:8123
+    writes: [lights]
+```
+
+Then ask: *"Turn off all the lights downstairs."*
+
+These are the names, and you can list several: `writes: [lights, media-players]`.
+
+| Device | Name | What it allows |
+|---|---|---|
+| Home Assistant | `lights` | Any light: on, off, brightness, colour, effects |
+| Home Assistant | `media-players` | Any speaker or TV: power, volume, play, pause, skip, and its source, which on some (Sonos) can be a saved favourite. Not playing anything else you name |
+| Home Assistant | `switches` | Any switch, on or off. **A switch can be wired to anything**, such as a garage door, a siren or a server's plug |
+| Home Assistant | `scenes` | Any scene. **A scene can unlock a lock or turn an alarm off**, if one of yours is set up to |
+| UniFi Network | `restart-devices` | Restart any UniFi device, the router included. For just one, see the next example |
+
+- They can't tell your devices apart. For one light, or only some of your switches, [write
+  rules](#example-draft-the-rules-from-what-your-agent-did) that name them.
+- Your own automations still run. If one unlocks the door when the hall light comes on, the agent can set it off with
+  `lights`. The same goes for a light or switch you've built in Home Assistant from a template or script.
+- An upgrade never adds anything to a name you already use.
+- To add rules of your own as well, use `presets:` and `rules:` together
+  ([how](docs/design.md#writes-the-write-allowlist)).
 
 ### Example: restart one access point
 
@@ -219,14 +251,20 @@ It only prints: your `labgate.yaml` stays as it is. The lines starting with `#` 
 turned on a light and deleted an old sensor, the parts that matter look like this:
 
 ```text
-# Writes seen that may send a body (POST, PUT, PATCH), not made rules: […] Each needs its body: keys:
-#   - {method: POST, path: "/services/light/turn_on", body: [<key>, …]}   # a _ may be […]: check the path
+# Presets that cover writes seen. Each allows MORE than those: […] To allow less, […] finish the rules under it […]:
+#   lights: any light: on, off, brightness, colour and effects
+#       - {method: POST, path: "/services/light/turn_on", body: [<key>, …]}   # a _ may be […]: check the path
 writes:
+  presets: [lights]
   rules:
     - "DELETE /states/sensor.old"
 ```
 
-**3. Finish the ones behind a `#`.** The log never holds what was sent, so labgate can't fill that part in. Ask your
+[The ready-made set](#example-let-your-agent-control-the-lights) `lights` covers what the agent did, so the draft uses
+it. If any light is fine, go to step 4.
+
+**3. Finish the ones you want behind a `#`:** a write no ready-made set covers, or one you'd rather keep narrower, such as
+one light instead of all of them. The log never holds what was sent, so labgate can't fill that part in. Ask your
 agent: *"What JSON do you send to turn on a light?"* Here it's `{"entity_id": "light.porch"}`, so the key is
 `entity_id`. Add `values:` to say what it may be:
 
@@ -242,7 +280,7 @@ targets:
           values: {entity_id: 'light\.porch'}
 ```
 
-That allows the one light. `'light\.[a-z0-9_]+'` would allow any light.
+That allows the one light, without `presets:`. `'light\.[a-z0-9_]+'` would allow any light.
 
 **4. Put them in `/etc/labgate/labgate.yaml`** in place of `writes: open`, leaving out any you don't want. There's
 nothing to restart. Then run `ssh gw check` from your computer: a mistake in the file stops every call, and the message

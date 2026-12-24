@@ -82,6 +82,10 @@ Before you change what an existing line does:
 2. **If it has to break, batch it.** Breaking changes wait for one minor release together, not one release each. A fix
    for a security hole doesn't wait.
 
+**A released write preset (`PRESETS` in `lib/labgate/targets/`) never gains or loses a call or a key.** Its name is in
+people's files, so a change there would change what they allow. A wider one gets a new name. The `writes:` tests list each
+one in full. Say in its `note` what it can reach at worst.
+
 A pull request that changes what an existing line allows, refuses or means has all of these in it:
 
 - **A step in `tools/upgrade-config.py`** for the version it will be released in, with tests in

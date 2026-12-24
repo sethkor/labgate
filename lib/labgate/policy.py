@@ -295,7 +295,7 @@ def write_refusal(target, method, path, body=None, msg=None):
     """check_write's verdict without refusing (labgate.help's classify too): None when the call may go as far
     as writes: is concerned (a read, role admin, a target writes: doesn't govern, a write it allows), else why not.
     Admin may send a file only to a target whose writes: is open or has a files: rule (then any file, anywhere on it),
-    so an upgrade opens no upload to a read-only target, as with downloads:."""
+    so an upgrade opens no upload to a read-only target."""
     t = TARGETS.get(target)
     admin = gateway.restricted() and gateway.role() == "admin"   # labgate-ssh's admin key only
     if admin and t is not None and t.writes is not None and isinstance(body, uploads.Upload) and not t.writes.uploads:
@@ -320,7 +320,7 @@ def check_download(target, method, path):
 
 def download_refusal(target, method, path):
     """check_download's verdict without refusing (labgate.help's classify too): None when the call may return a file,
-    else why not. With downloads off nobody can, role admin included, so an upgrade opens nothing; otherwise admin isn't
+    else why not. With downloads off (downloads: none) nobody can, role admin included; otherwise admin isn't
     limited, as by writes:."""
     t = TARGETS.get(target)
     if t is None or t.downloads is None:

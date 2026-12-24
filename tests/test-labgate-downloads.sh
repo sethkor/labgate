@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # --binary and labgate.yaml's downloads: (docs/design.md): end to end through hl installed on its own (tests/stubhttp.py's
 # Gateway) against one stub HTTPS device. A file comes back byte for byte, with its type and size on stderr and in the
-# audit line; no downloads: line refuses it before anything is sent, for the admin role too; open, rules (path, match,
-# query, roles); a download that counts as a write needs writes: as well; the size cap, with and without a
-# Content-Length; an answer cut short; the device's error never on stdout; without --binary a clear error; --binary
-# where it means nothing; help --json, help and classify; bad config lines; every downloads: example in the docs.
+# audit line; no downloads: line is open, a read-only target staying read-only; none refuses it before anything is sent,
+# for the admin role too; rules (path, match, query, roles); a download that counts as a write needs writes: as well; the
+# size cap, with and without a Content-Length; an answer cut short; the device's error never on stdout; without --binary
+# a clear error; --binary where it means nothing; help --json, help and classify; bad config lines;
+# every downloads: example in the docs.
 # No network beyond 127.0.0.1. Needs python3-yaml and openssl. Run: tests/test-labgate-downloads.sh
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -81,11 +82,23 @@ with stubhttp.Stub() as stub:
           rc == 1 and out == "" and "NotText: HTTP 200: the answer isn't text (image/jpeg," in err and "--binary" in err
           and "The call was sent" in err and "Traceback" not in err and "status=error:NotText" in audit, (rc, out, err, audit))
 
-    # --- off unless set, whoever asks ---
-    gw = gateway(unvr())
-    check("no downloads: line: refused, nothing sent", *refused(gw, "unvr", "GET", SNAP, "--binary", want="downloads are off"))
-    check("... for the admin role too", *refused(gw, "unvr", "GET", SNAP, "--binary", want="downloads are off", role="admin"))
-    check("... with writes: open too", *refused(gateway(unvr("writes: open")), "unvr", "GET", SNAP, "--binary"))
+    # --- no downloads: line is open, within what the call may do anyway ---
+    plain = gateway(unvr())
+    check("no downloads: line: a picture comes back", *got(plain, "unvr", "GET", SNAP, "--binary"))
+    check("... for the admin role too", *got(plain, "unvr", "GET", SNAP, "--binary", role="admin"))
+    check("... a write is still refused, nothing sent: the target stays read-only",
+          *refused(plain, "unvr", "POST", "/export", "--binary", where="writes", want="read-only"))
+    check("... check says so", "downloads open: unvr: " in plain.run("check", stub=stub)[1])
+
+    # --- none is off, whoever asks ---
+    for text in ("downloads: none", "downloads: 'none'", "writes: open\ndownloads: none"):
+        gw = gateway(unvr(text))
+        for role in ("agent", "admin"):
+            check(f"{text!r}: refused, nothing sent, role {role}; it says what to change", *refused(
+                gw, "unvr", "GET", SNAP, "--binary", want="Take the line out to allow files", role=role))
+        rc = gw.run("unvr", "GET", "/api/text", stub=stub)[0]
+        check(f"{text!r}: a call without --binary isn't refused; check lists nothing", rc in (0, 1)
+              and "downloads open" not in gw.run("check", stub=stub)[1])
     check("rules: [] is off", *refused(gateway(unvr("downloads: {rules: []}")), "unvr", "GET", SNAP, "--binary"))
 
     # --- rules ---
@@ -117,7 +130,12 @@ with stubhttp.Stub() as stub:
     B = "/proxy/network/dl/backup/9.unf"
     check("a backup file: downloads: alone isn't enough", *refused(gateway(udm("downloads: open")), "udm", "GET", B,
                                                                    "--binary", where="writes"))
-    check("... nor writes: alone", *refused(gateway(udm("writes: open")), "udm", "GET", B, "--binary"))
+    check("... nor no downloads: line, which is open", *refused(gateway(udm("")), "udm", "GET", B, "--binary",
+                                                               where="writes"))
+    check("... nor writes: with downloads: none", *refused(gateway(udm("writes: open\ndownloads: none")),
+                                                           "udm", "GET", B, "--binary"))
+    ok, r = got(gateway(udm("writes: open")), "udm", "GET", B, "--binary")
+    check("writes: open and no downloads: line: it goes, with a write's start line", ok and "status=start" in r[3], r)
     ok, r = got(gateway(udm("writes: {rules: ['GET /proxy/network/dl/backup/{f}']}\n"
                             "downloads: {rules: ['GET /proxy/network/dl/backup/{f}']}")), "udm", "GET", B, "--binary")
     check("... both: it goes, with a write's start line before it", ok and "status=start" in r[3]
@@ -212,8 +230,19 @@ with stubhttp.Stub() as stub:
     def access(gw, name, role="agent"):
         doc = json.loads(gw.run("help", "--json", stub=stub, role=role)[1])
         return next(t for t in doc["targets"] if t["name"] == name)["access"]
-    check("help --json: no downloads: line, no downloads key (as before)", "downloads" not in access(gateway(unvr()), "unvr")
-          and "downloads" not in access(gateway(unvr()), "unvr", "admin"))
+    off = gateway(unvr("downloads: none"))
+    check("help --json: downloads: none, no downloads key", "downloads" not in access(off, "unvr")
+          and "downloads" not in access(off, "unvr", "admin"))
+    a = access(plain, "unvr")
+    check("help --json: no downloads: line is open", a.get("downloads") == {"flag": "--binary", "mode": "open"}
+          and a["writes"]["mode"] == "none", a)
+    sys.path.insert(0, os.path.join(REPO, "mcp"))
+    import labgate_mcp
+    def tools(gw):
+        doc = labgate_mcp.parse_help(json.loads(gw.run("help", "--json", stub=stub)[1]))
+        return {t.name for t in labgate_mcp.build_tools(doc) if "_fetch" in t.name}
+    check("the MCP adapter: a fetch tool for reads alone on a read-only target, none with downloads: none",
+          (tools(plain), tools(off)) == ({"gw_unvr_fetch"}, set()), (tools(plain), tools(off)))
     check("help --json: open", access(gw, "hass").get("downloads") == {"flag": "--binary", "mode": "open"})
     ruled = gateway(unvr("""\
         downloads:
@@ -229,6 +258,9 @@ with stubhttp.Stub() as stub:
     check("help: a line for each rule", "  downloads: GET " in out and "(query: highQuality)" in out, out)
     def verdict(gw, *args):
         return json.loads(gw.run("classify", *args, stub=stub)[1])
+    check("classify --binary: no downloads: line allows a read, not a write; none allows neither",
+          [verdict(g, "unvr", m, SNAP, "--binary")["allowed"] for g in (plain, off) for m in ("GET", "POST")]
+          == [True, False, False, False])
     check("classify --binary: allowed", verdict(ruled, "unvr", "GET", SNAP, "--binary")["allowed"] is True)
     v = verdict(ruled, "unvr", "GET", "/x", "--binary")
     check("classify --binary: a read outside the rules isn't", v["allowed"] is False and v["effect"] == "read"
@@ -248,8 +280,13 @@ with stubhttp.Stub() as stub:
           in out, out)
 
     # --- lines that can't be used refuse every call ---
-    for text, want in (("downloads: yes", "open, or rules: lines"), ("downloads: [GET /x]", "open, or rules: lines"),
-                       ("downloads:", "open, or rules: lines"), ("downloads: {presets: [a]}", "unknown key"),
+    known = "open, none (no files), or rules: lines"
+    for text in ("downloads: yes", "downloads: [GET /x]", "downloads:", "downloads: off", "downloads: ''",
+                 "downloads: null", "downloads: [none]"):   # nothing unclear is taken for open
+        rc, out, err, audit = gateway(unvr(text)).run("unvr", "GET", SNAP, "--binary", stub=stub, binary=True)
+        check(f"bad config: {text}", rc == 3 and out == b"" and "reason=bad-config" in audit and known in str(err),
+              (rc, err))
+    for text, want in (("downloads: {rules: }", "a list"), ("downloads: {presets: [a]}", "unknown key"),
                        ("downloads: {rules: GET /x}", "a list"), ("downloads: {rules: [HEAD /x]}", "HEAD"),
                        ("downloads: {rules: [GET x]}", "starts with /"), ("downloads: {rules: ['GET /x?y=1']}", "query string"),
                        ("downloads: {rules: [{method: GET, path: /x, body: [a]}]}", "unknown key body"),

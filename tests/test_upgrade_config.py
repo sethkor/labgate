@@ -167,7 +167,8 @@ class Steps(Case):
                                      (pve, "0.10.0", "0.11.0", "")):
             with self.subTest(old=old, new=new):
                 rc, out, err = self.run_on(text, old, new)
-                err = "".join(l for l in err.splitlines(True) if "now list Home" not in l)   # that step's own test
+                err = "".join(l for l in err.splitlines(True)   # those steps' own tests
+                              if "now list Home" not in l and "now fetch files" not in l)
                 self.assertEqual((rc, out, err), (0, text, want))
 
     def test_notifications_are_told_from_0_11(self):
@@ -195,6 +196,46 @@ class Steps(Case):
         self.assertEqual((rc, out), (0, ""))
         self.assertIn("could now unlock doors", err)
         self.assertIn(self.FILES + "unifi-access (", err)
+
+    def test_files_are_told_from_0_11(self):
+        said = "your agent can now fetch files, such as camera pictures (`downloads: none` on a target turns it off): "
+        set_ = "".join(f"  {name}:\n    type: proxmox-ve\n    url: https://pve.home.arpa:8006\n    downloads: {line}\n"
+                       for name, line in (("pve-a", "open"), ("pve-b", "none"), ("pve-c", "{rules: [GET /x]}")))
+        for text, old, new, names in ((HASS + set_, "0.10.0", "0.11.0", "home-assistant"),
+                                      (self.BOTH, "0.10.0", "0.11.0", "door, proxmox-ve, home-assistant"),
+                                      ("targets:\n" + set_, "0.10.0", "0.11.0", None),
+                                      (HASS, "0.10.0", "0.10.1", None), (HASS, "0.11.0", "0.12.0", None)):
+            with self.subTest(old=old, new=new, names=names):
+                rc, out, err = self.run_on(text, old, new)
+                self.assertEqual((rc, out), (0, text), err)
+                if names:
+                    self.assertIn(f"note: {said}{names} (docs/upgrading.md)\n", err)
+                else:
+                    self.assertNotIn(said, err)
+
+    def test_files_from_0_11_name_open_writes_and_skip_a_target_that_is_off(self):
+        text = ("targets:\n  unifi-network:\n    url: https://unifi.home.arpa\n    writes: open\n"
+                "  net-b:\n    type: unifi-network\n    url: https://unifi.home.arpa\n"
+                "  net-c:\n    type: unifi-network\n    url: https://unifi.home.arpa\n    writes: open\n    downloads: none\n"
+                "  home-assistant:\n    writes: open\n")
+        rc, out, err = self.run_on(text, "0.10.0", "0.11.0")
+        self.assertEqual((rc, out), (0, text), err)
+        self.assertIn("turns it off): unifi-network, net-b (docs/upgrading.md)\n", err)
+        self.assertIn("the console's backup file, which holds its secrets: unifi-network (docs/upgrading.md)\n", err)
+
+    def test_backup_files_from_0_11_name_a_rule_that_allows_them(self):
+        net = "targets:\n  unifi-network:\n    url: https://unifi.home.arpa\n    writes:\n      rules:\n        - "
+        said = "the console's backup file, which holds its secrets: unifi-network (docs/upgrading.md)\n"
+        for rule, more, told in (("GET /proxy/network/dl/backup/{file}", "", True),
+                                 ("GET /proxy/network/{a}/{b}/{c}", "", True),
+                                 ("{method: GET, path: '/proxy/network/{a}/{b}', match: {a: 'd[a-z]'}}", "", True),
+                                 ("{method: GET, path: '/proxy/network/{a}/{b}', match: {a: 'api'}}", "", False),
+                                 ("GET /proxy/network/api/{x}", "", False),
+                                 ("DELETE /proxy/network/dl/backup/{file}", "", False),
+                                 ("GET /proxy/network/dl/backup/{file}", "    downloads: none\n", False)):
+            with self.subTest(rule=rule, more=more):
+                rc, out, err = self.run_on(net + rule + "\n" + more, "0.10.0", "0.11.0")
+                self.assertEqual((rc, out, said in err), (0, net + rule + "\n" + more, told), err)
 
     def test_bad_versions_are_usage(self):
         for old in ("0.6", "x", "0.6.0-rc1", ""):

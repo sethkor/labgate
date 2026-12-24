@@ -14,13 +14,27 @@ It never adds a permission to your file. Installing the same version again chang
 `--config` is never changed: you only get the warnings.
 
 **New features work straight after an upgrade**, with nothing to set, unless their notes below say otherwise. Your agent
-can only use them within what your file already allows: a target without a `writes:` line stays read-only. The notes say
-what's new and how to turn it off.
+can only use them within what your file already allows: a target without a `writes:` line stays read-only. With
+`writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
+how to turn it off.
 
 ## From 0.10.0 to 0.11.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
 
+- **New, and on: your agent can fetch pictures and files.** Ask it *"Show me the driveway camera"*. Until now that
+  needed a `downloads:` line. `install.sh` names the targets this changes.
+  - It can fetch any file the device's key can read: camera pictures, UniFi Access's door videos, and files from backups
+    if the key may read those. These are reads, so they're only in the log. A target with no `writes:` line stays
+    read-only.
+  - **A UniFi Access token with `view:credential` can now fetch a visitor's QR code, which opens doors.** Take that
+    scope off the token if you don't need it.
+  - **A Home Assistant administrator's token can now fetch its backups**, which hold its secrets. Use [a user that isn't
+    an administrator](devices.md#home-assistant).
+  - **`writes: open` on UniFi Network now also allows its backup files**, which hold the console's secrets. So does a rule
+    that allows a `/proxy/network/dl/` path. `install.sh` names both.
+  - **To turn it off** for a target, add `downloads: none` to it. To allow only some files, give it
+    [rules](design.md#downloads-which-files-may-be-returned). A `downloads:` line you already have works as before.
 - **New, and on: your agent can [listen to a device's events](design.md#listen-a-devices-events-for-a-while)** as they
   happen, for up to 5 minutes at a time, from Home Assistant, UniFi Protect and UniFi Access. `install.sh` names the
   targets.
@@ -53,9 +67,9 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
   out until you rename it.
 - A target may now be called `git`.
 
-**Going back to 0.10.0:** first take out `max_listeners`, `max_listen_seconds`, `max_listen_events`, `refs_file`,
-`run_dir`, `units` and `wait_for`, if you used them. An older version refuses every call when it finds a line it doesn't
-know.
+**Going back to 0.10.0:** first take out every `downloads: none`, and `max_listeners`, `max_listen_seconds`,
+`max_listen_events`, `refs_file`, `run_dir`, `units` and `wait_for`, if you used them. An older version refuses every
+call when it finds a line it doesn't know. Without a `downloads:` line it returns no files anyway.
 
 Also first take out any plugin that uses the new calls (`api.command`, `api.usage`,
 `api.timer_posts`, `api.secret_key`), which 0.10.0 leaves out, and rename a target called `git`, with which 0.10.0 refuses
@@ -204,7 +218,8 @@ targets:
 ```
 
 If you set `writes: open` only because a call needed such an option, you can now replace it with a rule. To let your
-agent fetch files, such as a camera's picture, see [`downloads:`](design.md#downloads-which-files-may-be-returned).
+agent fetch files, such as a camera's picture, which is on without a line from 0.11.0, see
+[`downloads:`](design.md#downloads-which-files-may-be-returned).
 
 ### Going back to 0.6.0
 

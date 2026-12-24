@@ -86,8 +86,10 @@ notify: none
 #         - {method: POST, path: '/nodes/{node}/storage/local/upload', files: [filename], body: [content],
 #            values: {content: iso, filename: '[A-Za-z0-9_.-]+[.]iso'}}
 #
-# downloads: absent refuses every file (--binary: a camera's picture, a backup; the default); rules allow the calls they
-# list; open allows any, which can hand over your home's pictures and your backups' secrets (docs/threat-model.md):
+# downloads: absent (or open) lets the agent fetch any file its calls return, such as a camera's picture, or one from a
+# backup if the device's key may read it (docs/threat-model.md); none allows no file; rules allow only what they list:
+#     downloads: none
+# or
 #     downloads:
 #       rules:
 #         - {method: GET, path: '/proxy/protect/integration/v1/cameras/{id}/snapshot', query: [highQuality]}

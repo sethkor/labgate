@@ -112,6 +112,31 @@ def open_sends_files(targets):
     return [f"`writes: open` now also allows sending files: {', '.join(names)}"] if names else []
 
 
+def allows_dl(rule):
+    """Whether a writes: rule can allow a GET under UniFi Network's /proxy/network/dl/, where its backup files are."""
+    want = ("proxy", "network", "dl")
+    return rule.method == "GET" and len(rule.segs) > len(want) and all(
+        seg.lower() == w if isinstance(seg, str) else seg[0] not in rule.match or rule.match[seg[0]].fullmatch(w)
+        for seg, w in zip(rule.segs, want, strict=False))
+
+
+def files_are_returned(targets):
+    """0.11.0, tell. A target without a downloads: line returned no files; now it's as with open."""
+    on = {name: t for name, t in targets.items() if t.url and t.downloads is None}   # without a url it's switched off
+    said = "your agent can now fetch files, such as camera pictures (`downloads: none` on a target turns it off): "
+    out = [said + ", ".join(on)] if on else []
+    backups = [name for name, t in on.items() if t.type == "unifi-network" and t.writes == "open"]
+    if backups:
+        out.append("`writes: open` now also allows fetching the console's backup file, which holds its secrets: "
+                   + ", ".join(backups))
+    ruled = [name for name, t in on.items() if t.type == "unifi-network" and t.writes not in (None, "open")
+             and any(allows_dl(r) for r in t.writes.rules)]
+    if ruled:
+        out.append("a `writes:` rule that allows a /proxy/network/dl/ path now also allows fetching the console's backup "
+                   "file, which holds its secrets: " + ", ".join(ruled))
+    return out
+
+
 def raw_targets(targets):
     """The targets with a files: raw rule."""
     return [name for name, t in targets.items()
@@ -149,7 +174,7 @@ def listening_is_on(targets):
 
 def notifications_are_reads(targets):
     """0.11.0, tell. Listing Home Assistant's notifications was a write; now it's a read."""
-    names = [name for name, t in targets.items() if t.type == "home-assistant" and t.writes != "open"]
+    names = [name for name, t in targets.items() if t.type == "home-assistant" and t.url and t.writes != "open"]
     return [f"your agent can now list Home Assistant's notifications: {', '.join(names)}"] if names else []
 
 
@@ -162,6 +187,7 @@ STEPS = (
     ("0.10.0", "tell", raw_refuses_older_json),
     ("0.11.0", "tell", listening_is_on),
     ("0.11.0", "tell", notifications_are_reads),
+    ("0.11.0", "tell", files_are_returned),
 )
 
 

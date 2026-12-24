@@ -344,13 +344,16 @@ device sent them, so a camera's picture, an export or a backup can be saved:
 ssh gw "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/snapshot --binary" > front-door.jpg
 ```
 
-Each target says which calls may do that:
+This works with nothing to set. `downloads:` on a target limits it or turns it off:
 
 | `downloads:` | Effect |
 |---|---|
-| (absent) | **None, the default.** A call with `--binary` is refused before anything is sent, from the admin key too, so an upgrade never opens it |
-| `open` | Any call the agent may make can return a file. [Read the warnings first](threat-model.md#residual-risks) |
+| (absent) | **Any call the agent may make can return a file, the default** since 0.11.0. A target with no `writes:` line stays read-only. [What that can hand over](threat-model.md#residual-risks) |
+| `open` | The same, said out loud |
 | rules | Only what a rule names: a method and a path pattern, and optionally the query parameters and the roles |
+| `none` | No files. A call with `--binary` is refused before anything is sent, from the admin key too |
+
+This one lets files come only from the backups on one storage:
 
 ```yaml
 targets:
@@ -368,8 +371,9 @@ targets:
 - `query:` lists the query parameters a call may have, by name. Without it the call may have no query string. The values
   aren't checked, so the example above allows any file in any backup on that storage.
 - **It adds to the other checks and never replaces them.** The call must also be a read or be allowed by `writes:`. A
-  UniFi Network backup file (a path with a `dl` segment) counts as a write, so it needs a rule in both, and is posted
-  as a write. It holds the console's secrets, so think twice:
+  UniFi Network backup file (a path with a `dl` segment) counts as a write, so it also needs a `writes:` rule or
+  `writes: open`, and is posted as a write. It holds the console's secrets, so think twice. This allows it, and no other
+  file:
 
   ```yaml
   unifi-network:
@@ -447,9 +451,9 @@ It promises:
   don't repeat a write (255 is ssh's own).
 - **What it never contains:** URLs, host names, key names or values. It sends nothing to any device and uses no credential.
 - **Stability:** a gateway adds fields a version-1 client doesn't know only by raising `version`, and a client
-  refuses any version but 1. One exception: a target with a `downloads:` line has a `downloads` key in its `access`
+  refuses any version but 1. One exception: a target that can return files has a `downloads` key in its `access`
   (`flag`, the option that asks for a file; `mode`, `open` or `allowlist`; and the rules, as for writes, with `query`).
-  It's there only once you set `downloads:`, and a client that doesn't know it, such as the v0.6.0 adapter, loses
+  It's left out with `downloads: none`, and a client that doesn't know it, such as the v0.6.0 adapter, loses
   nothing by ignoring it. In the same way, `writes` has an `allow_query` key once a rule has `query:`. It repeats those
   rules with their `query`. In `allow` they look like any other rule, and a client that doesn't know the key leaves the
   query string for the gateway to check. A rule with `files:` isn't in `allow` at all, because a client would take it for

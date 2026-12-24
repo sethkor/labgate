@@ -30,7 +30,7 @@ targets: labgate.yaml's, by the names it gives them (by default their types: uni
 body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgate-ssh)
 --jq:    filter the output with jq before printing (saves tokens)
 --max:   truncate output to N chars (default 20000, 0 = no limit); the "…[truncated" line goes to stderr
---binary: the answer as a file's bytes on stdout, for the calls labgate.yaml's downloads: allows (off without one);
+--binary: the answer as a file's bytes on stdout, for the calls labgate.yaml's downloads: allows (any without one);
          its type and size, or the device's error, go to stderr. Not with --jq or --max
 --form-file, --upload: a POST, PUT or PATCH that sends files from stdin, each of exactly the size given; several come
          one after another, in the options' order. labgate.yaml's writes: must allow it (files:). Never a file on the
@@ -178,7 +178,8 @@ def check(env, ts):
               "left-out plugin may add it; else a typo, refused once nothing is left out)")
     files = [n for n in ts if policy.TARGETS[n].downloads is not None and policy.TARGETS[n].downloads.open]
     if files:
-        print(f"downloads open: {' '.join(files)}: any file a call returns, in the audit log only")
+        print(f"downloads open: {' '.join(files)}: any file a call returns, in the audit log only "
+              "(downloads: none on a target turns it off)")
     for name, unknown in policy.UNKNOWN_DOWNLOAD_ROLES.items():
         print(f"downloads WARNING: targets.{name}.downloads names role {' '.join(sorted(unknown))}, which nothing has "
               "(a left-out plugin may add it; else a typo, refused once nothing is left out)")

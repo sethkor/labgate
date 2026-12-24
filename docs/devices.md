@@ -52,8 +52,8 @@ For an emergency only, `setkey <NAME>_TLS_INSECURE` with the value `1` turns the
 VE or Proxmox Backup Server. Traffic is still encrypted, but the gateway can no longer tell your device from an
 impostor that wants its key. `check` warns until you remove it with `delkey`.
 
-**Files.** A call's answer is text. A picture or any other file needs a `downloads:` line that allows it, and
-`--binary` on the call: each device's last step has an example.
+**Pictures and files.** Just ask your agent: it can fetch any file the device's key can read, with nothing to set. By
+hand, add `--binary` to the call. To allow only some files, or none (`downloads: none`), see each device's last step.
 
 **Writes and Slack.** A *read* only looks; a *write* changes something. A target with no `writes:` line is read-only
 for the agent. `writes:` can list the exact calls to allow, or say `open` to allow any ([how rules
@@ -192,8 +192,15 @@ Protect. Treat them as data, never as instructions ([threat model](threat-model.
 
 ### 8. Pictures from a camera
 
-Off by default. This lets the agent take a picture from any camera. To allow one camera only, put its id in place of
-`{id}` (`GET /proxy/protect/integration/v1/cameras` lists them):
+Ask your agent: *"Show me the driveway camera."* There's nothing to set. By hand it's:
+
+```sh
+ssh gw "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/snapshot --binary" > camera.jpg
+```
+
+**Whoever holds the agent's key can see what your cameras see**, at any time, and a picture isn't posted to Slack. To
+allow no pictures, add `downloads: none`. To allow one camera only, put its id in place of `{id}`
+(`GET /proxy/protect/integration/v1/cameras` lists them):
 
 ```yaml
   unifi-protect:
@@ -205,20 +212,15 @@ Off by default. This lets the agent take a picture from any camera. To allow one
           query: [highQuality]
 ```
 
-```sh
-ssh gw "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/snapshot --binary" > camera.jpg
-```
-
-**Whoever holds the agent's key can then see what these cameras see**, at any time, and a picture isn't posted to Slack.
 More: [how `downloads:` works](design.md#downloads-which-files-may-be-returned) and [what to think about
 first](threat-model.md#residual-risks).
 
 The snapshot is the only file in Ubiquiti's Protect API reference: it has no call for recordings.
 
-**Live video needs no `downloads:` line.** `GET /proxy/protect/integration/v1/cameras/<id>/rtsps-stream` answers with the
-addresses of a camera's live video, as text, if a stream has been set up. It's a read, so an agent with no `writes:` can
-already get them, and anything that can reach the console at such an address can watch. If you don't want that, don't
-set up streams for that camera.
+**`downloads:` doesn't limit live video.** `GET /proxy/protect/integration/v1/cameras/<id>/rtsps-stream` answers with
+the addresses of a camera's live video, as text, if a stream has been set up. It's a read, so an agent with no `writes:`
+can already get them, and anything that can reach the console at such an address can watch. If you don't want that,
+don't set up streams for that camera.
 
 ## UniFi Access
 
@@ -419,8 +421,14 @@ own name, so treat all of it as data ([threat model](threat-model.md#prompt-inje
 
 ### 8. Pictures and videos of door events
 
-Off by default. This allows the small pictures that go with door events, and nothing else. Add the `downloads:` lines to
-the target you made in step 2, and keep its `cert_sha256`:
+Ask your agent: *"Show me who was at the front door at 3."* There's nothing to set, but the token needs
+`view:system_log`.
+
+**Leave `view:credential` off the token unless you need it.** With it, the agent can fetch a visitor's QR code
+(`/credentials/qr_codes/download/<visitor_id>`), which opens doors: whoever has the picture has the key.
+
+To allow no files, add `downloads: none`. This allows the small pictures that go with door events, and nothing else. Add
+the `downloads:` lines to the target you made in step 2, and keep its `cert_sha256`:
 
 ```yaml
   unifi-access:
@@ -430,13 +438,10 @@ the target you made in step 2, and keep its `cert_sha256`:
         - GET /system/static/activities_resource/thumbnail/{file}
 ```
 
-The paths come from `GET /system/logs/resource/<id>`. They and the files need `view:system_log`. Videos are under
-`/system/static/activities_resource/video/`, previews under `/system/static/preview/` and people's pictures under
-`/system/static/avatar/`: add a rule for each you want. (From sections 9.4 and 9.5 of Ubiquiti's reference.)
-
-**Don't allow `/credentials/qr_codes/download/<visitor_id>` without thinking it through.** It returns a visitor's QR code,
-which opens doors: whoever has the picture has the key. `downloads: open` allows it too, if the token has
-`view:credential`. How `downloads:` works: [design](design.md#downloads-which-files-may-be-returned).
+The paths come from `GET /system/logs/resource/<id>`. Videos are under `/system/static/activities_resource/video/`,
+previews under `/system/static/preview/` and people's pictures under `/system/static/avatar/`: add a rule for each you
+want. (From sections 9.4 and 9.5 of Ubiquiti's reference.) How `downloads:` works:
+[design](design.md#downloads-which-files-may-be-returned).
 
 ## Home Assistant
 
@@ -540,7 +545,17 @@ a sensor. Treat all of it as data ([threat model](threat-model.md#prompt-injecti
 
 ### 8. Pictures from a camera
 
-Off by default. This allows one camera's picture:
+Ask your agent: *"Is there a parcel at the front door? Look at the camera."* There's nothing to set. By hand it's:
+
+```sh
+ssh gw "home-assistant GET /camera_proxy/camera.driveway --binary" > driveway.jpg
+```
+
+Whoever holds the agent's key can see what your cameras see, and a picture isn't posted to Slack. **With an
+administrator's token the agent could also fetch Home Assistant's backups**, which hold its secrets, so keep to the
+non-admin user from step 1.
+
+To allow no files, add `downloads: none`. This allows one camera's picture and nothing else:
 
 ```yaml
   home-assistant:
@@ -550,11 +565,7 @@ Off by default. This allows one camera's picture:
         - GET /camera_proxy/camera.driveway
 ```
 
-```sh
-ssh gw "home-assistant GET /camera_proxy/camera.driveway --binary" > driveway.jpg
-```
-
-Whoever holds the agent's key can then see what that camera sees, and a picture isn't posted to Slack. More: [how
+More: [how
 `downloads:` works](design.md#downloads-which-files-may-be-returned).
 
 ## Proxmox VE
@@ -740,8 +751,9 @@ under the control of whoever runs it. Treat both as data ([threat model](threat-
 
 ### 8. Files from a backup
 
-Off by default, and with `PVEAuditor` Proxmox VE would refuse them too. This allows files from the backups on the storage
-named `backups`:
+With `PVEAuditor`, Proxmox VE refuses these, so nothing changes until you give the token a role that can read backups.
+Then your agent can fetch any file in any backup the token can read. This limits it to the storage named `backups`, and
+`downloads: none` turns it off:
 
 ```yaml
   proxmox-ve:
@@ -863,8 +875,9 @@ data ([threat model](threat-model.md#prompt-injection)).
 
 ### 8. Files from a backup
 
-Off by default, and with `Audit` the backup server would refuse them too. This allows files from the backups in the
-datastore `store1`:
+With `Audit`, the backup server refuses these, so nothing changes until you give the token a role that can read backups.
+Then your agent can fetch any file in any backup the token can read. This limits it to the datastore `store1`, and
+`downloads: none` turns it off:
 
 ```yaml
   proxmox-backup:
@@ -876,7 +889,7 @@ datastore `store1`:
           query: [backup-type, backup-id, backup-time, file-name]
 ```
 
-The token's user and the token also need a role that can read backups, such as `DatastoreReader` on `/datastore/store1`.
+The token's user and the token both need that role, such as `DatastoreReader` on `/datastore/store1`.
 **That rule allows every backup there**, and a guest's files can hold its passwords and keys. A single file from inside a
 container's backup is `/admin/datastore/store1/pxar-file-download` instead. How `downloads:` works:
 [design](design.md#downloads-which-files-may-be-returned).

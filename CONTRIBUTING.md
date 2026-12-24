@@ -62,6 +62,19 @@ comes with:
 Ask the owner before the merge if you think it should be off by default, or if it would go beyond what the file already
 allows.
 
+**Decided by the owner for 0.11.0: `downloads:` is on by default.** From that release, a target with no `downloads:` line
+returns any file its device key can read, on existing installs too, and `downloads: none` turns that off. This knowingly
+goes beyond what such a file allowed before, and a download that is a read is only logged. It includes:
+
+- camera pictures, and UniFi Access's door videos and people's pictures;
+- a UniFi Access visitor's QR code, which opens doors, if the token has `view:credential`;
+- Home Assistant's backups, which hold its secrets, if the token is an administrator's;
+- files from Proxmox backups, if the token's role can read them;
+- UniFi Network's backup file, which holds the console's secrets, but only where `writes:` allows that call.
+
+Up to 0.10.0, a target without the line returns no files, as
+[the design](docs/design.md#downloads-which-files-may-be-returned) says until the change is in.
+
 Before you change what an existing line does:
 
 1. **Look for a way that breaks nothing.** Add a new, optional setting, say, or leave the old behaviour alone. A small

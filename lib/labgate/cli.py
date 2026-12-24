@@ -530,6 +530,8 @@ def _main(argv):
     env = secrets.load_env()
     ts = targets.connections(env)
     if args and args[0] in policy.PLUGINS.commands:   # a plugin's own command (api.command)
+        policy.audit("call", target=args[0], status="start")   # so one whose plugin logs nothing leaves a line
+        policy._LOGGED = False   # that line doesn't say how it ended: run still logs one that fails without its own
         return policy.PLUGINS.commands[args[0]](args, argv, env, ts)
     if args == ["--actions"]:
         return run_actions(ts)

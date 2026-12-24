@@ -300,6 +300,12 @@ credentials. The second is up to the agent platform, not the gateway.
   It could then use a code, to disarm the alarm for example. These listens count as writes, so with Slack each one is
   posted. It can't see what was sent before it listened. To keep them out, use `writes:` rules instead of `open`, and
   don't add a `ws:` rule for `subscribe_events` or `subscribe_trigger`.
+- **Home Assistant's notifications can hold codes.** An agent can list them on any Home Assistant target, with no
+  `writes:` line, and that's in the journal only. This is allowed on purpose, so that it can answer "what notifications
+  do I have?". HomeKit Bridge shows its pairing code in one until something pairs with it. Whoever has that code and can
+  reach the bridge can pair, then control all it exposes, a lock or a garage door included, without going through
+  labgate. Other integrations can put a link or a code in one too. No setting turns this read off alone, so finish
+  pairing a new bridge soon, or dismiss its notification.
 - **An agent can fetch files, and nobody is told.** This is on unless a target's `downloads:` line limits it or says
   `none`. A read-only target hands over any file its device key can read. The file goes to whoever holds the agent's
   key, or controls the agent, and a download that counts as a read is in the journal only (its path, size and type),

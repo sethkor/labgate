@@ -32,7 +32,7 @@ flowchart LR
   treats as a read by its published `reads` rules and guards, `readOnlyHint`) and `<gw>_<target>_call_write`
   (everything else, `destructiveHint`, offering only the target's `access.methods`). Allow the first, get asked for
   the second. A target your role may not write to (the default, until its `writes:` in `labgate.yaml` allows some) has
-  no `_write` tool. Unsure which a call is? `<gw>_classify` asks the gateway, which runs its own check and sends
+  no `_write` tool. Home Assistant's `ws` and `listen` follow the `ws:` rules there, `call` the others. Unsure which a call is? `<gw>_classify` asks the gateway, which runs its own check and sends
   nothing.
 - **Files have tools of their own**, unless the target's `labgate.yaml` entry [turns them off (`downloads:
   none`)](../docs/design.md#downloads-which-files-may-be-returned): `<gw>_<target>_fetch` for calls that are reads, and

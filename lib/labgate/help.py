@@ -16,7 +16,7 @@ import at the top (install.sh swaps lib/ under running calls).
 """
 import json, re
 
-from labgate import __version__, gateway, listen, policy, writes
+from labgate import __version__, config, gateway, listen, policy, writes
 
 METHODS = list(writes.METHODS)
 FORMAT, VERSION = "labgate-help", 1
@@ -79,9 +79,10 @@ def writes_doc(w, role):
     """A device target's writes, as the schema's access.writes: announced (open, or role admin: policy.write_refusal
     lets every admin write by, whatever the rules say, and every admin call posts first), allowlist (its REST rules
     this role is in; body_keys only for a rule with body:, absent meaning no body; values aren't listed, the gateway
-    checks them) or none (read-only). A rule with query: is in allow like any other, and again in allow_query with the
-    query parameters it takes: a key of its own, since a v0.6.0 client refuses a document whose allow rule has a key it
-    doesn't know. A rule that spells out a webhook segment moves that guard onto the others (default_access)."""
+    checks them) or none (no REST rule for this role; a ws: rule is in write_messages). A rule with query: is in allow
+    like any other, and again in allow_query with the query parameters it takes: a key of its own, since a v0.6.0
+    client refuses a document whose allow rule has a key it doesn't know. A rule that spells out a
+    webhook segment moves that guard onto the others (default_access)."""
     if role == "admin" or (w is not None and w.open):
         return {"mode": "announced"}
     # a rule for uploads (files:) is uploads_doc's: here a client would take it for a call with a JSON body
@@ -94,6 +95,21 @@ def writes_doc(w, role):
                   **({} if r.body is None else {"body_keys": sorted(r.body)})) for r in rules]
     asks = [dict(a, query=sorted(r.query)) for a, r in zip(allow, rules, strict=True) if r.query]
     return dict({"mode": "allowlist", "allow": allow}, **({"allow_query": asks} if asks else {}))
+
+
+def write_messages(verb, name, t, role, mode):
+    """verb (a WebSocket one: its read_when is rules on the message) with write_messages, the message types this role's
+    ws: rules allow it to send besides the reads: for listen, only a subscription's. mode "none" is said of the REST
+    rules alone, so without this a client can't tell that a target with only ws: rules takes writes. A key a client
+    may ignore. Left out where nothing limits the role, and on a read-only target. A rule's values: aren't said: the
+    gateway checks them."""
+    c = gateway.CFG.targets.get(name)   # None: a plugin's target, which has no ws: rules
+    takes_ws = c is not None and "ws" in config.TYPES[c.type]
+    if not takes_ws or not isinstance(verb.get("read_when"), list) or mode == "announced":
+        return verb
+    types = sorted({r.type for r in t.writes.ws if role in r.roles
+                    and (verb["name"] != "listen" or t.listen.problem({"type": r.type}) is None)})
+    return dict(verb, write_messages=types) if types or mode != "none" else verb
 
 
 def downloads_doc(t, role):
@@ -197,7 +213,9 @@ def target_doc(name, t, role, prole):
     if prole is None:
         calls = h.get("write_calls", {})
         listens = listen.verb(t.listen) if t.listen is not None else None
-        verbs += [dict(v, argv=[name] + list(v["argv"])) for v in (*h.get("verbs", ()), *([listens] if listens else ()))
+        mode = access["writes"]["mode"]
+        verbs += [write_messages(dict(v, argv=[name] + list(v["argv"])), name, t, role, mode)
+                  for v in (*h.get("verbs", ()), *([listens] if listens else ()))
                   if v["name"] not in calls or policy.write_refusal(name, *calls[v["name"]]()) is None]
     return {"name": name, "title": t.title or name, "access": access, "verbs": verbs}
 
@@ -267,6 +285,8 @@ def text(doc):
             tag = "" if v["effect"] == "depends" else f" [{v['effect']}]"
             lines.append(f"  {gateway.PROG} {_usage_of(v)}{tag}")
             lines.append(f"      {v['description']}")
+            if v.get("write_messages"):
+                lines.append(f"      write messages allowed: {', '.join(v['write_messages'])}")
         reads = "; ".join(f"{' '.join(r['methods'])} {r['path']}"
                           + (f" (no {'/'.join(r['deny_segments'])} segment)" if r.get("deny_segments") else "")
                           for r in a["reads"])

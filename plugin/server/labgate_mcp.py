@@ -233,6 +233,8 @@ class Verb:
     timeout_s: int | None
     description: str
     interactive: bool = False
+    # The message types it may send as writes. None: the gateway doesn't say, or takes any
+    write_messages: list[str] | None = None
 
 
 @dataclass
@@ -458,6 +460,8 @@ def _verb(v, where: str) -> Verb:
         timeout_s=timeout,
         description=_req(v, "description", str, where),
         interactive=interactive,
+        write_messages=(_str_list(v["write_messages"], where + ".write_messages")
+                        if v.get("write_messages") is not None else None),
     )
 
 
@@ -636,6 +640,14 @@ def _message_param(verb: Verb) -> Param | None:
     return None
 
 
+def takes_writes(verb: Verb, target: Target) -> bool:
+    """Whether this role may write with this verb. The target's write mode is about its REST calls; a verb that sends
+    messages has a list of its own, unless the gateway is older or allows them all."""
+    if verb.write_messages is not None:
+        return bool(verb.write_messages)
+    return target.access.write_mode != "none"
+
+
 def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
     """The tools of a help document. read_only leaves out every tool that isn't a read."""
     tools: list[Tool] = []
@@ -654,7 +666,7 @@ def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
         tool = Tool(name=name, verb=verb, target=target, variant=variant, params=with_options(verb),
                     method_enum=method_enum, doc_posts_all=doc.posts == "all", download=download)
         if variant == "read":
-            if target.access.write_mode == "none" or not has_write:
+            if not takes_writes(verb, target) or not has_write:
                 tool.no_write = ("there's no download tool for writes here" if download else
                                  "this role has no write tool for it")
             elif read_only:
@@ -701,7 +713,7 @@ def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
                     raise HelpError(f"{base}: read_when rules need a required json-word message param")
                 add(base, v, t, "read")
             # depends with no read_when: every call is treated as a write here.
-            if t.access.write_mode != "none":
+            if takes_writes(v, t):
                 mp = _method_param(v)
                 write_methods = None
                 if mp is not None and v.read_when == "access":
@@ -795,7 +807,9 @@ def tool_description(t: Tool) -> str:
         parts.append(f"Anything else: use {t.write_tool}" if t.write_tool else "Anything else is refused")
     elif t.variant == "write":
         parts.append("Changes the device")
-        if t.target.access.write_mode == "allowlist":
+        if v.write_messages is not None:
+            parts.append(f"Only these message types are allowed ({', '.join(v.write_messages)})")
+        elif t.target.access.write_mode == "allowlist":
             rules = "; ".join(f"{'/'.join(r.methods)} {r.path.pattern}" for r in t.target.access.allow)
             parts.append(f"Only these writes are allowed ({rules})")
             asks = "; ".join(f"{'/'.join(r.methods)} {r.path.pattern}: {', '.join(r.query)}"

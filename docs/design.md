@@ -210,7 +210,7 @@ What the JSON object can have:
 - **Why the rest are writes:** a trigger can register a webhook or subscribe to a message queue, `call_service` events
   hold what was sent to a service, such as an alarm's code, and a custom event can hold anything. `writes: open`
   allows them all ([what an agent could pick up](threat-model.md#residual-risks)), and a `ws:` rule allows either type
-  of message, by its `type`. The MCP server offers a tool for them only if the target has a REST rule too.
+  of message, by its `type`. The MCP server offers a tool for them, `listen_write`, only with one of these.
 - **Two calls can listen at once.** One more is refused (`listen-busy`) until one ends. A listener stops as soon as its
   SSH client has gone. `gateway.max_listeners` in `labgate.yaml` changes the number, and **`max_listeners: 0` turns
   listening off**, for your admin key too.
@@ -479,7 +479,9 @@ It promises:
   query string for the gateway to check. A rule with `files:` isn't in `allow` at all, because a client would take it for
   a call with JSON. It's in the target's `access` under `uploads`: `flags`, the options that send a file; `mode`; and
   the rules, each with `query` and either `raw` or `files` and `body_keys`. If a role's only rules are uploads, its
-  `writes` mode is `none`.
+  `writes` mode is `none`. The mode leaves out `ws:` rules too: Home Assistant's `ws` and `listen` verbs have a
+  `write_messages` key instead, the message types the role's `ws:` rules allow. It isn't there with `writes: open`, for
+  the admin key or on a read-only target. A client that doesn't know it loses only the write tool it could have offered.
 
 `help` alone prints the same as text. `classify <target> <METHOD> <path>` returns the gateway's own verdict,
 `{"effect": "read"|"write", "allowed": true|false, "why": "…"}`, from the same code a real call runs. It sends
@@ -538,6 +540,8 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
 - Writes and admin calls log a `status=start` line before acting and a result line after. Hang-up and Ctrl-C are
   ignored while a request is in flight, so the result line is written. With `notify: none` the start line
   carries `reason=unnotified`.
+- [A plugin's own command](extending.md#a-command-that-isnt-a-call-to-a-device) logs a `status=start` line too, with the
+  command as its `target=`. How it ended is logged only if the plugin does so, or if it fails without a line of its own.
 - A run that ends early for any reason still logs a `refused` line.
 
 Make the journal persistent and capped (for example `Storage=persistent`, `SystemMaxUse=100M`). Shipping it off the
@@ -589,8 +593,8 @@ budget over the file's value (a bad file is ignored).
 |---|---|---|
 | `refs_file` | `secret-refs` | The name of the file of secret references, beside `labgate.yaml`. A plain name (a-z, 0-9 and `-`, starting with a letter), never one of labgate's own files |
 | `run_dir` | `/run/labgate` | The directory the boot fetch keeps its copy in. It must be under `/run`, which is in memory, so the values never reach a disk or a backup. Make it with your unit's `RuntimeDirectory=` |
-| `units.secrets` | `labgate-secrets.service` | Your boot fetch unit's name, for messages and Slack posts |
-| `units.actions` | `labgate-actions.service` | Your actions timer's service, for the Slack posts that say where its log is |
+| `units.secrets` | `labgate-secrets.service` | Your boot fetch unit's name, for messages and Slack posts. Letters, digits and `_ . @ -`, starting with a letter or digit and ending in `.service` |
+| `units.actions` | `labgate-actions.service` | Your actions timer's service, for the Slack posts that say where its log is. The same characters |
 
 `units` only changes what messages say: it doesn't create or rename a unit. This page uses the default names.
 
@@ -602,8 +606,9 @@ gateway:
 ```
 
 After changing `refs_file` or `run_dir`, move the file, change your units to match (and a path unit that watches the
-file) and run the fetch. With a new `run_dir`, calls that need a fetched key are refused until it has run. While the file
-isn't under its new name, its keys are taken as not set.
+file) and run the fetch. With a new `run_dir`, calls that need a fetched key are refused until it has run. Then
+delete the old directory: with `RuntimeDirectoryPreserve=yes` it keeps its copy of the keys in memory until a reboot.
+While the file isn't under its new name, its keys are taken as not set.
 
 ## Secrets backends
 
@@ -722,7 +727,8 @@ Sources are read by the boot fetch only. A call never runs one: it reads the cop
   a post, so a `TimeoutStartSec` too short for the wait shows.
 - The unit must use `KillMode=control-group` (systemd's default), so that stopping it kills every process a source
   started, even one that left its process group, and a `TimeoutStartSec` longer than all its reads can take
-  (the references times each source's `timeout`, plus 60 seconds if a source has `wait_for`, plus a margin):
+  (the references times each source's `timeout`, plus about 60 seconds and a DNS timeout if a source has `wait_for`,
+  plus a margin):
 
   ```ini
   [Unit]

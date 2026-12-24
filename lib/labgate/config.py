@@ -51,7 +51,7 @@ TARGET_NAME = re.compile(r"[a-z][a-z0-9-]{1,30}")
 # The secret-refs file's name (gateway.refs_file), never another file labgate reads or runs there
 REFS_NAME = re.compile(r"(?!(?:instance|targets|max-writes-per-window|setkey-keys|source-keys|slack-webhook"
                        r"|slack-webhook-routine|lib|modules|hl|hl-ssh|labgate-api|labgate-ssh)$)[a-z][a-z0-9-]{1,31}")
-UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.service")
+UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,99}\.service")   # @: a template's instance
 # A host the boot fetch waits for (a source's wait_for): a DNS name, no scheme, port or path
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 WAIT_HOST = re.compile(rf"(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*")

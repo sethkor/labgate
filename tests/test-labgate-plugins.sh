@@ -239,6 +239,20 @@ rc, out, err, log = gw.run(*PUSH, "--max", "5", stdin="a bundle")
 check("command: runs, its exit code is the call's", rc == 7 and "event=refused" not in log and "target=git" in log, (rc, err, log))
 check("command: it gets the words, everything typed, secrets.env, the targets, and stdin", out and json.loads(out) == {
       "args": list(PUSH), "argv": [*PUSH, "--max", "5"], "key": "k1", "ts": [], "stdin": "a bundle"}, out)
+check("command: labgate's own line first, without the words", [l for l in log.splitlines() if "target=git" in l
+      and "status=start" in l] == log.splitlines()[:1] and "branch" not in log, log)
+quiet = gw_with({"q.py": """
+import sys
+PLUGIN_API = 1
+def register(api):
+    api.command("quiet", lambda args, *_: sys.exit("broke") if len(args) > 1 else 0)
+"""})
+rc, out, err, log = quiet.run("quiet", stdin="")
+check("command: one whose plugin logs nothing still leaves a line", rc == 0 and len(log.splitlines()) == 1
+      and "event=call" in log and "target=quiet" in log and "status=start" in log, (rc, err, log))
+rc, out, err, log = quiet.run("quiet", "x", stdin="")
+check("command: ... and one that fails leaves a second, saying so", rc == 1 and len(log.splitlines()) == 2
+      and "reason=error:SystemExit" in log, (rc, err, log))
 rc, out, err, log = gw.run("--", "git", "push", "--jq", stdin="")
 check("command: words after -- are its own", rc == 7 and json.loads(out)["args"] == ["git", "push", "--jq"], (rc, out, err))
 rc, out, err, log = gw.run(*PUSH, role="admin", stdin="")

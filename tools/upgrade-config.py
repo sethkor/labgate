@@ -112,6 +112,14 @@ def open_sends_files(targets):
     return [f"`writes: open` now also allows sending files: {', '.join(names)}"] if names else []
 
 
+def allows_dl(rule):
+    """Whether a writes: rule can allow a GET under UniFi Network's /proxy/network/dl/, where its backup files are."""
+    want = ("proxy", "network", "dl")
+    return rule.method == "GET" and len(rule.segs) > len(want) and all(
+        seg.lower() == w if isinstance(seg, str) else seg[0] not in rule.match or rule.match[seg[0]].fullmatch(w)
+        for seg, w in zip(rule.segs, want, strict=False))
+
+
 def files_are_returned(targets):
     """0.11.0, tell. A target without a downloads: line returned no files; now it's as with open."""
     on = {name: t for name, t in targets.items() if t.url and t.downloads is None}   # without a url it's switched off
@@ -121,6 +129,11 @@ def files_are_returned(targets):
     if backups:
         out.append("`writes: open` now also allows fetching the console's backup file, which holds its secrets: "
                    + ", ".join(backups))
+    ruled = [name for name, t in on.items() if t.type == "unifi-network" and t.writes not in (None, "open")
+             and any(allows_dl(r) for r in t.writes.rules)]
+    if ruled:
+        out.append("a `writes:` rule that allows a /proxy/network/dl/ path now also allows fetching the console's backup "
+                   "file, which holds its secrets: " + ", ".join(ruled))
     return out
 
 
@@ -159,6 +172,16 @@ def listening_is_on(targets):
          "too: " + ", ".join(ruled)] if ruled else [])
 
 
+def notifications_are_reads(targets):
+    """0.11.0, tell. Listing Home Assistant's notifications was a write; now it's a read. Not said where writes: allowed
+    it already: open or a ws: rule, as no version before 0.11.0 had a preset."""
+    def allowed(w):
+        return w == "open" or w is not None and any(r.type == "persistent_notification/get" and not r.values for r in w.ws)
+    names = [name for name, t in targets.items() if t.type == "home-assistant" and t.url and not allowed(t.writes)]
+    said = "your agent can now list Home Assistant's notifications, which can hold codes, such as HomeKit's for pairing: "
+    return [said + ", ".join(names)] if names else []
+
+
 # (version, kind, function), oldest first. convert: f(root node, lines) -> [(first line, last line, what it is)] to
 # comment out, or ByHandError where a line holds something else too. tell: f({name: config.Target}) -> [what to say].
 STEPS = (
@@ -167,6 +190,7 @@ STEPS = (
     ("0.9.0", "tell", raw_refuses_parameters),
     ("0.10.0", "tell", raw_refuses_older_json),
     ("0.11.0", "tell", listening_is_on),
+    ("0.11.0", "tell", notifications_are_reads),
     ("0.11.0", "tell", files_are_returned),
 )
 

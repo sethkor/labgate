@@ -393,7 +393,27 @@ def uid(**users):
     finally:
         setup.pwd = real
 got = [uid(labgate=990), uid(hl=1000), uid(hl=1000, labgate=990), uid(other=5)]
-check("suggest: the journal lines' uid is user labgate's, else an older install's (hl), else none", got == [990, 1000, 990, None], got)
+check("suggest: the journal lines' uid is user labgate's, else an older install's (hl), else none", got == [("labgate", 990), ("hl", 1000), ("labgate", 990), None], got)
+
+import contextlib, io
+def suggested(**users):
+    """What allow suggest prints with these users and an empty journal, or what it exits with."""
+    real, text = (setup.pwd, setup._journal, setup.gateway.CFG.targets), io.StringIO()
+    setup.pwd, setup._journal = Users(**users), lambda since, uid: []
+    setup.gateway.CFG.targets = config.parse("targets:\n  pve: {type: proxmox-ve, url: 'https://pve.invalid'}\n",
+                                              "s.yaml").targets
+    try:
+        with contextlib.redirect_stdout(text):
+            setup.allow(["suggest", "pve", "--since", "today"])
+        return text.getvalue()
+    except SystemExit as e:
+        return str(e.code)
+    finally:
+        setup.pwd, setup._journal, setup.gateway.CFG.targets = real
+got = suggested(hl=1000)
+check("suggest: its source line names the user the lines are from", "_UID=1000 (only lines logged as user hl)" in got, got)
+got = suggested()
+check("suggest: with neither user, both are named", "no user labgate or hl here" in got, got)
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)

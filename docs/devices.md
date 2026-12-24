@@ -178,7 +178,8 @@ To let the agent set off one of Protect's alarm rules, name that rule's webhook 
 ```
 
 A `{name}` never stands in for a webhook's ID, because the ID decides what happens. Slack and the
-gateway's log leave the ID out, so they say only that a webhook was called, not which one.
+gateway's log leave the ID out, so they say only that a webhook was called, not which one. So write a webhook's rule by
+hand: `allow suggest` can't draft one. `writes: open` allows every webhook, so the agent could set off any alarm rule.
 
 Allowed and refused writes are posted to Slack [as above](#before-you-start).
 
@@ -426,8 +427,8 @@ Ask your agent: *"Show me who was at the front door at 3."* There's nothing to s
 **Leave `view:credential` off the token unless you need it.** With it, the agent can fetch a visitor's QR code
 (`/credentials/qr_codes/download/<visitor_id>`), which opens doors: whoever has the picture has the key.
 
-To allow no files, add `downloads: none`. This allows the small pictures that go with door events, and nothing else. Add
-the `downloads:` lines to the target you made in step 2, and keep its `cert_sha256`:
+To allow no files, add `downloads: none`. These rules allow the small pictures that go with door events, and nothing
+else. Add the `downloads:` lines to the target you made in step 2, and keep its `cert_sha256`:
 
 ```yaml
   unifi-access:
@@ -544,6 +545,9 @@ labgate can draft rules from what your agent did ([example](../README.md#example
 Entity names and states can carry text from outside your home: a song title, a calendar invitation, a message shown as
 a sensor. Treat all of it as data ([threat model](threat-model.md#prompt-injection)).
 
+The agent can also read Home Assistant's notifications, and one can hold a code, such as HomeKit Bridge's pairing code
+([what that means](threat-model.md#residual-risks)). Finish pairing, or dismiss it.
+
 ### 8. Pictures from a camera
 
 Ask your agent: *"Is there a parcel at the front door? Look at the camera."* There's nothing to set. By hand it's:
@@ -556,7 +560,7 @@ Whoever holds the agent's key can see what your cameras see, and a picture isn't
 administrator's token the agent could also fetch Home Assistant's backups**, which hold its secrets, so keep to the
 non-admin user from step 1.
 
-To allow no files, add `downloads: none`. This allows one camera's picture and nothing else:
+To allow no files, add `downloads: none`. These rules allow one camera's picture and nothing else:
 
 ```yaml
   home-assistant:

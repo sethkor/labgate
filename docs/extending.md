@@ -141,7 +141,8 @@ def _allowed(method, path, body):
 def _access(role):
     """help --json's access entry: the listed reads, and what writes: allows this role. Its path guards hold because
     only READS' exact paths are read, and write rules check them on every write (but for a rule that spells out a
-    webhook path: none is expected here, and an MCP client would refuse it)."""
+    webhook path: none is expected here, and an MCP client would refuse it). With writes: open the gateway checks no
+    guard on a write; an MCP client still does."""
     return {"methods": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
             "path_guards": ["no-percent", "no-webhook-segment", "no-dotdot-or-double-slash"],
             "reads": [{"methods": ["GET", "HEAD"], "path": re.escape(p) + "(?:\\?" + QUERY + ")?"} for p in READS],
@@ -439,10 +440,12 @@ def register(api):
   is everything as it was sent; `env` is secrets.env; `ts` the enabled targets. What came on stdin is `sys.stdin`.
 - **labgate checks the role first.** A key with a role that a plugin added can't run it: such a role runs only the
   commands in its own `Role(commands=…)`. The agent's key and **your admin key both can**, so refuse the one that shouldn't.
+- **labgate logs that it ran:** one line before your function starts, with the word as `target` and `status=start`, and
+  never the other words. What it did, and how it ended, is for your own line.
 - **Everything else is yours:** refusals (`policy.refuse`), log lines (`policy.audit`), Slack posts and output.
   `--jq`, `--max` and `--raw` are checked as for any call, then ignored; `--binary` and the upload options are refused. `writes:` rules don't cover a command. If it changes something,
   call `policy.announce_call` just before, as [timed actions](#timed-actions-jobs-the-gateway-runs-by-itself) do: that logs
-  and posts it, and counts it in the agent's write budget.
+  and posts it, with a second `status=start` line, and counts it in the agent's write budget.
 - **The word** can't be one of labgate's own (`check`, `setkey`, …), a target's name, or one another plugin has. The
   later plugin is left out.
 - While the plugin is left out, a call of its command is refused, naming the plugin and why.

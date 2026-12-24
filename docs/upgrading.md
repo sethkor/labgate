@@ -31,7 +31,8 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
     scope off the token if you don't need it.
   - **A Home Assistant administrator's token can now fetch its backups**, which hold its secrets. Use [a user that isn't
     an administrator](devices.md#home-assistant).
-  - **`writes: open` on UniFi Network now also allows its backup files**, which hold the console's secrets.
+  - **`writes: open` on UniFi Network now also allows its backup files**, which hold the console's secrets. So does a rule
+    that allows a `/proxy/network/dl/` path. `install.sh` names both.
   - **To turn it off** for a target, add `downloads: none` to it. To allow only some files, give it
     [rules](design.md#downloads-which-files-may-be-returned). A `downloads:` line you already have works as before.
 - **New, and on: your agent can [listen to a device's events](design.md#listen-a-devices-events-for-a-while)** as they
@@ -50,6 +51,16 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.
 - **New settings, if you want them:** `refs_file`, `run_dir` and `units` under `gateway:`, for an install that uses other
   names ([configuration](design.md#configuration)), and `wait_for` on a secret source
   ([secret sources](design.md#secret-sources)). Without them everything is where it was.
+- **Your agent can now list Home Assistant's notifications** (`persistent_notification/get`) without a `writes:` line.
+  `install.sh` names the targets. Creating or dismissing one is still a write.
+  - **A notification can hold a code.** HomeKit Bridge shows its pairing code in one until something pairs with it, and
+    whoever has that code can control what the bridge exposes, locks included ([more](threat-model.md#residual-risks)).
+  - No setting turns this off alone. Before you upgrade, look through your notifications: finish pairing HomeKit, or
+    dismiss any that holds a code.
+- **Over MCP, a Home Assistant target with only `ws:` rules now has its write tool,** for the message types those rules
+  allow, once the plugin or MCP server on your computer is updated too. A target with only REST rules no longer has a `ws`
+  or `listen` write tool, which could do nothing.
+- **A plugin's own command** now has a `status=start` line in the log before it runs, beside any the plugin writes.
 - **With Slack:** `--actions` tried with a key that may not run it is now posted. Before, only the log had it.
 - **`allow suggest` on a machine with no `labgate` user** now reads the log lines of a user called `hl`, the older name, if
   there is one. Before, it asked for `--uid`, which still works.

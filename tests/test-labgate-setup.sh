@@ -356,9 +356,10 @@ check("suggest: the journal lines' uid is user labgate's, else an older install'
 import contextlib, io
 def suggested(**users):
     """What allow suggest prints with these users and an empty journal, or what it exits with."""
-    real, text = (setup.pwd, setup._journal, dict(setup.gateway.CFG.targets)), io.StringIO()
+    real, text = (setup.pwd, setup._journal, setup.gateway.CFG.targets), io.StringIO()
     setup.pwd, setup._journal = Users(**users), lambda since, uid: []
-    setup.gateway.CFG.targets["pve"] = config.parse(doc, "s.yaml", later=True).targets["pve"]
+    setup.gateway.CFG.targets = config.parse("targets:\n  pve: {type: proxmox-ve, url: 'https://pve.invalid'}\n",
+                                              "s.yaml").targets
     try:
         with contextlib.redirect_stdout(text):
             setup.allow(["suggest", "pve", "--since", "today"])

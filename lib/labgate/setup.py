@@ -5,8 +5,9 @@
   never over one that's there.
 - `labgate-api allow suggest <target> --since <when> [--uid <n>] [--journal-file <path>]`: reads the audit journal
   (journalctl -t <the gateway's name>, the identifier labgate.policy's audit lines carry, _UID labgate-api's user) and prints
-  a writes: block whose rules allow exactly the device writes it saw sent to that target, one exact path each,
-  loaded back and checked against each of them before it's printed.
+  a writes: block for the device writes it saw sent to that target: a preset where one covers a write whose body the
+  journal hasn't, else a rule that allows exactly that write, one exact path each; loaded back and
+  checked against each of them before it's printed.
 
 Both are for an admin on the gateway itself: from any SSH key (labgate-ssh sets HL_RESTRICTED and LABGATE_RESTRICTED,
 admin's key too: gateway.restricted()) labgate.cli refuses them first (setup-not-local), so neither reads a key, a
@@ -398,14 +399,30 @@ def _roles_part(roles):
     return f", roles: [{', '.join(roles)}]" if roles != [gateway.CALLER_ROLE] else ""
 
 
+def _presets(t):
+    """The write presets of t's type ({name: {"rules", "note"}}), or {}."""
+    return getattr(typemap.TYPE_MODULES[t.type], "PRESETS", {})
+
+
+def _preset_for(presets, method, path):
+    """The name of the first preset with a rule for this call, its body apart (the journal hasn't it), or None."""
+    for name in sorted(presets):
+        w = writes.resolve(writes.Spec(presets=[(name, None)]), presets, None, gateway.CALLER_ROLE)
+        if w.refusal(method, path, writes.UNKNOWN_BODY, gateway.CALLER_ROLE) is None:
+            return name
+    return None
+
+
 def suggest(t, seen, since, source):
     """(the writes: block's text, [(method, path, body, roles)]: each write a printed rule must allow). A rule is
     printed only where it allows exactly the call seen: a DELETE (no body), a command's call (its body exactly).
     The exception, said in the header: a query: rule takes any value for the logged names, and the call without them.
     A POST, PUT or PATCH may have sent a body the journal doesn't record, and a one-line rule allows only the call
-    without one, so those are printed commented out, needing body: keys, as is a ws write (only its type is logged);
-    what can't be a rule at all is said in comments."""
+    without one, so it gets the preset that covers it, if there is one (which allows more: the header says so, and has
+    the rule to finish instead); the rest are printed commented out, needing body: keys, as is a ws write (only its type
+    is logged); what can't be a rule at all is said in comments."""
     rules, checks, needs_body, notes = [], [], [], dict(seen.notes)
+    presets, fits = _presets(t), {}   # fits: {a preset's name: the rules to finish instead of it}
     for (method, path, _), s in sorted(seen.rest.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")):
         what, body = f"{method} {path}", s["body"]
         roles = sorted(s["roles"])
@@ -437,15 +454,20 @@ def suggest(t, seen, since, source):
         rewritten = ("   # a _ may be a space, quote, = or \\ the audit log rewrote: check the path" if "_" in base
                      else "")
         if body is None and method in BODY_METHODS:
-            needs_body.append(f"#   - {{method: {method}, path: {_q(base)}, "
-                              + (_query_part(names) + ", " if names else "")
-                              + f"body: [<key>, …]{_roles_part(roles)}}}"
-                              + rewritten)
+            todo = (f"- {{method: {method}, path: {_q(base)}, " + (_query_part(names) + ", " if names else "")
+                    + f"body: [<key>, …]{_roles_part(roles)}}}" + rewritten)
+            # a preset is for the caller role only
+            name = _preset_for(presets, method, path) if roles == [gateway.CALLER_ROLE] else None
+            if name:
+                fits.setdefault(name, []).append(f"#       {todo}")
+                checks.append((method, path, writes.UNKNOWN_BODY, roles))
+            else:
+                needs_body.append(f"#   {todo}")
             continue
         rules.append(f"    - {_rule_text(what if set(spec) == {'method', 'path'} else spec)}" + rewritten)
         checks.append((method, path, body, roles))
-    head = [f"# {gateway.PROG} allow suggest {t.name} --since {since!r}: {len(rules)} rule(s) for the device writes "
-            "seen sent,",
+    head = [f"# {gateway.PROG} allow suggest {t.name} --since {since!r}: {len(rules)} rule(s) "
+            + (f"and {len(fits)} preset(s) " if fits else "") + "for the device writes seen sent,",
             f"# read from {source}.",
             "# The journal isn't signed: a process running as that user could have written a line, so read each",
             "# rule before you use it. Paste under targets." + t.name + ": in place of its writes: line. Each rule",
@@ -459,6 +481,12 @@ def suggest(t, seen, since, source):
     for role, n in sorted(seen.roles.items()):
         head.append(f"# {n} call(s) as role {policy._clean(role)[:32]} left out: not a role this gateway has "
                     "(renamed, or not this gateway's line)")
+    if fits:
+        head += ["# Presets that cover writes seen. Each allows MORE than those: everything it says here. It takes only",
+                 "# the JSON keys it lists, and the journal doesn't record what was sent, so a call may still be refused.",
+                 "# To allow less, take the preset out and finish the rules under it (body: keys, and values: to narrow):"]
+        for name, todo in sorted(fits.items()):
+            head += [f"#   {name}: {presets[name]['note']}", *todo]
     if needs_body:
         head += ["# Writes seen that may send a body (POST, PUT, PATCH), not made rules: the journal doesn't record",
                  "# bodies, and a rule without body: allows only the call without one. Each needs its body: keys:",
@@ -474,10 +502,11 @@ def suggest(t, seen, since, source):
                         + ("" if s["ok"] else "   # every one failed"))
     if notes:
         head += ["# Seen, but no rule:"] + [f"#   {w}: {why}" for w, why in sorted(notes.items())]
-    if not rules:
+    if not rules and not fits:
         head.append("# No write here can be a rule as it is: leaving writes: out keeps the target read-only")
         return "\n".join(head) + "\n", []
-    return "\n".join(head + ["writes:", "  rules:"] + rules) + "\n", checks
+    block = ["writes:"] + ([f"  presets: [{', '.join(sorted(fits))}]"] if fits else [])
+    return "\n".join(head + block + (["  rules:", *rules] if rules else [])) + "\n", checks
 
 
 def load_back(text, t):
@@ -485,7 +514,7 @@ def load_back(text, t):
     body = "".join("    " + line + "\n" for line in text.splitlines() if line and not line.startswith("#"))
     doc = f"targets:\n  {t.name}:\n    type: {t.type}\n    url: https://device.invalid\n{body}"
     cfg = config.parse(doc, "suggest", gateway.PLUGIN_KEYS, later=True)
-    return writes.resolve(cfg.targets[t.name].writes, {}, policy.ROLES - {"admin"}, gateway.CALLER_ROLE,
+    return writes.resolve(cfg.targets[t.name].writes, _presets(t), policy.ROLES - {"admin"}, gateway.CALLER_ROLE,
                           f"targets.{t.name}.writes", ws="ws" in config.TYPES[t.type])
 
 

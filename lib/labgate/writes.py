@@ -4,8 +4,8 @@ A device target's writes: is one of
 - absent: read-only, every write refused (the default);
 - open: any write (audited, and posted first with a notifier);
 - a list of presets, or a mapping of presets:, rules: and (a target with a WebSocket method, home-assistant) ws:.
-A preset is a named rule set its target module ships (PRESETS). A rule is one line, "METHOD /path/{name}/…", or the
-full form {method, path, match, query, body, files, values, roles, note}; a ws rule is a message type, or {type, values, roles,
+A preset is a named rule set its target module ships (PRESETS), which never widens once released. A rule is
+one line, "METHOD /path/{name}/…", or the full form {method, path, match, query, body, files, values, roles, note}; a ws rule is a message type, or {type, values, roles,
 note}. Reads never come here (policy.is_read decides them); admin isn't limited (policy.check_write).
 
 - {name} is one whole path segment of [A-Za-z0-9._:-], narrowed by match: {name: <pattern>} (an anchored full match).
@@ -535,7 +535,8 @@ def resolve_downloads(downloads, roles, caller_role, where="downloads"):
 
 def resolve(writes, presets, roles, caller_role, where="writes", ws=False):
     """A target's Writes from config.Target.writes (None, "open" or a Spec), its module's PRESETS ({name: {"rules":
-    [spec, …], "ws": [spec, …]}}) and the roles that exist (roles; admin isn't one a rule names: it isn't limited;
+    [spec, …], "ws": [spec, …], "note": what it allows, for allow suggest}}) and the roles that
+    exist (roles; admin isn't one a rule names: it isn't limited;
     None: any name, while a plugin that may have added one is left out).
     ws: whether the target takes WebSocket rules. A rule without roles: gets caller_role. RuleError (with the line)
     for an unknown preset or role."""

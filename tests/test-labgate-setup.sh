@@ -3,7 +3,8 @@
 # hl installed on its own (tests/stubhttp.py's Gateway): `init` asks on a terminal (a pty here), writes a
 # labgate.yaml that loads, read-only (0444), never over a file or a link that's there, nothing without a terminal or
 # a usable answer; `allow suggest` on a fixture journal prints a writes: block that loads back and allows exactly the
-# writes the journal saw sent (installed on a gateway, against a stub device: those go, others are refused; udm
+# writes the journal saw sent, or a preset that covers them and says what it allows (installed on a gateway,
+# against a stub device: those go, others are refused; udm
 # backup as the call it sends; a ws type and a literal {x} never a rule); both refused (setup-not-local) from every
 # SSH role, admin's key included, and with's LABGATE_RESTRICTED. No network beyond 127.0.0.1. Needs
 # python3-yaml and openssl.
@@ -20,6 +21,7 @@ sys.path.insert(0, TESTS)
 sys.path.insert(0, LIB)
 import stubhttp
 from labgate import config, writes
+from labgate.targets import home_assistant
 fails = 0
 def check(name, cond, got=None):
     global fails
@@ -35,6 +37,7 @@ stub = stubhttp.Stub().start()
 for m in ("POST", "PUT", "DELETE"):
     stub.answer(m, r"/api2/json/.*", body={"data": None})
 stub.answer("GET", r"/api2/json/version", body={"data": {"version": "9.1"}})
+stub.answer("POST", r"/api/services/.*", body=[])
 stub.answer("DELETE", r"/api/states/.*", body={})   # hass: hl DELETE /states/… (its API root is /api)
 stub.ws(lambda m: {"id": m.get("id"), "type": "result", "success": True, "result": []})
 URL = stub.url
@@ -297,6 +300,45 @@ check("installed hass: the write seen goes", *sent(hg, "hass", "DELETE", "/state
 check("installed hass: the ws type seen isn't allowed (no bare type rule)",
       *refused(hg, "hass", "ws", '{"type":"call_service","domain":"lock","service":"unlock"}'))
 check("installed hass: no event is allowed (the {x} line)", *refused(hg, "hass", "DELETE", "/events/door"))
+
+# presets: a POST one covers gets it, in place of a rule to finish; the rest as before
+presets_fixture = os.path.join(T, "presets.txt")
+RESTART = "/proxy/network/integration/v1/sites/s1/devices/d1/actions"
+open(presets_fixture, "w").write("\n".join([
+    line(1, "agent", "hass", "POST", "/services/light/turn_on", "200"),
+    line(2, "agent", "hass", "POST", "/services/light/toggle", "200"),
+    line(3, "agent", "hass", "POST", "/services/scene/turn_on", "200"),
+    line(4, "agent", "hass", "POST", "/services/lock/unlock", "200"),
+    line(5, "agent", "hass", "POST", "/services/switch/turn_on", "500"),      # only failed
+    line(6, "scoped", "hass", "POST", "/services/media_player/media_play", "200"),   # a preset isn't this role's
+    line(7, "agent", "hass", "DELETE", "/states/sensor.old", "200"),
+    line(8, "agent", "udm", "POST", RESTART, "200")]) + "\n")
+rc, out, err, audit = sg.run("allow", "suggest", "hass", "--since", "today", "--journal-file", presets_fixture, env=LOCAL)
+check("suggest hass: the presets that cover the POSTs seen, beside the DELETE's rule",
+      rc == 0 and out.endswith('\nwrites:\n  presets: [lights, scenes]\n  rules:\n    - "DELETE /states/sensor.old"\n')
+      and "1 rule(s) and 2 preset(s)" in out, (rc, out, err))
+check("suggest hass: each preset says what it allows, that it's more than was seen, and the narrower rules to finish",
+      "allows MORE" in out and "#   scenes: any scene. A scene can unlock a lock" in out
+      and '#       - {method: POST, path: "/services/light/toggle", body: [<key>, …]}' in out, out)
+check("suggest hass: a write no preset covers, or another role's, is still a rule to finish; a failed one gets none",
+      '#   - {method: POST, path: "/services/lock/unlock", body: [<key>, …]}' in out
+      and '"/services/media_player/media_play", body: [<key>, …], roles: [scoped]}' in out
+      and "/services/switch/turn_on: every one failed" in out, out)
+lg = install(out, "hass", "home-assistant")
+check("installed presets: a light goes, several at once too", *sent(lg, "hass", "POST", "/services/light/turn_on",
+      '{"entity_id":["light.a","light.b"],"brightness_pct":40}'))
+check("installed presets: a scene goes", *sent(lg, "hass", "POST", "/services/scene/turn_on", '{"entity_id":"scene.a"}'))
+for path in ("lock/unlock", "switch/turn_on", "scene/apply", "homeassistant/turn_on", "light/reload"):
+    check(f"installed presets: {path} doesn't", *refused(lg, "hass", "POST", f"/services/{path}", '{"entity_id":"a.b"}'))
+doc = "targets:\n  hass:\n    type: home-assistant\n    url: https://hass.invalid\n" + "".join(
+    "    " + l + "\n" for l in out.splitlines() if l and not l.startswith("#"))
+w = writes.resolve(config.parse(doc, "h.yaml", later=True).targets["hass"].writes, home_assistant.PRESETS,
+                   {"agent", "scoped"}, "agent")
+L = ("POST", "/services/light/turn_on", {"entity_id": "light.a"})
+check("a preset is the caller role's only", w.refusal(*L, "agent") is None and "role scoped" in w.refusal(*L, "scoped"))
+rc, out, err, audit = sg.run("allow", "suggest", "udm", "--since", "today", "--journal-file", presets_fixture, env=LOCAL)
+check("suggest udm: only a preset, no empty rules:", rc == 0 and out.endswith("\nwrites:\n  presets: [restart-devices]\n")
+      and "the router included" in out and "read-only" not in out, (rc, out, err))
 
 rc, out, err, audit = sg.run("allow", "suggest", "udm", "--since", "today", "--journal-file", fixture, env=LOCAL)
 check("suggest udm: backup is the call it sends, body and value exact, beside a REST POST to the same path (sorted "

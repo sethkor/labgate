@@ -68,8 +68,13 @@ from labgate.targets import typemap
 # and its only -L, a time limit, an address-space limit and an output limit (its stdout and stderr go to unnamed
 # temporary files under RLIMIT_FSIZE, so labgate-api never holds more than that of jq's output); past any of them it's killed
 # and stderr says so. jq failing in any way is exit EXIT_JQ, never an answer on stdout: the call itself was made.
-JQ_WORDS = re.compile(r"\$(?:ENV|__loc__|__prog_args)\b"
-                      r"|\b(?:import|include|modulemeta|get_search_list|env|input_filename)\b")
+# jq 1.6 (Debian 12's) and older also take spaces, newlines and comments between $ and the name ($ ENV); 1.7 and later
+# don't. Two steps, not one pattern that follows the comments: that one took a minute on a long hostile filter.
+JQ_VARS = r"(ENV|__loc__|__prog_args)\b"
+JQ_WORDS = re.compile(r"\$\s*" + JQ_VARS
+                      + r"|\b(?:import|include|modulemeta|get_search_list|env|input_filename)\b")
+JQ_GAP_COMMENT = re.compile(r"\$\s*#")   # $ then a comment: after it, any of JQ_VARS' names counts, $ or not
+JQ_VAR_NAME = re.compile(r"\b" + JQ_VARS)
 EXIT_JQ = 5                          # jq's own code for a filter that failed on its input
 JQ_ERROR_MIN = 1000                  # a failed --jq's error is cut at --max, but never under this many characters
 JQ_TIMEOUT = 10                      # seconds
@@ -78,10 +83,15 @@ JQ_OUTPUT = 32 * 1024 * 1024         # RLIMIT_FSIZE on its output files, bytes (
 
 
 def jq_refusal(jq):
-    """Why a --jq filter is refused (the first word it names), or None. A word inside a string or a comment counts
-    too: the check fails closed, and `.["env"]`-style keys are rare in the devices' answers."""
-    m = JQ_WORDS.search(jq or "")
-    return m and m.group(0)
+    """Why a --jq filter is refused (a word it names), or None. A word inside a string or a comment counts
+    too: the check fails closed, and `.["env"]`-style keys are rare in the devices' answers. So does a name anywhere
+    after a `$` that a comment follows, wherever that comment ends. Only ever the bare word, never the gap's text."""
+    jq = jq or ""
+    m = JQ_WORDS.search(jq)
+    gap = None if m else JQ_GAP_COMMENT.search(jq)
+    if gap:
+        m = JQ_VAR_NAME.search(jq, gap.end())
+    return m and ("$" + m.group(1) if m.group(1) else m.group(0))
 
 
 def refuse_bad_jq(jq):

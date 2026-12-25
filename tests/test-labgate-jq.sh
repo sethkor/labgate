@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # --jq sandboxed and device answers capped: every refused word, and a filter starting with -, is bad-jq (exit 2,
-# posted, nothing sent) and near-misses aren't; jq runs with an empty environment, an empty cwd and -L, killed past its time and memory limits
-# with stderr saying which (a failed filter is exit 5); the "truncated" line is on stderr; an answer over
-# gateway.max_response_mib is refused (REST, an error answer, hass ws), one under it isn't; the setting's bounds.
+# posted, nothing sent) and near-misses aren't; jq runs with an empty environment, an empty cwd and -L, killed past
+# its time and memory limits with stderr saying which (a failed filter is exit 5); the "truncated" line is on stderr;
+# an answer over gateway.max_response_mib is refused (REST, an error answer, hass ws), one under it isn't; the setting's bounds.
 # hl from an install of its own (tests/stubhttp.py) against a local HTTPS stub. Needs jq, python3-yaml, openssl, Linux
 # (RLIMIT_AS). Run: tests/test-labgate-jq.sh
 set -uo pipefail

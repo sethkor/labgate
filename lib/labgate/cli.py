@@ -101,7 +101,8 @@ def refuse_bad_jq(jq):
     """bad-jq for a filter that starts with - or that jq_refusal names, else nothing: exit 2 (a usage reason) but
     posted through labgate-ssh (a security refusal), because it's checked once, right after the options are parsed,
     before the refusals that depend on what the call is (the role checks and a first-word --fetch-secrets come
-    earlier): a journal-only bad-jq there would let a caller add `--jq env` to silence the post of whatever it would otherwise have been refused.
+    earlier): a journal-only bad-jq there would let a caller add `--jq env` to silence the post of whatever it would
+    otherwise have been refused.
     Before anything is read or sent."""
     if (jq or "").startswith("-"):
         policy.refuse("bad-jq", f"{gateway.PROG}: a --jq filter may not start with -, which jq can take as an option; "

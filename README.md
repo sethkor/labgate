@@ -539,6 +539,24 @@ a new device's name, such as its type (just Enter: no more):
 - For a new device, it ends with the `setkey` commands to run from your admin key.
 - To rename a device or take one out, edit the file. A new name means new key names, so save its keys again.
 
+### Where your device keys are kept
+
+The keys and passwords you save with `setkey` are kept on the gateway, **in plain text**, in a file that only the
+gateway's own user and root can read. They can't be hashed as a website hashes your password, because labgate has to
+send the real one to the device.
+
+- **labgate doesn't give them to your agent.** The gateway adds the key to each call itself.
+- **They're sent to your devices only over HTTPS.** labgate refuses a device address that starts with `http://`.
+- **`setkey` asks for the key at a hidden prompt,** so it isn't shown on your screen or saved in your shell history.
+- **Who could read them:** anyone with root on the gateway or on the machine that hosts it, and anyone who can open a
+  backup of it. Protect those backups as you would the keys.
+- **So give each key the least access that does the job,** such as a read-only one, and don't reuse a password from
+  anywhere else. [Each device's guide](docs/devices.md) says what to choose.
+
+If you already use a secrets manager, labgate can [fetch the keys from it](docs/design.md#secrets-backends) instead. The
+token it signs in to the manager with, if it needs one, is then what's in the file, and the fetched keys are held in the
+gateway's memory, also in plain text. More: [the threat model](docs/threat-model.md#assets).
+
 ### Upgrading and checking a release
 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however

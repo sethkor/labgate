@@ -54,6 +54,8 @@ from an impostor that wants its key. `check` warns until you remove it with `del
 
 **Pictures and files.** Just ask your agent: it can fetch any file the device's key can read, with nothing to set. By
 hand, add `--binary` to the call. To allow only some files, or none (`downloads: none`), see each device's last step.
+The exception is UniFi Network's [backup file](#8-the-consoles-backup-file), which holds the console's secrets: fetching
+it counts as a write, so it's refused unless `writes:` allows it.
 
 **Writes and Slack.** A *read* only looks; a *write* changes something. A target with no `writes:` line is read-only
 for the agent. `writes:` can list the exact calls to allow, or say `open` to allow any ([how rules
@@ -329,6 +331,8 @@ can already get them, and anything that can reach the console at such an address
 don't set up streams for that camera.
 
 ## UniFi Access
+
+labgate calls Access on the UniFi OS console that runs it, whichever model that is. Only a UniFi NVR has been tried.
 
 ### 1. Make a view-only API token
 

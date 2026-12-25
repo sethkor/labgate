@@ -3,8 +3,8 @@
 - `labgate-api init [--add] [--out <path>]`: asks for the gateway's name, its caller role, the notifier and each
   target (name, type, URL, writes: absent or open), checks the answers load as labgate.yaml would, and writes the file
   read-only (0444). With one there already it asks the same with its settings as the defaults, then for new targets,
-  and changes only the lines whose answers changed (labgate.edit), once it has shown them and been told yes; the old file
-  stays beside it. --add: only the new targets.
+  and changes only the lines whose answers changed (labgate.edit), once it has shown them and been told yes; the old
+  file stays beside it. --add: only the new targets.
 - `labgate-api allow suggest <target> --since <when> [--uid <n>] [--journal-file <path>]`: reads the audit journal
   (journalctl -t <the gateway's name>, the identifier labgate.policy's audit lines carry, _UID labgate-api's user) and prints
   a writes: block for the device writes it saw sent to that target: a preset where one covers a write whose body the
@@ -15,7 +15,7 @@ Both are for an admin on the gateway itself: from any SSH key (labgate-ssh sets 
 admin's key too: gateway.restricted()) labgate.cli refuses them first (setup-not-local), so neither reads a key, a
 journal or a terminal for a client. Every import at the top (install.sh swaps lib/ under running calls).
 """
-import contextlib, difflib, json, os, pwd, re, stat, subprocess, sys, time
+import contextlib, difflib, json, os, pwd, re, signal, stat, subprocess, sys, time
 
 from labgate import config, edit, gateway, policy, secrets, targets, writes
 from labgate.targets import typemap
@@ -93,8 +93,8 @@ def _role(text):
 
 
 def _path(text):
-    if not text.startswith("/") or not config.TEXT.fullmatch(text) or len(text) > 200:
-        raise ValueError("an absolute path (starting with /), one line")
+    if not text.startswith("/") or not text.isprintable() or len(text) > 200 or "/../" in text + "/":
+        raise ValueError("a file's path, starting with / (no .. in it)")
     return text
 
 
@@ -111,7 +111,7 @@ def _urls(url_list):
 
 def _q(v):
     """A YAML scalar: JSON's double-quoted string is YAML's too (and BaseLoader reads every scalar as a string)."""
-    return json.dumps(v)
+    return json.dumps(v, ensure_ascii=False)
 
 
 def _settings(t):
@@ -168,12 +168,16 @@ def _gateway_home():
 
 
 def _loads(text, path):
-    """The Config of a file init changes, before or after: validate's checks, its size, and that each target's presets
-    and roles exist, which a new caller_role can undo. config.ConfigError otherwise."""
+    """The Config of a file init changes, before or after: validate's checks, its size, the plugins' settings as
+    labgate.cli checks them, and that each target's presets and roles exist, which a new caller_role can undo.
+    config.ConfigError otherwise."""
     if len(text.encode()) > config.MAX_BYTES:
         raise config.ConfigError(f"{path}: over {config.MAX_BYTES // 1024} KiB")
     with _gateway_home():
         cfg = validate(text, path)
+        if policy.PLUGINS:
+            left_out = policy.PLUGINS.left_out
+            cfg.add_plugins(policy.PLUGINS.config_keys, skip=set(left_out), skip_all="*" in left_out)
     known, blind = targets._known_roles()
     roles = None if blind else (known - {gateway.CALLER_ROLE}) | {cfg.caller_role}
     for t in cfg.targets.values():
@@ -220,6 +224,16 @@ def _write_new(path, text):
     return _sync_dir(path)
 
 
+@contextlib.contextmanager
+def _uninterrupted():
+    """Ctrl-C ignored while the file is written and that is said, so one that stops init always comes before it."""
+    old = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, old)
+
+
 def _replace(path, before, after):
     """after in place of path's text (before), in one step, with the owner and mode it has: (where the old file is kept,
     beside it, _sync_dir's warning). Stop if the file isn't before any more."""
@@ -239,7 +253,8 @@ def _replace(path, before, after):
                 raise Stop(f"{path} was changed meanwhile")
             os.replace(tmp, path)
         except BaseException:
-            os.unlink(kept)
+            if os.path.samestat(os.lstat(path), os.lstat(kept)):   # not replaced; else it's the only old one
+                os.unlink(kept)
             raise
     finally:
         with contextlib.suppress(OSError):   # gone, once it's in place
@@ -272,8 +287,12 @@ def init(args, ask=None):
     if why:
         print(f"{gateway.PROG}: {why}", file=sys.stderr)
         return 1
+    with contextlib.suppress(AttributeError):   # a comment this terminal can't show is escaped, not a traceback
+        sys.stdout.reconfigure(errors="backslashreplace")
     try:
         return _change(out, ask or input, add) if there else _new(out, ask or input)
+    except KeyboardInterrupt:
+        why = "init stopped: interrupted"
     except Stop as e:
         why = f"init stopped: {e}"
     except edit.ByHandError as e:
@@ -291,12 +310,13 @@ def _new(out, ask):
     answers = _questions(ask)
     text = render(answers)
     cfg = validate(text, out)
-    warning = _write_new(out, text)
-    if warning:
-        print(f"{gateway.PROG}: WARNING: {out} written, but {warning}", file=sys.stderr)
-    print(f"{out} written (read-only, 0444): {len(answers['targets'])} target(s); `{gateway.PROG} check` tests them "
-          "once their keys are in secrets.env")
-    _say_next(cfg, [t["name"] for t in answers["targets"]], out)
+    with _uninterrupted():
+        warning = _write_new(out, text)
+        if warning:
+            print(f"{gateway.PROG}: WARNING: {out} written, but {warning}", file=sys.stderr)
+        print(f"{out} written (read-only, 0444): {len(answers['targets'])} target(s); `{gateway.PROG} check` tests "
+              "them once their keys are in secrets.env")
+        _say_next(cfg, [t["name"] for t in answers["targets"]], out)
     return 0
 
 
@@ -309,37 +329,51 @@ def _change(out, ask, add):
         raise Stop(f"{out} doesn't load as it is, so correct that by hand first ({e})") from None
     print(f"{out} is there already: " + ("adding to it." if add else
                                          "Enter keeps each setting as it is. Nothing is written until you say so."))
-    text = before if add else edit.change(before, _changes(ask, cfg))
-    _loads(text, out)   # before the new targets, which would be blamed for it
+    said, changes = [], []
+    if not add:
+        said, changes = _changes(ask, cfg)
 
     def with_targets(new):
-        return edit.change(text, [(("targets", t["name"]), _settings(t)) for t in new])
-    new = _new_targets(ask, set(cfg.targets), lambda ts: _loads(with_targets(ts), "labgate.yaml"))
+        return edit.change(before, changes + [(("targets", t["name"]), _settings(t)) for t in new])
+    _loads(with_targets([]), "the new file")   # before the new targets, which would be blamed for it
+    new = _new_targets(ask, set(cfg.targets), lambda ts: _loads(with_targets(ts), "the new file"))
     after = with_targets(new)
     if after == before:
         print(f"nothing to change: {out} is as it was")
         return 0
-    now = _loads(after, out)
-    print("the changes (- taken out, + put in):")
-    for line in list(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=1))[2:]:
+    now = _loads(after, "the new file")
+    print("what would change:")
+    for line in said + [f"new device {t['name']}: {', '.join(now.targets[t['name']].urls)}, "
+                        + ("any write" if t["writes"] == "open" else "read-only") for t in new]:
         print(f"  {line}")
+    print("the lines in the file (- taken out, + put in):")
+    for line in list(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=1))[2:]:
+        print("  ..." if line.startswith("@@") else f"  {line}")
     if not _ask(ask, "write them (yes or no)", _yes_no, "no"):
         raise Stop("not wanted")
-    kept, warning = _replace(out, before, after)
-    if warning:
-        print(f"{gateway.PROG}: WARNING: {out} written, but {warning}", file=sys.stderr)
-    print(f"{out} written; the old one is {kept}")
-    if now.notify and not cfg.notify:
-        print(f"Slack needs its webhook URL in {now.notify['slack']['webhook_file']}: docs/slack.md says how")
-    if now.caller_role != cfg.caller_role:
-        print(f"The agent's line in authorized_keys must now run `labgate-ssh {now.caller_role}`: with "
-              f"{cfg.caller_role} its calls are refused")
-    _say_next(now, [t["name"] for t in new], out)
+    with _uninterrupted():
+        kept, warning = _replace(out, before, after)
+        if warning:
+            print(f"{gateway.PROG}: WARNING: {out} written, but {warning}", file=sys.stderr)
+        print(f"{out} written; the old one is {kept}")
+        if now.caller_role != cfg.caller_role:
+            print(f"The agent's line in authorized_keys must now run `labgate-ssh {now.caller_role}`: with "
+                  f"{cfg.caller_role} its calls are refused")
+        if now.name != cfg.name and gateway.GW_VMID == "-":   # else the instance file names it
+            print(f"The log and messages now say {now.name}, and `{gateway.PROG} allow suggest` sees only calls made "
+                  "from now on. SSH aliases you've set up keep their names")
+        _say_next(now, [n for n, t in now.targets.items() if n not in cfg.targets or t.urls != cfg.targets[n].urls],
+                  out, slack=now.notify != cfg.notify)
     return 0
 
 
-def _say_next(cfg, names, out):
-    """What's left to do for new targets: their keys, then check."""
+def _say_next(cfg, names, out, slack=True):
+    """What's left to do: the Slack webhook's file (slack: it's new), then for targets that are new or have another URL
+    their keys and check."""
+    hook = cfg.notify["slack"]["webhook_file"] if cfg.notify and slack else None
+    if hook and not os.path.exists(hook):
+        print(f"Slack: put the webhook's URL in {hook} first (docs/slack.md, step 3). Until then "
+              "setkey is refused")
     if not names:
         return
     keys = [cfg.targets[n].key(slot) for n in names for slot in config.TYPES[cfg.targets[n].type]["slots"]]
@@ -350,11 +384,14 @@ def _say_next(cfg, names, out):
         for path, what in ((gateway.TARGETS_FILE, names), (secrets.SETKEY_KEYS_FILE, keys)):
             if os.path.exists(path):
                 print(f"  add {' '.join(what)} to {path}")
-        print(f"  if secrets.env has {gateway.TARGETS_KEY}, a list of the targets in use, add {' '.join(names)} there too")
-    print("  save each key, from your admin key:")
+    print("  save each key that isn't saved yet, from the computer with your admin key (docs/admin-keys.md):")
     for k in keys:
         print(f"    {cfg.hint('admin_ssh', **who)} setkey {k}")
     print(f"  then test: {cfg.hint('client_ssh', **who)} check")
+    print(f"  (no SSH alias by that name? Use yours, or {GATEWAY_USERS[0]}@<this gateway's address>)")
+    if out == gateway.CONFIG_FILE:
+        print(f"  (only if your secrets.env has a {gateway.TARGETS_KEY} line, which most don't: add {' '.join(names)} "
+              "to it)")
 
 
 # The questions both a new file and a changed one ask
@@ -371,8 +408,8 @@ def _ask_notify(ask, default):
     return _ask(ask, "notifier (none or slack)", _choice(("none", "slack")), default)
 
 
-def _ask_webhook(ask, default=None):
-    return _ask(ask, "the file holding the Slack webhook URL (root-only)", _path, default)
+def _ask_webhook(ask, default="/etc/labgate/slack-webhook"):
+    return _ask(ask, "the file that holds the Slack webhook's URL (the file's path, not the URL)", _path, default)
 
 
 def _ask_site(ask, name, default):
@@ -381,7 +418,8 @@ def _ask_site(ask, name, default):
 
 def _ask_cert(ask, name, default=None):
     check = _matching(config.CERT_SHA256, "64 hex digits, or 32 colon-separated pairs")
-    return _ask(ask, f"{name}'s certificate SHA-256 (openssl x509 -noout -fingerprint -sha256)",
+    unset = "; empty: it stays unset, and every call is refused" if default == "" else ""
+    return _ask(ask, f"{name}'s certificate SHA-256 (docs/devices.md, \"UniFi Access\", says how to read it{unset})",
                 check if default is None else _optional(check), default)
 
 
@@ -401,26 +439,28 @@ def _described(spec):
 
 
 def _changes(ask, cfg):
-    """[(keys, value)] for labgate.edit: the settings whose answers aren't what cfg has."""
-    out = []
+    """The settings whose answers aren't what cfg has: ([what each change is, in words], [(keys, value)] for
+    labgate.edit)."""
+    said, out = [], []
 
-    def setting(keys, old, new):
+    def setting(keys, old, new, value=None):
+        """value: new as the file has it, where that's not new itself."""
         if new != old:
-            out.append((keys, new))
+            said.append(f"{'.'.join(keys)}: {old or 'not set'} -> {new}")
+            out.append((keys, new if value is None else value))
     name = cfg.name or gateway.GW   # unset: the name it goes by
     setting(("gateway", "name"), name, _ask_name(ask, name))
     setting(("gateway", "caller_role"), cfg.caller_role, _ask_role(ask, cfg.caller_role))
     notify = _ask_notify(ask, cfg.notifier)
     if notify == "slack":
-        old = cfg.notify["slack"]["webhook_file"] if cfg.notify else None
-        new = _ask_webhook(ask, old)
-        if old:
-            setting(("notify", "slack", "webhook_file"), old, new)
+        if cfg.notify:
+            old = cfg.notify["slack"]["webhook_file"]
+            setting(("notify", "slack", "webhook_file"), old, _ask_webhook(ask, old))
         else:
-            out.append((("notify",), {"slack": {"webhook_file": new}}))
+            setting(("notify",), "none", "slack", {"slack": {"webhook_file": _ask_webhook(ask)}})
     elif cfg.notify:
         print("  this takes out everything under notify.slack")
-        out.append((("notify",), "none"))
+        setting(("notify",), "slack", "none")
     if cfg.targets:
         print("your devices (a name or type isn't changed here: another name means other key names, so add it as new)")
     for n, t in cfg.targets.items():
@@ -429,7 +469,8 @@ def _changes(ask, cfg):
                     _optional(_urls(kind["url_list"])), ", ".join(t.urls))
         urls = urls if isinstance(urls, list) else [urls] if urls else []
         if urls != t.urls:
-            out.append(((*at, "url"), urls if len(urls) > 1 or isinstance(t.url, list) else urls[0]))
+            setting((*at, "url"), ", ".join(t.urls), ", ".join(urls),
+                    urls if len(urls) > 1 or isinstance(t.url, list) else urls[0])
         if "site" in kind["keys"]:
             setting((*at, "site"), t.site, _ask_site(ask, n, t.site))
         if "cert_sha256" in kind["keys"]:
@@ -440,9 +481,12 @@ def _changes(ask, cfg):
         new = _ask_writes(ask, n, t.type, now, rules)
         if new != now:
             if rules:
-                print(f"  this takes out {n}'s {rules}")
+                print(f"  this takes out {n}'s {rules}" + (
+                    ". Comments beside them stay: check they're still true" if new == "open" else ""))
+            words = {"absent": "read-only", "open": "open (any write)", "keep": rules}
+            said.append(f"{'.'.join(at)}.writes: {words[now]} -> {words[new]}")
             out.append(((*at, "writes"), "open" if new == "open" else None))
-    return out
+    return said, out
 
 
 def _questions(ask):
@@ -457,7 +501,9 @@ def _questions(ask):
 def _new_targets(ask, names, load):
     """New targets, asked for until there are no more: [{name, type, url, site, cert_sha256, writes}]. names: the ones
     taken. load(targets): raises config.ConfigError unless the file loads with them."""
-    out, plugin_names = [], gateway._plugin_names()
+    out, plugin_names, p = [], gateway._plugin_names(), policy.PLUGINS
+    # what plugins answer to besides their names: a device there would leave the plugin out and take its calls
+    plugins_words = {*p.targets, *p.commands, *p.claims, *(r.prefix for r in p.roles.values())} if p else set()
 
     def name(text):
         if not text:
@@ -465,14 +511,16 @@ def _new_targets(ask, names, load):
         if not config.TARGET_NAME.fullmatch(text):
             raise ValueError("lower-case letters, digits and -, a letter first, 2 to 31")
         if text in names:
-            raise ValueError(f"{text} is taken (another target)")
+            raise ValueError(f"{text} is there already: to change it, run `{gateway.PROG} init` again without --add")
         why = gateway.name_problem(text, plugin_names)   # whatever its type; the rest once it has one
+        if not why and text in plugins_words:
+            why = f"{text} is a plugin's word"
         if why:
             raise ValueError(why)
         return text
     refused = 0
     while True:
-        n = _ask(ask, "a new target's name (empty: no more)", name, "")
+        n = _ask(ask, "a new device's name, such as its type (just Enter: no more)", name, "")
         if not n:
             return out
         typ = _ask(ask, f"{n}'s type ({', '.join(config.TYPES)})", _choice(tuple(config.TYPES)),

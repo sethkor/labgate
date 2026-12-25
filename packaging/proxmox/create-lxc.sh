@@ -164,4 +164,4 @@ if (( ! DRY_RUN )); then
   addr=$(pct exec "$VMID" -- hostname -I | awk '{print $1}')
   say "CT $VMID ($HOSTNAME_) is running labgate at ${addr:-<no address yet>}"
 fi
-say "next: edit /etc/labgate/labgate.yaml's targets (pct enter $VMID), then from your admin machine: ssh -t labgate@<address> setkey UNIFI_NETWORK_API_KEY"
+say "next: run labgate-api init in the container (pct enter $VMID) to set your devices, then from your admin machine: ssh -t labgate@<address> setkey UNIFI_NETWORK_API_KEY"

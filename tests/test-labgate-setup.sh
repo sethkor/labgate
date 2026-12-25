@@ -238,7 +238,7 @@ for what, text, keep in (("none", quiet, KEEP), ("slack", slack, [*KEEP, ""])):
     rc, shown, err, g, now, kept = again(text, [*keep, *NAS, "", "yes"], mode=0o444)
     added = now[now.index(want):now.index("  # the end")] if want in now else "?"
     check(f"init again: a new target, notifier {what}: only its lines added, comments and rules as they were",
-          rc == 0 and now.replace(added, "") == text, (rc, now, err))
+          rc == 0 and want in added and now.replace(added, "") == text, (rc, now, err))
     check(f"init again: a new target, notifier {what}: it loads", list(loads(g).targets) == ["pve", "hass", "nas"])
     check(f"init again: notifier {what}: the old file is kept and said, and the mode is the same", len(kept) == 1
           and open(os.path.join(g.dir, kept[0])).read() == text and stat.S_IMODE(os.stat(g.config).st_mode) == 0o444
@@ -255,24 +255,30 @@ check("init again: only the lines whose answers changed", rc == 0 and now == qui
     "name: gw ", "name: gw9 ").replace(f"['{URL}']", '["https://a.example", "https://b.example"]').replace(
     "    writes: [lights]\n", ""), (rc, now, err))
 check("init again: what would be dropped is said, and the change shown first",
-      "this takes out hass's 1 preset" in shown and "-    writes: [lights]" in shown and "+  name: gw9" in shown, shown)
+      "this takes out hass's 1 preset" in shown and "-    writes: [lights]" in shown and "+  name: gw9" in shown
+      and "targets.hass.writes: 1 preset -> read-only" in shown and "gateway.name: gw -> gw9" in shown
+      and "@@" not in shown, shown)
+check("init again: a new name says what it changes; a new URL says how to save that device's keys",
+      "now say gw9" in shown and "setkey PVE_TOKEN_ID" in shown and "setkey HASS" not in shown, shown)
 rc, shown, err, g, now, kept = again(quiet, ["", "", "", "", "open", "", "", "", "yes"])
 check("init again: open says how many rules it drops, and drops only those",
       rc == 0 and "this takes out pve's 2 rules" in shown and loads(g).targets["pve"].writes == "open"
       and len(loads(g).targets["hass"].writes.presets) == 1, (rc, shown, now, err))
 rc, shown, err, g, now, kept = again(quiet, ["", "", "slack", "/etc/gw/hook", "", "", "", "", "", "yes"])
 check("init again: none to slack", rc == 0 and now == quiet.replace(
-    NONE, 'notify:   # quiet\n  slack:\n    webhook_file: "/etc/gw/hook"\n'), (rc, now, err))
+    NONE, 'notify:   # quiet\n  slack:\n    webhook_file: "/etc/gw/hook"\n')
+      and "put the webhook's URL in /etc/gw/hook first" in shown, (rc, now, shown, err))
 rc, shown, err, g, now, kept = again(slack, ["", "", "none", "", "", "", "", "", "yes"])
 check("init again: slack to none", rc == 0 and "takes out everything under notify.slack" in shown
       and now == slack.replace(SLACK, "notify: none\n"), (rc, now, err))
 
-for what, answers in (("not told yes", [*KEEP, *NAS, "", ""]), ("told no", [*KEEP, *NAS, "", "no"]),
-                      ("the input ends part-way", ["gw9", "", "\x04"]),
-                      ("the input ends at the last question", [*KEEP, *NAS, "", "\x04"])):
+for what, answers, why in (("not told yes", [*KEEP, *NAS, "", ""], "not wanted"),
+                           ("told no", [*KEEP, *NAS, "", "no"], "not wanted"),
+                           ("the input ends part-way", ["gw9", "", "\x04"], "the input ended"),
+                           ("the input ends at the last question", [*KEEP, *NAS, "", "\x04"], "the input ended")):
     rc, shown, err, g, now, kept = again(quiet, answers)
     check(f"init again: {what}: nothing changed, nothing kept",
-          rc == 1 and "nothing written" in err and now == quiet and not kept, (rc, shown, err))
+          rc == 1 and f"{why}; nothing written" in err and now == quiet and not kept, (rc, shown, err))
 rc, shown, err, g, now, kept = again(quiet, ["", "bot", *KEEP[2:]])
 check("init again: answers that wouldn't load aren't written (a rule names the old role)",
       rc == 1 and "don't load" in err and "role agent" in err and now == quiet and not kept, (rc, err))
@@ -292,6 +298,29 @@ rc, shown, err, g, now, kept = again(flat, ["", "", "", "", "", "", "absent"])
 check("init again: a line it can't change safely is named, and it stops",
       rc == 1 and f"line {flat[:flat.index('  hass:')].count(chr(10)) + 1}: targets.hass.writes" in err
       and now == flat and not kept, (rc, err))
+bad = quiet + "plugins:\n  demo: {nosuch: 1}\n"
+rc, shown, err, g, now, kept = again(bad, [], plugins=True)
+check("init again: a plugin's setting the gateway would refuse is said, and the file left",
+      rc == 1 and "plugins.demo" in err and "by hand" in err and now == bad, (rc, err))
+rc, shown, err, g, now, kept = again(quiet, ["vm", "pve", ""], "--add", plugins=True)
+check("init --add: a plugin's word, or a device that's there, is said and asked again",
+      rc == 0 and "vm is a plugin's word" in err and "pve is there already" in err and "without --add" in err
+      and now == quiet, (rc, err))
+door = ("notify: none\ntargets:\n  door:\n    type: unifi-access\n    url: https://access.example:12445\n"
+        f"    cert_sha256: {pin}   # mine\n")
+rc, shown, err, g, now, kept = again(door, [""] * 7)
+check("init again: Enter leaves a certificate pin with colons and capitals as it is", rc == 0 and now == door, (rc, err))
+door = door.replace(f"    cert_sha256: {pin}   # mine\n", "").replace("    url: https://access.example:12445\n", "")
+rc, shown, err, g, now, kept = again(door, [""] * 7)
+check("init again: an Access target that's off, without a pin: Enter leaves it, and both are said",
+      rc == 0 and now == door and "it stays off" in err and "every call is refused" in err, (rc, err))
+example = open(os.path.join(os.path.dirname(TESTS), "packaging", "config", "labgate.yaml.example")).read()
+rc, shown, err, g, now, kept = again(example, [""] * 7)
+check("init on the shipped example: Enter leaves it as it is", rc == 0 and now == example, (rc, shown, err))
+rc, shown, err, g, now, kept = again(example, ["gw", "", "", "https://udm.example", "", "", "", "yes"])
+check("init on the shipped example: its device gets a URL, and its key is next",
+      rc == 0 and loads(g).targets["unifi-network"].url == "https://udm.example"
+      and "setkey UNIFI_NETWORK_API_KEY" in shown, (rc, shown, err))
 rc, shown, err = init_pty(ig, [], "--add", "--out", os.path.join(T, "none.yaml"))
 check("init --add without a file: refused", rc == 1 and "without --add" in err, (rc, err))
 g = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}']}}\n")
@@ -313,6 +342,47 @@ except setup.Stop as e:
     why = str(e)
 check("init again: a file changed meanwhile isn't replaced", "meanwhile" in why and open(race).read() == "notify: none\n"
       and [f for f in os.listdir(T) if f.startswith("race")] == ["race.yaml"], (why, os.listdir(T)))
+real = os.replace
+def fails_first(a, b):
+    raise OSError(5, "for the test")
+def stops_after(a, b):
+    real(a, b)
+    raise KeyboardInterrupt
+for name, swap, files in (("fails", fails_first, ["notify: none\n"]),
+                          ("is interrupted once done", stops_after, ["targets: {}\n", "notify: none\n"])):
+    os.replace = swap
+    try:
+        setup._replace(race, "notify: none\n", "targets: {}\n")
+        why = "no error"
+    except (OSError, KeyboardInterrupt) as e:
+        why = type(e).__name__
+    finally:
+        os.replace = real
+    got = [open(os.path.join(T, f)).read() for f in sorted((f for f in os.listdir(T) if f.startswith("race")), key=len)]
+    check(f"init again: a replace that {name}: an old file is always left, no temporary one", why != "no error"
+          and got == files, (why, got))
+if os.geteuid() == 0:   # as in CI's containers
+    owned = os.path.join(T, "owned.yaml")
+    open(owned, "w").write("notify: none\n")
+    os.chown(owned, 1234, 1235)
+    setup._replace(owned, "notify: none\n", "targets: {}\n")
+    st = os.stat(owned)
+    check("init again: the owner and group stay the same", (st.st_uid, st.st_gid) == (1234, 1235), st)
+    class Home:   # the machine's users, in pwd's place
+        def getpwnam(self, n): return type("P", (), {"pw_uid": 990, "pw_dir": "/var/lib/labgate"})
+    pwd, setup.pwd = setup.pwd, Home()
+    try:
+        cfg = setup._loads("gateway: {secrets_file: /var/lib/labgate/keys/secrets.env}\n", "x")
+        check("init as root: a path under the gateway user's home loads", cfg.secrets_file.startswith("/var/lib/"), cfg)
+    except config.ConfigError as e:
+        check("init as root: a path under the gateway user's home loads", False, e)
+    finally:
+        setup.pwd = pwd
+try:
+    setup._loads("#" * config.MAX_BYTES + "\n", "x")
+    check("init again: a file that would be too big is refused", False)
+except config.ConfigError as e:
+    check("init again: a file that would be too big is refused", "over 64 KiB" in str(e), e)
 
 # --- allow suggest -------------------------------------------------------------------------------------------------
 def line(i, role, target, method, path, status, reason=""):

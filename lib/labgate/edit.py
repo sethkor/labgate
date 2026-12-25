@@ -29,7 +29,7 @@ class ByHandError(Exception):
 def scalar(v, plain=False):
     """One value: open and none bare, as the docs write them, and any plain word if plain; else JSON's double-quoted
     string, which is YAML's too (and BaseLoader reads every scalar as a string)."""
-    return v if v in ("open", "none") or plain and PLAIN.fullmatch(v) else json.dumps(v)
+    return v if v in ("open", "none") or plain and PLAIN.fullmatch(v) else json.dumps(v, ensure_ascii=False)
 
 
 def flow(v):
@@ -123,6 +123,8 @@ def change(text, changes):
     for keys, value in changes:
         try:
             text, tree = _one(text, keys, value), _with(tree, keys, value)
+            if keys[0] == "targets" and keys[2:] == ("writes",) and value == "open":
+                text = _without_note(text, keys[1])
             if _plain(_compose(text)) != tree:
                 raise ByHandError("the way it's laid out can't be changed safely")
         except ByHandError as e:
@@ -155,6 +157,8 @@ def _insert(text, n, new):
     """The lines new put before line n (from 0; past the last: at the end), with the file's own line ends."""
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
+    if n > len(lines):   # after a `? key` with no value, PyYAML's marks are past the end
+        raise ByHandError("the way it's laid out can't be changed safely")
     if n and not lines[n - 1].endswith(("\n", "\r")):
         lines[n - 1] += nl
     return "".join(lines[:n] + [line + nl for line in new] + lines[n:])
@@ -164,6 +168,18 @@ def _without(text, first, last):
     """text without its lines first to last (from 0, both included)."""
     lines = text.splitlines(keepends=True)
     return "".join(lines[:first] + lines[last + 1:])
+
+
+def _without_note(text, target):
+    """text without the read-only comment init wrote anywhere under target, which has writes: open now."""
+    key = _entry(_entry(_compose(text), "targets")[1], target)[0].start_mark
+    lines = text.splitlines()
+    for i in range(key.line + 1, len(lines)):
+        if lines[i].strip() == READ_ONLY_NOTE:
+            return _without(text, i, i)
+        if lines[i].strip() and len(lines[i]) - len(lines[i].lstrip(" ")) <= key.column:   # what's after it
+            break
+    return text
 
 
 def _add(text, node, above, key, value):
@@ -181,12 +197,7 @@ def _add(text, node, above, key, value):
             break
     if above == ("targets",):
         return _insert(text, n, target_lines(key, value, indent))
-    text = _insert(text, n, block(key, value, indent))
-    if key == "writes":
-        for i in range(node.start_mark.line, min(n + 2, len(lines) + 1)):
-            if text.splitlines()[i].strip() == READ_ONLY_NOTE:
-                return _without(text, i, i)
-    return text
+    return _insert(text, n, block(key, value, indent))
 
 
 def _add_section(text, root, key, value):
@@ -222,10 +233,8 @@ def _replace(text, parent, key, old, value):
         rest = text[end:].splitlines()[0] if text[end:] else ""
         end += len(rest) if rest.strip() == UNNOTIFIED_NOTE else 0
         text = _cut(text, len(text[:start].rstrip(" ")), end)
-        n = key.end_mark.line + 1
-        if "writes" in value and text.splitlines()[n:n + 1] == [" " * (key.start_mark.column + 2) + READ_ONLY_NOTE]:
-            text = _without(text, n, n)
-        return _insert(text, n, [line for k, v in value.items() for line in block(k, v, key.start_mark.column + 2)])
+        return _insert(text, key.end_mark.line + 1,
+                       [line for k, v in value.items() for line in block(k, v, key.start_mark.column + 2)])
     if isinstance(old, yaml.ScalarNode):
         new = scalar(value, plain=not old.style and old.value != "") if isinstance(value, str) else flow(value)
         return _cut(text, start, end, (" " if text[start - 1:start] == ":" else "") + new)

@@ -104,6 +104,14 @@ class Writes(Case):
         self.gives(pve(f"    {edit.READ_ONLY_NOTE}\n    downloads: none\n"), [(WRITES, "open")],
                    pve("    downloads: none\n    writes: open\n"))
 
+    def test_read_only_note_goes_wherever_it_is_in_the_target(self):
+        note = f"    {edit.READ_ONLY_NOTE}\n"
+        self.gives(pve(f"    url: https://a.example\n    # mine\n{note}  hass:\n    type: home-assistant\n{note}"),
+                   [(WRITES, "open")],
+                   pve(f"    url: https://a.example\n    writes: open\n    # mine\n  hass:\n    type: home-assistant\n{note}"))
+        self.gives(f"targets:\n  pve:\n{note}    type: proxmox-ve\n", [(WRITES, "open")],
+                   "targets:\n  pve:\n    type: proxmox-ve\n    writes: open\n")
+
     def test_another_targets_note_stays(self):
         text = f"targets:\n  unifi-network:\n    site: a\n  pve:\n    type: proxmox-ve\n    {edit.READ_ONLY_NOTE}\n"
         self.gives(text, [(("targets", "unifi-network", "writes"), "open")],
@@ -166,6 +174,56 @@ class Sections(Case):
                          ("gw", ["unifi-network", "hass"], "https://u.example"))
         self.assertEqual([line for line in text.splitlines() if line not in got.splitlines()],
                          ["    url: https://unifi.home.arpa"])
+
+
+class Layouts(Case):
+    """Rarer layouts the loader takes: each change is made, or refused as ByHandError, never anything else, and no
+    comment is lost."""
+
+    BODY = "targets:\n  # above\n  proxmox-ve:   # beside\n    url: https://a.example\n  # below\n"
+    TEXTS = (
+        "targets:\n  ? proxmox-ve\n", "targets:\n  ? proxmox-ve", "targets:\n  ? proxmox-ve\nplugins: {}\n",
+        "targets:\n  ? proxmox-ve\n  : ? url\n    : https://a.example\n    ? writes\n    : open\n",
+        "targets: {proxmox-ve}\n", "targets: {proxmox-ve: {url: https://a.example,},}\n",
+        "{notify: none, targets: {proxmox-ve: {url: https://a.example}}}\n",
+        "---\n" + BODY + "...\n", "\ufeff" + BODY, "# caf\u00e9\u2028# x\n" + BODY, BODY.replace("\n", "\r\n"),
+        '"targets":\n  "proxmox-ve":   # beside\n    "url": "https://a.example"\n',
+        "targets:\n  proxmox-ve: {url: https://a.example,   # beside\n    writes: open}\n",
+        "targets:\n  proxmox-ve:\n    url:\n      https://a.example   # beside\n    writes: open",
+    )
+    AT = ("targets", "proxmox-ve")
+    CHANGES = (
+        [(("gateway", "name"), "gw")], [(("notify",), {"slack": {"webhook_file": "/etc/x"}})],
+        [((*AT, "url"), "https://b.example")], [((*AT, "url"), ["https://b.example", "https://c.example"])],
+        [((*AT, "writes"), "open")], [((*AT, "writes"), None)], [(("targets", "hass"), NEW)],
+    )
+
+    def test_changed_or_by_hand(self):
+        for text in self.TEXTS:
+            before = config.parse(text, "old.yaml").targets["proxmox-ve"]
+            for changes in (*self.CHANGES, [c for cs in self.CHANGES for c in cs]):
+                with self.subTest(text=text, changes=changes):
+                    try:
+                        got = edit.change(text, changes)
+                    except edit.ByHandError as e:
+                        self.assertRegex(str(e), r"^line [0-9]+: ")
+                        continue
+                    cfg, asked = config.parse(got, "new.yaml"), dict(changes)
+                    now = cfg.targets["proxmox-ve"]
+                    self.assertEqual(now.url, asked.get((*self.AT, "url"), before.url))
+                    self.assertEqual(now.writes, asked.get((*self.AT, "writes"), before.writes))
+                    self.assertEqual("hass" in cfg.targets, ("targets", "hass") in asked)
+                    self.assertEqual(cfg.name, asked.get(("gateway", "name")))
+                    for comment in ("# above", "# beside", "# below", "# x", "\ufeff"):
+                        self.assertEqual(got.count(comment), text.count(comment))
+
+    def test_everything_at_once(self):
+        self.gives("# top\n\n# devices\ntargets:\n  pve:\n    type: proxmox-ve\n    url: https://a.example\n",
+                   [(("gateway", "name"), "gw"), (("notify",), {"slack": {"webhook_file": "/etc/\u00e9\U0001f600"}}),
+                    (URL, "https://b.example"), (WRITES, "open"), (("targets", "hass"), NEW)],
+                   '# top\n\nnotify:\n  slack:\n    webhook_file: "/etc/\u00e9\U0001f600"\n\ngateway:\n  name: "gw"\n\n'
+                   "# devices\ntargets:\n  pve:\n    type: proxmox-ve\n    url: https://b.example\n    writes: open\n"
+                   + NEW_LINES)
 
 
 if __name__ == "__main__":

@@ -501,7 +501,8 @@ Then, whichever path you took (pvebakery's example says where its keys and secre
   `/etc/labgate/labgate.yaml`. [Run it again](#change-settings-or-add-a-device) to change a setting or add a device, or
   edit the file yourself ([example](packaging/config/labgate.yaml.example), [each device's lines](docs/devices.md)).
   Without `--config`, `install.sh` starts you with the example, which has a `unifi-network` device at a placeholder
-  address: give `init` your console's address, or take those lines out of the file if you don't have one.
+  address: give `init` your console's address. If you don't have one, add your own device first, then take those lines
+  out of the file (`targets:` can't be left empty).
 - **Device keys:** `ssh -t labgate@<gateway> setkey UNIFI_NETWORK_API_KEY` from your admin key, or from a secrets
   manager ([docs/design.md](docs/design.md#plug-in-any-secret-manager)).
 - **Slack** (optional): [docs/slack.md](docs/slack.md).
@@ -519,7 +520,7 @@ gateway name (lower-case letters and digits) [gw]:
 notifier (none or slack) [slack]:
 home-assistant's URL [https://homeassistant.home.arpa:8123]:
 home-assistant's writes (keep: your 3 rules; absent: read-only; open: any write) [keep]:
-a new target's name (empty: no more):
+a new device's name, such as its type (just Enter: no more):
 ```
 
 (Some questions are left out here.) `labgate-api init --add` asks only for new devices.

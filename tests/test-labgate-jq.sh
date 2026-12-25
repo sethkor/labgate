@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 timeout 300 python3 -I - "$PWD/tests" "$T" <<'PY'
-import importlib, json, os, stat, sys
+import importlib, json, os, shlex, stat, subprocess, sys, time
 sys.dont_write_bytecode = True
 TESTS, T = sys.argv[1:3]
 sys.path.insert(0, TESTS)
@@ -44,8 +44,57 @@ with stubhttp.Stub() as p:
         check(f"bad-jq: {f!r}: exit 2, nothing sent, one refused line",
               rc == 2 and len(p.requests) == before and "reason=bad-jq" in log and log.count("event=") == 1
               and "--jq may not use" in err and out == "", (rc, out, err, log))
+    # jq 1.6 (Debian 12's) also takes spaces, newlines and comments between $ and the name; 1.7 and later don't
+    gaps = {"$ENV": ["$ ENV.HOME", "$   ENV", "$\tENV", "$\nENV", "$#\nENV", "$# c\nENV.HOME", "$# c \\\nENV",
+                     "$ # a\n\n # b\n\t ENV.HOME", ". as $x | $ ENV", "{$ ENV}", '"\\($ ENV.HOME)"', '"$#" | $ ENV',
+                     '"$#" | $#\nENV', '"$#" | .ENV',   # the last isn't $ENV: refused to be safe
+                     "$#\r\nENV", "$# c \\\n d\nENV"],   # these two no jq takes: refused all the same
+            "$__loc__": ["$ __loc__", "$\n__loc__", "$ # c\n__loc__"],
+            "$__prog_args": ["$ __prog_args", "$# c\n__prog_args"]}
+    for word, f in ((w, f) for w, fs in gaps.items() for f in fs):
+        before = len(p.requests)
+        rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", f, stub=p)
+        check(f"bad-jq, a gap after the $: {f!r}: exit 2, nothing sent, one refused line, the message names {word}",
+              rc == 2 and len(p.requests) == before and "reason=bad-jq" in log and log.count("event=") == 1
+              and f"--jq may not use {word} here" in err and out == "", (rc, out, err, log))
+    # the same through the forced command, as a client over SSH sends it (the entry's path and audit file are the
+    # test's)
+    with open(os.path.join(os.path.dirname(TESTS), "labgate-ssh")) as f:
+        wrapper = f.read()
+    entry = '"/usr/local/bin/labgate-api"'
+    check("labgate-ssh names its entry once (to point it at this install)", wrapper.count(entry) == 1)
+    wrapper = wrapper.replace(entry, repr(os.path.join(gw.dir, "labgate-api")))
+    wrapper = "".join(ln for ln in wrapper.splitlines(True) if not ln.startswith("os.environ.pop("))
+    forced = os.path.join(T, "labgate-ssh")
+    with open(forced, "w") as f:
+        f.write(wrapper)
+    def ssh(command):
+        if os.path.exists(gw.audit_file):
+            os.unlink(gw.audit_file)
+        r = subprocess.run([sys.executable, "-I", forced, "agent"], capture_output=True, text=True, timeout=60, env={
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": gw.home, "HL_AUDIT_FILE": gw.audit_file,
+            "SSH_CONNECTION": "192.0.2.1 5 192.0.2.2 22", "LANG": "C.UTF-8", "SSL_CERT_FILE": p.ca_file,
+            "SSH_ORIGINAL_COMMAND": command})
+        return r.returncode, r.stdout, r.stderr, open(gw.audit_file).read()
+    rc, out, err, log = ssh("pve GET /version --jq .version")
+    check("through labgate-ssh, an ordinary filter answers", rc == 0 and out.strip() == '"9.1"', (rc, out, err, log))
+    for f in ("$ ENV.HOME", "$\nENV.HOME", "$ # c\nENV.HOME"):
+        before = len(p.requests)
+        rc, out, err, log = ssh("pve GET /version --jq " + shlex.quote(f))
+        check(f"through labgate-ssh, {f!r}: bad-jq, nothing sent", rc == 2 and len(p.requests) == before
+              and "reason=bad-jq" in log and out == "", (rc, out, err, log))
+    # about 120 KB, near the most one argument can hold, and no newline: a pattern that follows each comment to its end
+    # takes about a minute on it
+    long_gap = "$#" * 60000
+    started = time.monotonic()
+    rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", long_gap + " ENV", stub=p)
+    took = time.monotonic() - started
+    check("a long filter of $# repeated: bad-jq, within 15 s", rc == 2 and "reason=bad-jq" in log and took < 15,
+          (rc, took, err[:200]))
     for f in (".version", ".environment", ".included", "{environment, version}", '.version | ascii_downcase',
-              "[paths] | length"):
+              "[paths] | length", ".version as $v | $v", ".version as $ENVIRON | $ENVIRON", '"costs $ 5"', '"$#"',
+              '"$ # " + .version', "[.ENV, .version]", ".version # ENV", ".version as $v # c\n| $v",
+              "{version: .version, ENV: 1}"):
         rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", f, stub=p)
         check(f"near-miss {f!r} runs", rc == 0 and "bad-jq" not in log and out.strip() and "may not use" not in err,
               (rc, out, err))

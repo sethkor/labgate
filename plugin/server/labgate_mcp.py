@@ -86,7 +86,7 @@ CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 # paid for in every tool, and some clients load them all up front. A text not listed here goes out as it came.
 SHORT_TEXTS = {
     "jq filter on the JSON before printing": "jq filter on the answer; keeps output small",
-    "truncate to N characters, 0 = no limit": "characters kept, 0 = all",
+    "truncate to N characters, 0 = no limit; stderr says when it cut": "characters kept, 0 = all",
     "no HTTP <status> line on stderr": "leave out the HTTP status",
     "relative to the API root; a leading / is added if missing; may carry a query string":
         "under the API root, with any query string",

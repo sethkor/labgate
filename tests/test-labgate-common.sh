@@ -155,8 +155,14 @@ check("Grouper.claim: items in a hand-edited state that aren't ours are ignored"
       (open(os.path.join(T, "gx.json"), "w").write(json.dumps({"write": {"start": 0, "count": 1, "items": [[1], "x", ["ok", "2"]]}})),
        common.Grouper(os.path.join(T, "gx.json")).due(("write",), now=400))[1] == [("write", 1, [])])
 g6 = common.Grouper(os.path.join(T, "g6.json"), window=300, late_after=600)
-g6.claim("x", now=0); g6.claim("x", now=1)
-check("Grouper: late_after (a node agent's 2 × window): ended but not yet late isn't counted late", g6.claim("x", now=400) == (True, 0, []))
+g6.claim("x", now=0); g6.claim("x", now=1, item="a")
+check("Grouper: late_after past the window: an ended window that holds events keeps counting (none dropped)",
+      g6.claim("x", now=400, item="b") == (False, 0, []))
+check("... and due's summary has them all", g6.due(("x",), now=401) == [("x", 2, [("a", 1), ("b", 1)])])
+g6.claim("x", now=402)
+check("... or, when due never ran, the first event at late_after hands them back as late",
+      (g6.claim("x", now=1000), g6.claim("x", now=1001)) == ((False, 0, []), (True, 2, [])))
+check("... an ended window that holds none: the next event posts at once, nothing late", g6.claim("x", now=1400) == (True, 0, []))
 
 # Notifier
 posts = []
@@ -276,6 +282,8 @@ out = io.StringIO()
 with contextlib.redirect_stdout(out):
     cli.check({}, {})
 check("notify: none: check says nobody is alerted", out.getvalue().startswith("notify: none: nothing is posted"))
+check("notify: none: check says where the warnings go instead", "warnings are 'notice:' lines in the journal"
+      in out.getvalue().splitlines()[0], out.getvalue())
 # Under none, the warnings that exist only as posts go to the journal at NOTICE, one line, not in the audit format
 open(policy.NOTICE_SINK, "w").close()
 certs.CERT_FILE = os.path.join(T, "u-certs.json")

@@ -9,7 +9,7 @@
         "source": "git-subdir",
         "url": "https://github.com/sethkor/labgate.git",
         "path": "plugin",
-        "ref": "v0.12.0"
+        "ref": "v0.12.1"
       },
       "description": "Let Claude read and change your homelab devices (UniFi, Home Assistant, Proxmox and more) through your own labgate gateway, without giving it their API keys"
     }

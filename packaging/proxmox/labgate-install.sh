@@ -652,7 +652,7 @@ note "Ready. This will:
   - create container $VMID ($CT_HOSTNAME) on $STORAGE, network $BRIDGE${VLAN:+ VLAN $VLAN}, address $IP, and install labgate in it
   - let the agent's key in from $AGENT_ADDRESS (API calls only)$( (( NO_ADMIN )) || echo "
   - let your admin key in from $ADMIN_ADDRESS (also setkey and delkey)")
-  - add $DEVICE_NAME ($DEVICE_TYPE) at $DEVICE_URL${DEVICE_SITE:+, site $DEVICE_SITE}, read-only, and store its $SECRET_WHAT as $SECRET_NAME
+  - add $DEVICE_NAME ($DEVICE_TYPE) at $DEVICE_URL${DEVICE_SITE:+, site $DEVICE_SITE}, read-only, and store its $SECRET_WHAT as $SECRET_NAME${DEVICE_USERNAME:+ and its user name as ${PREFIX}_USERNAME}
   - Slack: $([[ $WEBHOOK == none ]] && echo none || echo "alerts to your webhook")$( (( ! DEVICE_TLS_INSECURE )) || echo "
   - NOT check the device's certificate (--device-tls-insecure)")
 The SSH keys file (public keys only):"
@@ -691,6 +691,9 @@ if [[ -f $TARBALL ]]; then
   # A release before the installer's has no keys.store (nor init's cert_sha256): refuse it before anything is made
   grep -q '^def store(' "$SRC/lib/labgate/keys.py" ||
     die "$TARBALL is a release from before this installer (it can't store the device's key): use a newer release"
+  # Nor can a release from before this device's type (a target's file is its type, - as _) load its labgate.yaml
+  [[ -f $SRC/lib/labgate/targets/${DEVICE_TYPE//-/_}.py ]] ||
+    die "$(basename "$TARBALL") is a release from before labgate had $DEVICE_TYPE: use a newer release. Nothing was changed"
   say "release checked: sha256 $SHA256"
   # The keys file, checked by the release's own install.sh (the rules the gateway itself keeps)
   bash "$SRC/install.sh" --check-keys --keys "$KEYS" || die "the keys file above was refused: nothing was changed"
@@ -707,10 +710,10 @@ if (( DRY_RUN )); then
     bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" --dry-run
   else
     run "<the release's packaging/proxmox/create-lxc.sh>" "${lxc[@]}"
-    say "a dry run without --tarball downloads nothing, so the keys file isn't checked by install.sh, the release isn't checked to be new enough for this installer, and create-lxc.sh's own commands aren't shown: give --tarball FILE (the release's tarball) for those"
+    say "a dry run without --tarball downloads nothing, so the keys file isn't checked by install.sh, the release isn't checked to be new enough for this installer and for $DEVICE_TYPE, and create-lxc.sh's own commands aren't shown: give --tarball FILE (the release's tarball) for those"
   fi
   say "would then, in container $VMID: write labgate.yaml (gateway $GATEWAY_NAME; $DEVICE_NAME, $DEVICE_TYPE, $DEVICE_URL, read-only) through init's checks and install it with install.sh --config$([[ $WEBHOOK == none ]] || echo " --slack-webhook")"
-  say "would store $SECRET_NAME${DEVICE_TOKEN_ID:+ and ${PREFIX}_TOKEN_ID}$( (( ! DEVICE_TLS_INSECURE )) || echo " and ${PREFIX}_TLS_INSECURE") as setkey does, then run labgate-api check"
+  say "would store $SECRET_NAME${DEVICE_TOKEN_ID:+ and ${PREFIX}_TOKEN_ID}${DEVICE_USERNAME:+ and ${PREFIX}_USERNAME}$( (( ! DEVICE_TLS_INSECURE )) || echo " and ${PREFIX}_TLS_INSECURE") as setkey does, then run labgate-api check"
   exit 0
 fi
 # The generated private key, before anything can stop the run: its public half goes into the container next

@@ -210,8 +210,8 @@ def _write_new(path, text):
     tmp = f"{path}.init-{os.getpid()}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o444)
     try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
+        with os.fdopen(fd, "wb") as f:   # UTF-8, whatever the terminal's locale
+            f.write(text.encode())
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, 0o444)   # whatever the umask
@@ -362,34 +362,36 @@ def _change(out, ask, add):
         if now.name != cfg.name and gateway.GW_VMID == "-":   # else the instance file names it
             print(f"The log and messages now say {now.name}, and `{gateway.PROG} allow suggest` sees only calls made "
                   "from now on. SSH aliases you've set up keep their names")
-        _say_next(now, [n for n, t in now.targets.items() if n not in cfg.targets or t.urls != cfg.targets[n].urls],
-                  out, slack=now.notify != cfg.notify)
+        _say_next(now, [t["name"] for t in new], out, slack=now.notify != cfg.notify,
+                  moved=[n for n, t in cfg.targets.items() if now.targets[n].urls != t.urls])
     return 0
 
 
-def _say_next(cfg, names, out, slack=True):
-    """What's left to do: the Slack webhook's file (slack: it's new), then for targets that are new or have another URL
-    their keys and check."""
+def _say_next(cfg, names, out, slack=True, moved=()):
+    """What's left to do: the Slack webhook's file (slack: it's new), then for new targets (names) and those with
+    another URL (moved) their keys and check. Only new ones may be missing from a gateway's own lists."""
     hook = cfg.notify["slack"]["webhook_file"] if cfg.notify and slack else None
     if hook and not os.path.exists(hook):
         print(f"Slack: put the webhook's URL in {hook} first (docs/slack.md, step 3). Until then "
               "setkey is refused")
-    if not names:
+    if not names and not moved:
         return
-    keys = [cfg.targets[n].key(slot) for n in names for slot in config.TYPES[cfg.targets[n].type]["slots"]]
+
+    def keys(names):
+        return [cfg.targets[n].key(slot) for n in names for slot in config.TYPES[cfg.targets[n].type]["slots"]]
     # an instance file's name (then there's an id) wins over labgate.yaml's, as in gateway._instance
     who = {"name": gateway.GW if gateway.GW_VMID != "-" else cfg.name or gateway.GW, "id": gateway.GW_VMID}
     print("Next:")
-    if out == gateway.CONFIG_FILE:   # the lists only some gateways have (docs/devices.md, "Before you start")
-        for path, what in ((gateway.TARGETS_FILE, names), (secrets.SETKEY_KEYS_FILE, keys)):
+    if names and out == gateway.CONFIG_FILE:   # the lists only some gateways have (docs/devices.md, "Before you start")
+        for path, what in ((gateway.TARGETS_FILE, names), (secrets.SETKEY_KEYS_FILE, keys(names))):
             if os.path.exists(path):
                 print(f"  add {' '.join(what)} to {path}")
     print("  save each key that isn't saved yet, from the computer with your admin key (docs/admin-keys.md):")
-    for k in keys:
+    for k in keys([*names, *moved]):
         print(f"    {cfg.hint('admin_ssh', **who)} setkey {k}")
     print(f"  then test: {cfg.hint('client_ssh', **who)} check")
     print(f"  (no SSH alias by that name? Use yours, or {GATEWAY_USERS[0]}@<this gateway's address>)")
-    if out == gateway.CONFIG_FILE:
+    if names and out == gateway.CONFIG_FILE:
         print(f"  (only if your secrets.env has a {gateway.TARGETS_KEY} line, which most don't: add {' '.join(names)} "
               "to it)")
 
@@ -481,8 +483,7 @@ def _changes(ask, cfg):
         new = _ask_writes(ask, n, t.type, now, rules)
         if new != now:
             if rules:
-                print(f"  this takes out {n}'s {rules}" + (
-                    ". Comments beside them stay: check they're still true" if new == "open" else ""))
+                print(f"  this takes out {n}'s {rules}. Comments above them may stay: check they're still true")
             words = {"absent": "read-only", "open": "open (any write)", "keep": rules}
             said.append(f"{'.'.join(at)}.writes: {words[now]} -> {words[new]}")
             out.append(((*at, "writes"), "open" if new == "open" else None))

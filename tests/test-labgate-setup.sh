@@ -208,9 +208,13 @@ SLACK = "notify:\n  slack:\n    webhook_file: /etc/gw/hook   # alerts\n    alert
 quiet, slack = MINE.replace("NOTIFY\n", NONE), MINE.replace("NOTIFY\n", SLACK)
 KEEP = [""] * 7   # its name, role and notifier; pve's URL and writes; hass's
 
-def again(text, answers, *args, mode=0o644, plugins=False):
-    """init on a gateway whose labgate.yaml is text: (rc, shown, err, the gateway, the text now, the files kept)."""
+def again(text, answers, *args, mode=0o644, plugins=False, files=None):
+    """init on a gateway whose labgate.yaml is text, with files ({path under its directory: text}): (rc, shown, err, the
+    gateway, the text now, the files kept)."""
     g = gateway("", plugins=plugins)
+    for f, content in (files or {}).items():
+        open(os.path.join(g.dir, f), "w").write(content)
+        os.chmod(os.path.join(g.dir, f), 0o644)
     open(g.config, "w").write(text)
     os.chmod(g.config, mode)
     rc, shown, err = init_pty(g, answers, *args)
@@ -302,6 +306,18 @@ bad = quiet + "plugins:\n  demo: {nosuch: 1}\n"
 rc, shown, err, g, now, kept = again(bad, [], plugins=True)
 check("init again: a plugin's setting the gateway would refuse is said, and the file left",
       rc == 1 and "plugins.demo" in err and "by hand" in err and now == bad, (rc, err))
+left = quiet + "plugins:\n  broken: {anything: 1}\n"
+rc, shown, err, g, now, kept = again(left, [*KEEP, ""], files={"lib/plugins/broken.py": "raise ValueError('x')\n"})
+check("init again: a left-out plugin's settings don't stop it, as they don't the gateway", rc == 0 and now == left,
+      (rc, err))
+lists = {"targets": "hass\n", "setkey-keys": "HASS_TOKEN\n"}
+rc, shown, err, g, now, kept = again(quiet, ["", "", "", "https://a.example", "", "", "", "", "yes"], files=lists)
+check("init again: a new URL isn't a new device for the gateway's own lists", rc == 0
+      and "setkey PVE_TOKEN_ID" in shown and "  add " not in shown and "HL_TARGETS" not in shown, (rc, shown, err))
+rc, shown, err, g, now, kept = again(quiet, [*NAS, "", "yes"], "--add", files=lists)
+check("init --add: the gateway's own lists are named, with what to add", rc == 0 and f"add nas to {g.dir}/targets" in shown
+      and f"add NAS_TOKEN_ID NAS_TOKEN_SECRET to {g.dir}/setkey-keys" in shown and "HL_TARGETS" in shown,
+      (rc, shown, err))
 rc, shown, err, g, now, kept = again(quiet, ["vm", "pve", ""], "--add", plugins=True)
 check("init --add: a plugin's word, or a device that's there, is said and asked again",
       rc == 0 and "vm is a plugin's word" in err and "pve is there already" in err and "without --add" in err
@@ -361,6 +377,29 @@ for name, swap, files in (("fails", fails_first, ["notify: none\n"]),
     got = [open(os.path.join(T, f)).read() for f in sorted((f for f in os.listdir(T) if f.startswith("race")), key=len)]
     check(f"init again: a replace that {name}: an old file is always left, no temporary one", why != "no error"
           and got == files, (why, got))
+import contextlib, io, signal
+def ctrl_c_after(a, b):
+    real(a, b)
+    os.kill(os.getpid(), signal.SIGINT)
+late, said, typed = os.path.join(T, "late.yaml"), io.StringIO(), iter(["gw7", "", "", "", "yes"])
+open(late, "w").write("notify: none\n")
+os.replace = ctrl_c_after
+try:
+    with contextlib.redirect_stdout(said):
+        rc = setup.init(["--out", late], ask=lambda prompt: next(typed))
+except KeyboardInterrupt:
+    rc = "interrupted"
+finally:
+    os.replace = real
+check("init again: Ctrl-C while it's written: it finishes, and says where the old file is",
+      rc == 0 and "gw7" in open(late).read() and "late.yaml.before-init-" in said.getvalue(), (rc, said.getvalue()))
+accent = os.path.join(T, "accent.yaml")
+p = subprocess.run([sys.executable, "-X", "utf8=0", "-c", "import sys; sys.path.insert(0, sys.argv[1]); from labgate "
+                    "import setup; setup._write_new(sys.argv[2], '# \\u00e9\\n')", LIB, accent], capture_output=True,
+                   text=True, env={"PATH": os.environ.get("PATH", ""), "HOME": T, "LC_ALL": "C",
+                                   "PYTHONCOERCECLOCALE": "0", "PYTHONDONTWRITEBYTECODE": "1"})
+check("init: the file is UTF-8 whatever the locale", p.returncode == 0
+      and open(accent, "rb").read() == b"# \xc3\xa9\n", p.stderr)
 if os.geteuid() == 0:   # as in CI's containers
     owned = os.path.join(T, "owned.yaml")
     open(owned, "w").write("notify: none\n")

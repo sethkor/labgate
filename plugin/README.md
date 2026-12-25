@@ -1,0 +1,62 @@
+# labgate for Claude Code
+
+Let Claude read and change your home network's devices through a [labgate](https://github.com/sethkor/labgate) gateway
+that you run, without giving it their API keys. It works with UniFi Network, UniFi Protect, UniFi Access, Home
+Assistant, Proxmox VE and Proxmox Backup Server.
+
+**You need your own labgate gateway first.** This plugin is the part that runs beside Claude. The gateway is a small
+machine or container on your network that holds the device keys, checks every call and logs it. On its own the plugin
+can't reach anything.
+
+## What you get
+
+- **Tools made from your gateway:** Claude sees only the calls your key's role may make.
+- **Reads and writes as separate tools:** let reads run freely, and have Claude Code ask you before each change.
+- **A skill** that teaches Claude how to call each device and when to ask you first.
+
+## Set up
+
+1. [Install a gateway](https://github.com/sethkor/labgate#install) and add your first device.
+2. Give the gateway a `Host` alias in `~/.ssh/config`, and check that `ssh gw help` works, with your alias in place of `gw`.
+3. Check that `python3` on your `PATH` is 3.11 or later. The plugin needs no other packages.
+4. Install the plugin in Claude Code (2.1.275 or later for this one line;
+   [other ways](https://github.com/sethkor/labgate/blob/main/mcp/README.md)), and give it the alias as its gateway host:
+
+   ```
+   /plugin install labgate --marketplace sethkor/labgate
+   ```
+
+| Setting | What it does |
+|---|---|
+| Gateway SSH host | The alias from step 2. Separate several with commas |
+| Call timeout | Seconds to wait for one call (60 unless you change it) |
+| Read-only | Offer only the read tools |
+
+## Try it
+
+- "Which of my Proxmox guests are stopped, and which node is each one on?"
+- "Did the garage door open last night? Check Home Assistant's history."
+- "Which UniFi devices have a firmware update waiting? Don't install anything."
+
+## What it runs and sends
+
+The plugin starts one local Python program, `server/labgate_mcp.py`. That program runs your own `ssh` to the gateways
+you name, and makes no other network connection. It holds no credentials: `ssh` uses your key, and the device keys
+stay on the gateway. Files that Claude downloads from a device are saved on your machine, except small pictures, which
+go straight to Claude.
+
+What a device answers becomes part of your conversation with Claude. The
+[privacy page](https://github.com/sethkor/labgate/blob/main/PRIVACY.md) says what is stored and where.
+
+A change can have real effects, such as unlocking a door or stopping a server. What stops an unwanted one is your role
+and the write rules on the gateway, so [set those](https://github.com/sethkor/labgate/blob/main/docs/devices.md) to
+what Claude should be able to do.
+
+## Help
+
+- [Settings, permissions and troubleshooting](https://github.com/sethkor/labgate/blob/main/mcp/README.md)
+- [Questions](https://github.com/sethkor/labgate/discussions) and
+  [bugs](https://github.com/sethkor/labgate/issues/new/choose)
+- [Reporting a vulnerability](https://github.com/sethkor/labgate/blob/main/SECURITY.md), privately
+
+labgate is an independent open-source project (Apache-2.0), not made or endorsed by the makers of these devices.

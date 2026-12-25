@@ -685,6 +685,7 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Extending labgate](docs/extending.md): more devices of a known type, plugins for new ones, and getting one built in
 - [Admin keys](docs/admin-keys.md): a dedicated admin key per gateway, kept away from the agent
 - [Slack alerts](docs/slack.md): the app and webhook for the audit posts, and `notify: none`
+- [Privacy](PRIVACY.md): where your data goes and what is stored (the project collects nothing)
 - [AWS, read-only](docs/aws.md): a gateway of its own for your AWS accounts, with no AWS key on the agent machine
   and a short-lived certificate in place of a stored key
 - [GitHub, through a bot account](docs/github.md): a gateway of its own for the agent's GitHub account, with the

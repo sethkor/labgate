@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Labgate">
+<rect width="512" height="512" rx="112" fill="#16233F"/>
+<path fill="none" stroke="#5FAEF2" stroke-width="26" stroke-linecap="round" d="M206 370V430M306 370V430M150 282Q86 284 80 332M362 282Q448 284 448 184"/>
+<rect x="164" y="424" width="62" height="32" rx="16" fill="#FF7A59"/>
+<rect x="286" y="424" width="62" height="32" rx="16" fill="#FF7A59"/>
+<path fill="none" stroke="#FFC23D" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" d="M80 344A21 21 0 1 1 80 386A21 21 0 1 1 80 344M80 386V446H100M80 422H98"/>
+<circle cx="80" cy="334" r="21" fill="#FFFFFF"/>
+<circle cx="448" cy="170" r="23" fill="#FFFFFF"/>
+<path fill="#FF7A59" d="M322 98A8 8 0 0 1 330 90H358A8 8 0 0 1 366 98V190H322Z"/>
+<rect x="246" y="66" width="20" height="50" fill="#5FAEF2"/>
+<circle cx="256" cy="56" r="22" fill="#FFC23D"/>
+<path fill="#5FAEF2" d="M256 116L368 200V368A16 16 0 0 1 352 384H160A16 16 0 0 1 144 368V200Z"/>
+<path fill="none" stroke="#FF7A59" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" d="M116 206L256 108L396 206"/>
+<rect x="164" y="212" width="184" height="128" rx="48" fill="#16233F"/>
+<circle cx="212" cy="262" r="23" fill="#FFFFFF"/>
+<circle cx="300" cy="262" r="23" fill="#FFFFFF"/>
+<path fill="none" stroke="#FFFFFF" stroke-width="13" stroke-linecap="round" d="M228 298Q256 324 284 298"/>
+</svg>

@@ -540,6 +540,9 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
+**From 0.11.0 or 0.11.1 to 0.12.0:** nothing to change. `labgate-api init` can now change your settings and add devices
+([details](docs/upgrading.md#from-0110-or-0111-to-0120)).
+
 **From 0.10.0 to 0.11.0:** nothing to change, but your agent can now do two new things: fetch pictures and files, such as
 a camera's, and listen to events from Home Assistant, UniFi Protect and UniFi Access as they happen ([details, and how to
 turn them off](docs/upgrading.md#from-0100-to-0110)).

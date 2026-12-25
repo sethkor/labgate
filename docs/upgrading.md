@@ -18,6 +18,21 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.11.0 or 0.11.1 to 0.12.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`, and your agent can do nothing it couldn't
+before.
+
+- **New: change settings or add a device by answering questions.** Run `labgate-api init` as root on the gateway, or
+  `labgate-api init --add` to add devices only. It shows what would change, and writes only if you answer `yes`
+  ([how](../README.md#change-settings-or-add-a-device)). Before, `init` stopped if there was a `labgate.yaml` already.
+- **A few more `--jq` filters are refused:** those that read the environment with a gap after the `$`, such as `$ ENV`.
+  Once a comment follows a `$`, the words `ENV`, `__loc__` and `__prog_args` anywhere after it are refused too.
+- **With Slack:** a secrets fetch that fails before it can write its copy is now posted, each time it fails. Before, only
+  the journal had it.
+
+**Going back to 0.11.1:** nothing to take out. A file that `init` changed still loads there.
+
 ## From 0.10.0 to 0.11.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`.

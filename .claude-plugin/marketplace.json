@@ -11,7 +11,7 @@
         "path": "plugin",
         "ref": "v0.12.0"
       },
-      "description": "MCP tools for a labgate API gateway over SSH with your own key, plus the labgate-api skill"
+      "description": "Let Claude read and change your homelab devices (UniFi, Home Assistant, Proxmox and more) through your own labgate gateway, without giving it their API keys"
     }
   ]
 }

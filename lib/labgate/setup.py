@@ -329,6 +329,8 @@ def _change(out, ask, add):
     if warning:
         print(f"{gateway.PROG}: WARNING: {out} written, but {warning}", file=sys.stderr)
     print(f"{out} written; the old one is {kept}")
+    if now.notify and not cfg.notify:
+        print(f"Slack needs its webhook URL in {now.notify['slack']['webhook_file']}: docs/slack.md says how")
     if now.caller_role != cfg.caller_role:
         print(f"The agent's line in authorized_keys must now run `labgate-ssh {now.caller_role}`: with "
               f"{cfg.caller_role} its calls are refused")
@@ -341,12 +343,14 @@ def _say_next(cfg, names, out):
     if not names:
         return
     keys = [cfg.targets[n].key(slot) for n in names for slot in config.TYPES[cfg.targets[n].type]["slots"]]
-    who = {"name": cfg.name or gateway.GW, "id": gateway.GW_VMID}
+    # an instance file's name (then there's an id) wins over labgate.yaml's, as in gateway._instance
+    who = {"name": gateway.GW if gateway.GW_VMID != "-" else cfg.name or gateway.GW, "id": gateway.GW_VMID}
     print("Next:")
     if out == gateway.CONFIG_FILE:   # the lists only some gateways have (docs/devices.md, "Before you start")
         for path, what in ((gateway.TARGETS_FILE, names), (secrets.SETKEY_KEYS_FILE, keys)):
             if os.path.exists(path):
                 print(f"  add {' '.join(what)} to {path}")
+        print(f"  if secrets.env has {gateway.TARGETS_KEY}, a list of the targets in use, add {' '.join(names)} there too")
     print("  save each key, from your admin key:")
     for k in keys:
         print(f"    {cfg.hint('admin_ssh', **who)} setkey {k}")

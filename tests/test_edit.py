@@ -62,6 +62,11 @@ class Values(Case):
         self.by_hand(pve("    url:\n      - https://a.example   # one\n      - https://b.example\n"),
                      [(URL, ["https://b.example"])], 4)
 
+    def test_a_list_in_another_order_with_comments_is_by_hand(self):
+        a, b = "https://a.example", "https://b.example"
+        self.by_hand(pve(f"    url:\n      - {a}   # one\n      - {b}   # two\n"), [(URL, [b, a])], 4)
+        self.gives(pve(f"    url: [{a}, {b}]   # x\n"), [(URL, [b, a])], pve(f"    url: [{b}, {a}]   # x\n"))
+
     def test_line_ends_are_kept(self):
         text = pve("    url: https://a.example\n").replace("\n", "\r\n")
         self.gives(text, [(("targets", "hass"), NEW)], text + NEW_LINES.replace("\n", "\r\n"))
@@ -115,6 +120,8 @@ class Writes(Case):
         self.gives("targets:\n  proxmox-ve:   # off\n  unifi-network:\n",
                    [(("targets", "proxmox-ve", "url"), "https://a.example")],
                    'targets:\n  proxmox-ve:   # off\n    url: "https://a.example"\n  unifi-network:\n')
+        self.gives(f"targets:\n  proxmox-ve:\n    {edit.READ_ONLY_NOTE}\n",
+                   [(("targets", "proxmox-ve", "writes"), "open")], "targets:\n  proxmox-ve:\n    writes: open\n")
         self.gives("targets:\n  proxmox-ve:\n    writes: open\n", [(("targets", "proxmox-ve", "writes"), None)],
                    "targets:\n  proxmox-ve:\n")
 
@@ -124,6 +131,10 @@ class Sections(Case):
         text = pve("    url: https://a.example\n    # site: default\n")
         self.gives(text + "  # nas:\n", [(("targets", "hass"), NEW)], text + NEW_LINES + "  # nas:\n")
         self.gives(text + "\nplugins: {}\n", [(("targets", "hass"), NEW)], text + NEW_LINES + "\nplugins: {}\n")
+
+    def test_new_target_after_a_comment_past_a_blank_line(self):
+        text = pve("    url: https://a.example\n\n    # writes: open\n")
+        self.gives(text + "\n  # end\n", [(("targets", "hass"), NEW)], text + NEW_LINES + "\n  # end\n")
 
     def test_new_target_takes_the_files_indent(self):
         got = edit.change("targets:\n    pve: {type: proxmox-ve}\n", [(("targets", "hass"), {**NEW, "writes": "open"})])

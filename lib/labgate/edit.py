@@ -174,8 +174,11 @@ def _add(text, node, above, key, value):
     if not above:
         return _add_section(text, node, key, value)
     lines, indent, n = text.splitlines(), node.start_mark.column, last_line(node) + 1
-    while n < len(lines) and re.match(rf" {{{indent + 1},}}#", lines[n]):   # a deeper comment is about what's above it
-        n += 1
+    for i in range(n, len(lines)):   # a deeper comment, after blank lines too, is about what's above it
+        if re.match(rf" {{{indent + 1},}}#", lines[i]):
+            n = i + 1
+        elif lines[i].strip():
+            break
     if above == ("targets",):
         return _insert(text, n, target_lines(key, value, indent))
     text = _insert(text, n, block(key, value, indent))
@@ -219,15 +222,20 @@ def _replace(text, parent, key, old, value):
         rest = text[end:].splitlines()[0] if text[end:] else ""
         end += len(rest) if rest.strip() == UNNOTIFIED_NOTE else 0
         text = _cut(text, len(text[:start].rstrip(" ")), end)
-        return _insert(text, key.end_mark.line + 1,
-                       [line for k, v in value.items() for line in block(k, v, key.start_mark.column + 2)])
+        n = key.end_mark.line + 1
+        if "writes" in value and text.splitlines()[n:n + 1] == [" " * (key.start_mark.column + 2) + READ_ONLY_NOTE]:
+            text = _without(text, n, n)
+        return _insert(text, n, [line for k, v in value.items() for line in block(k, v, key.start_mark.column + 2)])
     if isinstance(old, yaml.ScalarNode):
         new = scalar(value, plain=not old.style and old.value != "") if isinstance(value, str) else flow(value)
         return _cut(text, start, end, (" " if text[start - 1:start] == ":" else "") + new)
-    if isinstance(old, yaml.SequenceNode) and isinstance(value, list) and len(value) >= len(old.value) > 0:
-        return _replace_items(text, old, value)
     first, last = old.start_mark.line, last_line(old)
     held = text[start:end] if old.flow_style else "".join(text.splitlines(keepends=True)[first:last + 1])
+    if isinstance(old, yaml.SequenceNode) and isinstance(value, list) and len(value) >= len(old.value) > 0:
+        had = [item.value for item in old.value]
+        if "#" in held and any(v != was and v in had for v, was in zip(value, had, strict=False)):
+            raise ByHandError("its comments would end up beside the wrong items")
+        return _replace_items(text, old, value)
     if isinstance(value, list) and "#" in held:   # with writes: the comments go with the rules they're about
         raise ByHandError("its comments would be lost")
     if old.flow_style:

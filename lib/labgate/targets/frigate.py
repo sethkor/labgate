@@ -15,7 +15,7 @@ from labgate.targets import NoUserName, SignInFailed, Target
 # holds a JWT, which is then sent as a Bearer token. labgate signs in on every call and keeps the token nowhere, so it
 # has none to renew or to leak from a file. (Read in Frigate 0.18.4's source.)
 JWT = r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"
-COOKIE = re.compile(rf"\s*([A-Za-z0-9_-]+)=\"?({JWT})\"?\s*(?:;.*)?", re.S)
+COOKIE = re.compile(rf"\s*([A-Za-z0-9_-]+)=\"?({JWT})\"?\s*(?:;.*)?", re.DOTALL)
 COOKIE_NAME = "frigate_token"   # its default (auth.cookie_name); under another name, the one cookie that holds a JWT
 
 

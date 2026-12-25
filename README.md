@@ -500,6 +500,8 @@ Then, whichever path you took (pvebakery's example says where its keys and secre
 - **Config:** run `labgate-api init` as root on the gateway. It asks a few questions and writes
   `/etc/labgate/labgate.yaml`. [Run it again](#change-settings-or-add-a-device) to change a setting or add a device, or
   edit the file yourself ([example](packaging/config/labgate.yaml.example), [each device's lines](docs/devices.md)).
+  Without `--config`, `install.sh` starts you with the example, which has a `unifi-network` device at a placeholder
+  address: give `init` your console's address, or take those lines out of the file if you don't have one.
 - **Device keys:** `ssh -t labgate@<gateway> setkey UNIFI_NETWORK_API_KEY` from your admin key, or from a secrets
   manager ([docs/design.md](docs/design.md#plug-in-any-secret-manager)).
 - **Slack** (optional): [docs/slack.md](docs/slack.md).

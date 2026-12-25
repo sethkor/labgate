@@ -200,9 +200,12 @@ What the JSON object can have:
 | UniFi Access | Nothing to give: it has one feed, its notifications. The token needs `view:device` | Always a read |
 | Home Assistant | `"type": "subscribe_events"` with an `event_type`, or `"type": "subscribe_trigger"` with a `trigger` | A read for one of the event types below. A write for any other, for `*` or no event type, and for every trigger |
 
-- **The answer** is `{"events": […], "ended": …, "seconds": …, "seen": …}`. `ended` says why it stopped: `events` (it has
-  as many as you asked for), `time`, `size` (`max_response_mib`), or `lost` (the connection ended first, and the exit
-  code is 1). `seen` counts every event that came, those `match` left out too.
+- **The answer** is `{"events": […], "ended": …, "seconds": …, "seen": …, "skipped": …, "skipped_samples": […]}`.
+  `ended` says why it stopped: `events` (it has as many as you asked for), `time`, `size` (`max_response_mib`), or
+  `lost` (the connection ended first, and the exit code is 1). `seen` counts every event that came, those `match` left out too.
+- **`skipped`** counts the messages that weren't a JSON object, so aren't events: usually a keep-alive, such as UniFi
+  Access's `"Hello"`. `skipped_samples` has the first 200 characters of up to 5 different ones, whatever `match` says.
+  If an event you expected didn't come, look there: it may have come in a form labgate doesn't know.
 - **Only what happens while it listens is returned.** Something that happened between two calls isn't in either.
 - **Home Assistant's event types that are reads** are the ones it lets a user who isn't an administrator listen to:
   `state_changed`, `shopping_list_updated`, and those that say its own setup changed, such as `entity_registry_updated`

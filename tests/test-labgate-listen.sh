@@ -80,6 +80,7 @@ with stubhttp.Stub() as stub:
     stub.feed(EVENTS, [])
     rc, out, err, log = listen(gw, "unvr", dict(E, seconds=1))
     check("no events at all: an answer that says so", rc == 0 and out["events"] == [] and out["seen"] == 0
+          and out["skipped"] == 0 and out["skipped_samples"] == []
           and out["ended"] == "time" and ended(log).get("events") == "0", (rc, out, err, log))
 
     def matched(m, *frames):
@@ -97,6 +98,13 @@ with stubhttp.Stub() as stub:
         check(f"match: {name}", got == want, got)
     got = matched({}, b"Hello", b'"Hello"', b"[1]", RING)
     check("a message that isn't a JSON object isn't an event", got == [RING], got)
+    stub.feed(EVENTS, [b'"Hello"', b"[1]", b'"Hello"', b"\xff", RING, b"x" * 300, b"5", b"6"])
+    rc, out, err, log = listen(gw, "unvr", dict(E, seconds=1, match={"item.type": "motion"}))
+    check("... but is counted, the first few different ones shown, cut short, never logged", rc == 0
+          and out["events"] == []
+          and out["seen"] == 1 and out["skipped"] == 7
+          and out["skipped_samples"] == ['"Hello"', "[1]", "\ufffd", "x" * 200, "5"] and "Hello" not in log,
+          (rc, out, err, log))
 
     def flood():
         while True:
@@ -130,7 +138,8 @@ with stubhttp.Stub() as stub:
     stub.feed("/api/v1/developer/devices/notifications", [b'"Hello"', NOTE])
     rc, out, err, log = listen(gw, "access", {"events": 1})
     check("access: its feed, with its token, the keep-alive left out", rc == 0 and out["events"] == [NOTE]
-          and out["seen"] == 1 and stub.requests[-1]["headers"].get("authorization") == "Bearer tok-access", (rc, out, err))
+          and out["seen"] == 1 and out["skipped"] == 1 and out["skipped_samples"] == ['"Hello"']
+          and stub.requests[-1]["headers"].get("authorization") == "Bearer tok-access", (rc, out, err))
     other = gateway(stub)
     with open(other.config) as fh:
         text = fh.read()

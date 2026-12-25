@@ -7,7 +7,8 @@ feed's name), and labgate's options, taken out before anything is sent:
 - match: {"<dotted path>": value, or a list of values, any of which will do}. Only an event with all of them counts and
   is returned. A number in a path is a list's index; a list at its end matches when one of its items does.
 Whichever comes first ends it. The answer: {"events": […], "ended": "events", "time", "size" or "lost", "seconds": how
-long it listened, "seen": the events that came, those match left out included}.
+long it listened, "seen": the events that came, those match left out included, "skipped": the messages that weren't a
+JSON object, such as a keep-alive, "skipped_samples": the start of the first few different ones}.
 
 gateway.max_listeners is how many may listen at once (default 2; 0 turns listening off). What's kept is capped by
 gateway.max_response_mib. An audit line when it starts, and one when it ends, with events= and seconds=.
@@ -23,6 +24,8 @@ DEFAULT_SECONDS = 30
 SETUP_SECONDS = 20    # to connect, sign in and subscribe, before the listening starts
 MATCH_MAX = 10        # match's paths, and
 VALUES_MAX = 50       # one path's values
+SAMPLES_MAX = 5       # skipped messages shown, and
+SAMPLE_CHARS = 200    # how much of each
 SCALAR = (str, int, float, bool, type(None))
 
 
@@ -191,9 +194,19 @@ def _reader():
         return None
 
 
+def skip(answer, text):
+    """Count a message that isn't a JSON object, and keep the start of the first few different ones."""
+    answer["skipped"] += 1
+    samples = answer["skipped_samples"]
+    if len(samples) < SAMPLES_MAX:
+        sample = text[:SAMPLE_CHARS * 4].decode("utf-8", "replace")[:SAMPLE_CHARS]   # 4: a character's most bytes
+        if sample not in samples:
+            samples.append(sample)
+
+
 def collect(ws, event, seconds, events, match, answer):
-    """Fill answer from ws until seconds, events or the size cap: its events, seen and ended ("lost" when the
-    connection ended first). ReaderGone goes through."""
+    """Fill answer from ws until seconds, events or the size cap: its events, seen, skipped and ended ("lost" when
+    the connection ended first). ReaderGone goes through."""
     size, ws.reader = 0, _reader()
     ws.deadline = time.monotonic() + seconds
     answer["ended"] = "time"
@@ -203,8 +216,11 @@ def collect(ws, event, seconds, events, match, answer):
             try:
                 obj = json.loads(text)
             except ValueError:   # a keep-alive that isn't JSON
+                obj = None
+            if not isinstance(obj, dict):
+                skip(answer, text)
                 continue
-            got = event(obj) if isinstance(obj, dict) else None
+            got = event(obj)
             if got is None:
                 continue
             answer["seen"] += 1
@@ -232,7 +248,7 @@ def call(env, arg, target):
     li = policy.TARGETS[target].listen
     msg, seconds, events, match = parse(target, arg)   # writes: too
     logged = (target, "LISTEN", li.label(msg))
-    answer = Answer(events=[], ended="", seconds=0.0, seen=0)
+    answer = Answer(events=[], ended="", seconds=0.0, seen=0, skipped=0, skipped_samples=[])
     with slot(target):
         policy.announce_call(*logged, msg=msg)
         if gateway.role("") != "admin" and policy.is_read(target, "LISTEN", "", msg):   # else it has its start line

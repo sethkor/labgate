@@ -224,6 +224,21 @@ y=$STUB_ROOT/etc/labgate/labgate.yaml
 expect "unifi-access: port 12445, the pin as openssl prints it, the token stored" \
   "grep -q 'url: \"https://127.0.0.1:12445\"' '$y' && grep -q 'cert_sha256: \"AB:' '$y' && grep -qx 'DOOR_TOKEN=test-api-key-1234' '$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env'" "$T/out"
 
+# --- frigate: its port, a user name beside the password, and a pin only when it's given ------------------------------
+fresh
+frig=(--agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key --device-type frigate --device-address 127.0.0.1
+      --device-key-file "$T/devkey")
+bash "$inst" "${base[@]}" "${frig[@]}" --device-username viewer1 > "$T/out" 2>&1
+y=$STUB_ROOT/etc/labgate/labgate.yaml s=$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env
+expect "frigate: port 8971, no pin unless given, the user name and password stored" \
+  "grep -q 'url: \"https://127.0.0.1:8971\"' '$y' && ! grep -q '^ *cert_sha256:' '$y' && grep -qx 'FRIGATE_USERNAME=viewer1' '$s' && grep -qx 'FRIGATE_PASSWORD=test-api-key-1234' '$s'" "$T/out"
+expect "frigate's first read" "grep -q 'ssh gw frigate GET /stats' '$T/out'" "$T/out"
+fresh
+bash "$inst" "${base[@]}" "${frig[@]}" --device-cert-sha256 "$(printf 'ab%.0s' {1..32})" > "$T/out" 2>&1
+y=$STUB_ROOT/etc/labgate/labgate.yaml s=$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env
+expect "frigate: a pin given is written, the user name is labgate by default" \
+  "grep -q 'cert_sha256: \"abab' '$y' && grep -qx 'FRIGATE_USERNAME=labgate' '$s'" "$T/out"
+
 # --- Refused before anything is made ---------------------------------------------------------------------------------
 refused() {  # refused <message (grep -E)> <name> <installer args...>
   local msg=$1 name=$2; shift 2
@@ -277,7 +292,11 @@ STUB_TAKEN=777 refused "ID 777 is already used by a guest in this cluster" "a co
   "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --vmid 777
 refused "a fixed --ip needs --gw" "a fixed address without its router" "${base[@]}" "${good[@]}" \
   --agent-address 192.0.2.10 --ip 192.0.2.60/24
-refused "only for unifi-access|for unifi-access only" "a certificate pin for another type" "${base[@]}" "${good[@]}" \
+refused "is for frigate only" "a user name for another type" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --device-username x
+refused "give one \(a pinned certificate" "frigate: a pin and the certificate override" "${base[@]}" "${frig[@]}" \
+  --device-cert-sha256 "$(printf 'ab%.0s' {1..32})" --device-tls-insecure
+refused "for unifi-access and frigate only" "a certificate pin for another type" "${base[@]}" "${good[@]}" \
   --agent-address 192.0.2.10 --device-cert-sha256 "$(printf 'ab%.0s' {1..32})"
 refused "doesn't apply to home-assistant" "the certificate override for a type without one" "${base[@]}" \
   --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key --device-type home-assistant \

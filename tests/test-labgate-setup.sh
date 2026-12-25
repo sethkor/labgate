@@ -163,6 +163,17 @@ try:
           rc == 0 and "64 hex digits" in err and door.cert_sha256 == "ab" * 32, (rc, err, door.cert_sha256))
 except (config.ConfigError, KeyError) as e:
     check("init: unifi-access asks its certificate pin (a bad one asked again) and writes it", False, (rc, err, e))
+for answer, want in ((pin, "ab" * 32), ("", None)):
+    frig = os.path.join(T, f"frigate-{len(answer)}.yaml")
+    rc, shown, err = init_pty(ig, ["gw6", "", "none", "frigate", "", "https://frigate.example:8971", answer, "", ""],
+                              "--out", frig)
+    try:
+        got = config.load(frig, os.getuid(), later=True).targets["frigate"].cert_sha256
+    except (config.ConfigError, KeyError) as e:
+        got = e
+    check(f"init: frigate's certificate pin is optional ({'given' if answer else 'left out'}), its two keys said",
+          rc == 0 and got == want and "setkey FRIGATE_USERNAME" in shown and "setkey FRIGATE_PASSWORD" in shown,
+          (rc, err, got, shown))
 check("init: no temporary file left", not any(".init-" in f for f in os.listdir(T) + os.listdir(ig.dir)),
       os.listdir(T))
 rc, out, err, audit = ig.run("init", "--out", other, "extra", env=LOCAL)
@@ -235,6 +246,14 @@ check("init again: the settings now are the defaults, a target's rules kept by d
 rc, shown, err, g, now, kept = again(slack, [*KEEP, "", ""])
 check("init again: the same with Slack, whose webhook file is asked about too",
       rc == 0 and now == slack and not kept and "[/etc/gw/hook]" in err, (rc, shown, err))
+
+pin_line = f"    cert_sha256: {'ab' * 32}\n"
+frig = f"notify: none\ntargets:\n  frigate:\n    url: https://frigate.example:8971\n{pin_line}"
+rc, shown, err, g, now, kept = again(frig, [""] * 7)   # name, role, notifier; its URL, pin and writes; no new target
+check("init again: Enter keeps frigate's pin", rc == 0 and now == frig, (rc, now, err))
+rc, shown, err, g, now, kept = again(frig, ["", "", "", "", "none", "", "", "yes"])
+check("init again: none takes frigate's pin out, and says so", rc == 0 and now == frig.replace(pin_line, "")
+      and "-> no pin" in shown and loads(g).targets["frigate"].cert_sha256 is None, (rc, now, shown, err))
 
 NAS = ["nas", "proxmox-backup", "https://nas.example:8007", ""]
 want = '  nas:\n    type: "proxmox-backup"\n    url: "https://nas.example:8007"\n'

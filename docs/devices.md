@@ -1,7 +1,7 @@
 # Setting up each device
 
-How to connect UniFi Network, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE and Proxmox Backup Server to a
-labgate gateway that's already [installed](../README.md#install).
+How to connect UniFi Network, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server and
+Frigate to a labgate gateway that's already [installed](../README.md#install).
 
 - [Before you start](#before-you-start)
 - [Give each key an end date](#give-each-key-an-end-date)
@@ -11,8 +11,9 @@ labgate gateway that's already [installed](../README.md#install).
 - [Home Assistant](#home-assistant)
 - [Proxmox VE](#proxmox-ve)
 - [Proxmox Backup Server](#proxmox-backup-server)
+- [Frigate](#frigate)
 
-All six are in daily use on the maintainer's own gateway, which labgate grew out of: see [In daily
+All but Frigate are in daily use on the maintainer's own gateway, which labgate grew out of: see [In daily
 use](../README.md#in-daily-use). labgate's automated tests use stubs (small stand-ins for the devices), not real ones:
 see [Tested with](../README.md#tested-with). The steps on the devices were checked against the documentation
 linked in each section in December 2026. Menu names may move between versions, so follow the vendor's page if a label
@@ -48,10 +49,10 @@ something else, its key names change too ([extending.md](extending.md#another-de
 certificate was signed by an authority the gateway trusts, and that it carries the name in `url:`. If not, the call
 fails before the key is sent. Many devices arrive with a certificate that can't pass, so you may need to give yours a
 better one: [names and certificates](names-and-certificates.md) explains how. UniFi Access is the exception: its
-certificate is *pinned*, meaning labgate accepts one exact certificate that you name.
+certificate is *pinned*, meaning labgate accepts one exact certificate that you name. Frigate's can be too.
 
 For an emergency only, `setkey <NAME>_TLS_INSECURE` with the value `1` turns the check off for UniFi Network, UniFi
-Protect, Proxmox VE or Proxmox Backup Server. Traffic is still encrypted, but the gateway can no longer tell your device
+Protect, Proxmox VE, Proxmox Backup Server or an unpinned Frigate. Traffic is still encrypted, but the gateway can no longer tell your device
 from an impostor that wants its key. `check` warns until you remove it with `delkey`.
 
 **Pictures and files.** Just ask your agent: it can fetch any file the device's key can read, with nothing to set. By
@@ -88,8 +89,9 @@ key an end date when you make it: the end of the project, or a year ahead for a 
 | UniFi Access | Yes: its form asks for a validity period |
 | Home Assistant | Only after 10 years: its page for making tokens offers no choice |
 | UniFi Network, UniFi Protect | Ubiquiti's API pages ([Network](https://developer.ui.com/network/), [Protect](https://developer.ui.com/protect/)) mention no end date |
+| Frigate | No: it's a user with a password |
 
-For the last two rows, delete the key on the device when the project ends, and put that date in your calendar now.
+For the last three rows, delete the key (on Frigate, the user) on the device when the project ends, and put that date in your calendar now.
 
 **On the day,** the device refuses the key. The agent's calls to it fail with HTTP 401 (not authorised), and `check`
 shows which device: `proxmox-ve HTTP 401`, for example. Nothing warns you beforehand, so set a calendar reminder for a
@@ -1015,3 +1017,144 @@ The token's user and the token both need that role, such as `DatastoreReader` on
 **That rule allows every backup there**, and a guest's files can hold its passwords and keys. A single file from inside a
 container's backup is `/admin/datastore/store1/pxar-file-download` instead. How `downloads:` works:
 [design](design.md#downloads-which-files-may-be-returned).
+
+## Frigate
+
+[Frigate](https://frigate.video) is an open-source video recorder for your cameras. labgate's Frigate target is new.
+It has been tested on version 0.18.4, in Docker with a sample video as its camera, but isn't in daily use. If you try
+it, please [say how it went](https://github.com/sethkor/labgate/discussions).
+
+### 1. Make a user for labgate
+
+Frigate has no API keys, so labgate signs in with a user name and password, as you do:
+
+1. In Frigate, as an administrator, open **Settings → Users** and add a user, such as `labgate`, with the role **viewer**.
+   Give it a long password of letters and digits.
+2. To show the agent only some cameras, make a role of your own there that names them, and give the user that role instead.
+
+**Don't use an administrator's account.** Frigate shows an administrator the command lines it reads your cameras with,
+and in our test `/stats` gave a camera's password that way. A viewer didn't get it. A viewer can change little, and
+labgate's `writes:` keeps the agent from even that. From Frigate's page on
+[authentication](https://docs.frigate.video/configuration/authentication).
+
+**How labgate signs in.** It does it afresh for every call and keeps nothing but the user name and password. So a new
+password works from the next call, and there's no session to run out. If your Frigate has a `failed_login_rate_limit`,
+**it counts every sign-in, not only the failed ones**: with `5/minute`, the sixth call in a minute fails with HTTP 429. Raise it
+to more calls than your agent makes, or leave it unset, as it is by default.
+
+### 2. Add the target
+
+```yaml
+targets:
+  frigate:
+    url: https://frigate.home.arpa:8971
+```
+
+Use port 8971, the one that asks for a password. Port 5000 treats every caller as an administrator, and has no `https://`, so
+labgate can't use it. Keep it closed to the rest of your network.
+
+If you never gave Frigate a certificate, add the [pin](#5-certificate-6) now.
+
+### 3. Save the user name and password, and check them
+
+```sh
+ssh -t gw-admin setkey FRIGATE_USERNAME
+ssh -t gw-admin setkey FRIGATE_PASSWORD
+ssh gw check
+```
+
+`check` should print `frigate ok`. If it says it couldn't sign in, it also says why.
+
+### 4. First reads
+
+```sh
+ssh gw "frigate GET /stats --jq '.cameras|keys'"
+ssh gw "frigate GET /events?limit=5 --jq '.[]|{id,camera,label,start_time}'"
+ssh gw "frigate GET /review?limit=5"
+```
+
+`/events/search` answers HTTP 400 unless Frigate's semantic search is on.
+
+Paths start after `/api`, which labgate adds. Calls are in Frigate's [API
+reference](https://docs.frigate.video/integrations/api/frigate-http-api).
+
+**Only these can be read**, whichever key asks and whatever `writes:` says:
+
+- `/version`, `/profile`, `/stats`, `/labels`, `/sub_labels`, `/recognized_license_plates`
+- `/events`, `/event_ids`, `/timeline`, `/review`, `/review_ids` and `/exports`, and what's under them that shows one, a
+  summary or a search
+- a camera's latest picture, its recordings, and the pictures, clips and previews of events and reviews
+
+The rest is refused before anything is sent, and so is any path with a `%`: to look for a label with a space in it, put it
+in the query (`/events?label=traffic%20light`). Frigate hides most passwords in `/config`, but not all. `/logs` can hold its first
+administrator password, `/metrics` and `/go2rtc/streams` describe your cameras' streams, and a camera's live video never ends. If
+you miss a read, [ask for it](https://github.com/sethkor/labgate/issues/new/choose).
+
+### 5. Certificate
+
+Frigate makes its own certificate if you don't give it one. That one names no device, so there are two ways:
+
+- **Pin it.** Read its fingerprint from a machine you trust on your own network:
+
+  ```sh
+  openssl s_client -connect frigate.home.arpa:8971 -servername frigate.home.arpa </dev/null 2>/dev/null \
+    | openssl x509 -noout -fingerprint -sha256
+  ```
+
+  Put the part after `=` in `cert_sha256`. labgate then accepts that certificate and no other:
+
+  ```yaml
+  targets:
+    frigate:
+      url: https://frigate.home.arpa:8971
+      cert_sha256: <64 hex digits>
+  ```
+
+  Frigate makes a new one whenever its container is made again, after an update for example, and every call is then refused
+  until you change the pin. To keep the same one, give the container a volume at `/etc/letsencrypt/live/frigate`.
+- **Give Frigate a proper certificate** for the name in `url:`, as `fullchain.pem` and `privkey.pem` in that same directory ([Frigate's
+  page](https://docs.frigate.video/configuration/tls)), and leave `cert_sha256` out. Where to get one: [names and
+  certificates](names-and-certificates.md).
+
+### 6. Writes
+
+None by default. This rule lets the agent mark items as reviewed, and nothing else:
+
+```yaml
+  frigate:
+    url: https://frigate.home.arpa:8971
+    writes:
+      rules:
+        - {method: POST, path: /reviews/viewed, body: [ids]}
+```
+
+Frigate refuses most other changes from a viewer. Think hard before you give labgate an administrator's account and `writes:
+open`: the agent could then delete recordings and change Frigate's configuration.
+
+### 7. Text other people can influence
+
+Number plates and descriptions come from whatever passes your cameras, and names from whoever set them. Treat them as data
+([threat model](threat-model.md#prompt-injection)).
+
+### 8. Pictures and clips
+
+Ask your agent: *"Show me who was at the front door this morning."* By hand:
+
+```sh
+ssh gw "frigate GET /driveway/latest.jpg --binary" > driveway.jpg
+ssh gw "frigate GET /events/<id>/snapshot.jpg --binary" > event.jpg
+ssh gw "frigate GET /events/<id>/clip.mp4 --binary" > event.mp4
+```
+
+Whoever holds the agent's key can see what your cameras see, and a picture isn't posted to Slack. To allow no files, add
+`downloads: none`. This allows one camera's latest picture and nothing else:
+
+```yaml
+  frigate:
+    url: https://frigate.home.arpa:8971
+    downloads:
+      rules:
+        - GET /driveway/latest.jpg
+```
+
+More: [how `downloads:` works](design.md#downloads-which-files-may-be-returned).

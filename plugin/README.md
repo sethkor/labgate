@@ -1,8 +1,8 @@
 # labgate for Claude Code
 
 Let Claude read and change your home network's devices through a [labgate](https://github.com/sethkor/labgate) gateway
-that you run, without giving it their API keys. UniFi Network, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE
-and Proxmox Backup Server are built in, and you can add more.
+that you run, without giving it their API keys. UniFi Network, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE,
+Proxmox Backup Server and Frigate are built in, and you can add more.
 
 **You need your own labgate gateway first.** This plugin is the part that runs beside Claude. The gateway is a small
 machine or container on your network that holds the device keys, checks every call and logs it. On its own the plugin

@@ -18,6 +18,17 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.12.0 or 0.12.1 to 0.13.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`, and your agent can do nothing it couldn't
+before.
+
+- **New, if you want it: [Frigate](devices.md#frigate).** Add it with `labgate-api init --add`. It's read-only until you
+  give it a `writes:` line. It has been tested on Frigate 0.18.4, not used daily yet.
+
+**Going back to 0.12.1:** take any `type: frigate` target, or one named `frigate`, out of `labgate.yaml` first. An older
+version refuses every call while it's there.
+
 ## From 0.11.0 or 0.11.1 to 0.12.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`, and your agent can do nothing it couldn't

@@ -332,6 +332,7 @@ CALLS = {"unifi-protect": (SNAP, "/proxy/protect/integration/v1/cameras/abc/rtsp
          "proxmox-backup": ("/admin/datastore/store1/download-decoded?backup-type=vm&backup-id=101&backup-time=1&file-name=client.log.blob",
                             "/admin/datastore/store2/download-decoded?backup-type=vm&backup-id=101&backup-time=1&file-name=x"),
          "unifi-access": ("/system/static/activities_resource/thumbnail/1_a.jpg", "/credentials/qr_codes/download/x"),
+         "frigate": ("/driveway/latest.jpg", "/bedroom/latest.jpg"),
          "unifi-network": ("/proxy/network/dl/backup/9.unf", "/proxy/network/api/x")}
 for t, (yes, no) in CALLS.items():
     d = allowed.get(t, [])

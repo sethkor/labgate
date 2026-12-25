@@ -15,8 +15,8 @@ refuses a certificate that doesn't match: see [TLS](#tls-the-devices-certificate
 
 ## Another device of a type labgate knows
 
-The built-in types are `unifi-network`, `unifi-protect`, `unifi-access`, `home-assistant`, `proxmox-ve` and
-`proxmox-backup` (README's [Supported devices](../README.md#supported-devices)). A target's type is its name unless it
+The built-in types are `unifi-network`, `unifi-protect`, `unifi-access`, `home-assistant`, `proxmox-ve`,
+`proxmox-backup` and `frigate` (README's [Supported devices](../README.md#supported-devices)). A target's type is its name unless it
 has a `type:` line, so a second device of the same type just takes a second name:
 
 ```yaml
@@ -39,6 +39,7 @@ the audit log.
 | `unifi-network`, `unifi-protect` | `<NAME>_API_KEY` |
 | `unifi-access`, `home-assistant` | `<NAME>_TOKEN` |
 | `proxmox-ve`, `proxmox-backup` | `<NAME>_TOKEN_ID` and `<NAME>_TOKEN_SECRET` |
+| `frigate` | `<NAME>_USERNAME` and `<NAME>_PASSWORD` |
 
 So `pbs-offsite` above takes `PBS_OFFSITE_TOKEN_ID` and `PBS_OFFSITE_TOKEN_SECRET`, set from your admin key:
 

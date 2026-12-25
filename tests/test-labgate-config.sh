@@ -195,7 +195,10 @@ for label, v in (("63 digits", H[:63]), ("65 digits", H + "0"), ("not hex", "g" 
             "f.yaml:2: targets.unifi-access.cert_sha256: the certificate's SHA-256")
 refused("cert_sha256: a list refused", "targets:\n  unifi-access:\n    cert_sha256: [a]\n",
         "f.yaml:3: targets.unifi-access.cert_sha256: expected a single value")
-refused("cert_sha256: only unifi-access takes it", f"targets:\n  unifi-protect: {{cert_sha256: '{H}'}}\n",
+pinned = ":".join(H[i:i + 2] for i in range(0, 64, 2))
+check("cert_sha256: frigate takes one, or none", [parse(f"targets:\n  frigate: {t}\n").targets["frigate"].cert_sha256
+      for t in (f"{{cert_sha256: '{pinned}'}}", "{url: 'https://frigate.example:8971'}")] == [H.lower(), None])
+refused("cert_sha256: only unifi-access and frigate take it", f"targets:\n  unifi-protect: {{cert_sha256: '{H}'}}\n",
         "f.yaml:2: unknown key targets.unifi-protect.cert_sha256")
 w = parse("targets:\n  proxmox-ve:\n    writes:\n      presets: [vm-power]\n      rules: [POST /x]\n")
 w = w.targets["proxmox-ve"].writes

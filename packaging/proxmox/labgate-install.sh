@@ -24,7 +24,7 @@ PINNED_VERSION=""
 PINNED_SHA256=""
 
 WRAPPER=/usr/local/bin/labgate-ssh
-TYPES=(unifi-network unifi-protect unifi-access home-assistant proxmox-ve proxmox-backup)
+TYPES=(unifi-network unifi-protect unifi-access home-assistant proxmox-ve proxmox-backup frigate)
 # Copies of the gateway's own lists, kept in step by tests/test-guided-install.sh: labgate-api's words (gateway.VERBS:
 # no target's name), and the key names no device may use (config.RESERVED_KEYS; gateway.PLUGIN_SECRET_KEYS, where a
 # trailing _ is a prefix)
@@ -44,7 +44,7 @@ AGENT_ADDRESS="" AGENT_KEY="" GEN_AGENT_KEY=0 ADMIN_KEY="" ADMIN_ADDRESS="" NO_A
 AGENT_IDENTITY="~/.ssh/labgate_gw" ADMIN_IDENTITY="~/.ssh/labgate_gw_admin"
 VMID="" CT_HOSTNAME="" STORAGE="" BRIDGE="" VLAN="" IP="" GW=""
 GATEWAY_NAME="" DEVICE_TYPE="" DEVICE_NAME="" DEVICE_ADDRESS="" DEVICE_URL="" DEVICE_SITE="" DEVICE_CERT=""
-DEVICE_TOKEN_ID="" DEVICE_KEY_FILE="" DEVICE_TLS_INSECURE=0 SLACK_FILE=""
+DEVICE_TOKEN_ID="" DEVICE_USERNAME="" DEVICE_KEY_FILE="" DEVICE_TLS_INSECURE=0 SLACK_FILE=""
 
 usage() {
   cat <<EOF
@@ -78,9 +78,11 @@ Device (the first one; add more later with labgate-api init --add):
   --device-address HOST      its IP address or DNS name (the URL is made from it), or
   --device-url URL           https://host[:port]
   --device-site SITE         unifi-network's site (default: default)
-  --device-cert-sha256 HEX   unifi-access's certificate SHA-256
+  --device-cert-sha256 HEX   unifi-access's certificate SHA-256; frigate's, if it made its own certificate
   --device-token-id ID       proxmox-ve and proxmox-backup: the API token's ID (user@realm!name)
-  --device-key-file FILE     a file holding its API key, token or token secret (one line); never on the command line
+  --device-username NAME     frigate: the user labgate signs in as (default: labgate)
+  --device-key-file FILE     a file holding its API key, token, token secret or password (one line); never on the
+                             command line
   --device-tls-insecure      don't check the device's certificate (encrypted, not verified; not recommended)
   --gateway-name NAME        the gateway's name in logs and Slack (default: the container's host name)
   --slack-webhook FILE       a file holding a Slack webhook URL for alerts (optional)
@@ -124,6 +126,7 @@ while [[ $# -gt 0 ]]; do
     --device-site) DEVICE_SITE=${2:?}; shift 2 ;;
     --device-cert-sha256) DEVICE_CERT=${2:?}; shift 2 ;;
     --device-token-id) DEVICE_TOKEN_ID=${2:?}; shift 2 ;;
+    --device-username) DEVICE_USERNAME=${2:?}; shift 2 ;;
     --device-key-file) DEVICE_KEY_FILE=${2:?}; shift 2 ;;
     --device-tls-insecure) DEVICE_TLS_INSECURE=1; shift ;;
     --gateway-name) GATEWAY_NAME=${2:?}; shift 2 ;;
@@ -291,6 +294,10 @@ check_cert() {
 check_token_id() {
   [[ $1 =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$ ]] ||
     { ERR="user@realm!tokenname, as the device shows it (like labgate@pve!gw)"; return 1; }
+  VAL=$1
+}
+check_username() {
+  [[ $1 =~ ^[A-Za-z0-9._-]+$ ]] || { ERR="a Frigate user name: letters, digits, . _ and -"; return 1; }
   VAL=$1
 }
 check_secret() {
@@ -495,7 +502,7 @@ fi
 
 note "4. Your first device (add more later with labgate-api init --add). Types:
    unifi-network (UniFi console: UDM, UDR, Cloud Gateway)   unifi-protect (UniFi cameras)   unifi-access (door access)
-   home-assistant   proxmox-ve   proxmox-backup"
+   home-assistant   proxmox-ve   proxmox-backup   frigate (cameras)"
 ask DEVICE_TYPE --device-type "Its type" "" check_type
 ask DEVICE_NAME --device-name "A short name for it (the agent uses it in each call)" "$DEVICE_TYPE" check_target_name
 case $DEVICE_TYPE in
@@ -503,6 +510,7 @@ case $DEVICE_TYPE in
   proxmox-backup) port=:8007 ;;
   home-assistant) port=:8123 ;;
   unifi-access) port=:12445 ;;   # Access's developer API: its own server and certificate, not the console's :443
+  frigate) port=:8971 ;;   # the port with a sign-in; 5000 has none
   *) port="" ;;
 esac
 if [[ -z $DEVICE_URL ]]; then
@@ -521,15 +529,27 @@ fi
 if [[ $DEVICE_TYPE == unifi-network ]]; then
   ask DEVICE_SITE --device-site "Its site (most have one, called default)" default check_site
 fi
-if [[ $DEVICE_TYPE == unifi-access ]]; then
+if [[ $DEVICE_TYPE == unifi-access || $DEVICE_TYPE == frigate ]]; then
   hp=${DEVICE_URL#https://}
   port_re='(^[^:]+|\]):[0-9]+$'   # a port after a name, an IPv4 address or a [bracketed IPv6 address]
   [[ $hp =~ $port_re ]] || hp=$hp:443
   # A name is sent as SNI, as the gateway's own http.fingerprint_command does (a server may pick its certificate by
   # it); an address isn't
   sni=(); h=${hp%:*}; [[ $h == \[* || $h =~ ^[0-9.]+$ ]] || sni=(-servername "$h")
-  [[ -n $DEVICE_CERT ]] || note "UniFi Access is checked by its certificate's fingerprint (its SHA-256), not by a name."
-  if [[ -z $DEVICE_CERT ]] && (( INTERACTIVE && ! DRY_RUN )) && command -v openssl >/dev/null && yes_no "Read it from the device now?" y; then
+  own=1   # it needs a pin
+  if [[ -n $DEVICE_CERT ]]; then :
+  elif [[ $DEVICE_TYPE == frigate ]] && (( DEVICE_TLS_INSECURE )); then
+    own=0   # nothing to pin: its certificate isn't checked
+  elif [[ $DEVICE_TYPE == unifi-access ]]; then
+    note "UniFi Access is checked by its certificate's fingerprint (its SHA-256), not by a name."
+  elif (( INTERACTIVE )); then
+    note "Unless you gave Frigate a certificate, it made its own, which names no device. labgate can check that one by its
+fingerprint (its SHA-256)."
+    yes_no "Did Frigate make its own certificate? (say yes if you never set one up)" y || own=0
+  else
+    own=0
+  fi
+  if [[ -z $DEVICE_CERT ]] && (( own && INTERACTIVE && ! DRY_RUN )) && command -v openssl >/dev/null && yes_no "Read it from the device now?" y; then
     fp=$(timeout 10 openssl s_client -connect "$hp" "${sni[@]}" </dev/null 2>/dev/null |
          openssl x509 -noout -fingerprint -sha256 2>/dev/null) || fp=""
     if [[ -n $fp ]]; then
@@ -539,9 +559,9 @@ if [[ $DEVICE_TYPE == unifi-access ]]; then
       echo "  Couldn't read it from $hp."
     fi
   fi
-  ask DEVICE_CERT --device-cert-sha256 "Its certificate SHA-256 (openssl s_client -connect $hp${sni[*]:+ ${sni[*]}} </dev/null | openssl x509 -noout -fingerprint -sha256)" "" check_cert
+  (( ! own )) || ask DEVICE_CERT --device-cert-sha256 "Its certificate SHA-256 (openssl s_client -connect $hp${sni[*]:+ ${sni[*]}} </dev/null | openssl x509 -noout -fingerprint -sha256)" "" check_cert
 elif [[ -n $DEVICE_CERT ]]; then
-  die "--device-cert-sha256 is for unifi-access only (the other types check the certificate's name and issuer)"
+  die "--device-cert-sha256 is for unifi-access and frigate only (the other types check the certificate's name and issuer)"
 fi
 
 # The device's key slots: labgate.yaml's key names are the target's name in capitals, - as _, plus the slot's suffix
@@ -556,6 +576,8 @@ case $DEVICE_TYPE in
     SECRET_HELP="Make one in Home Assistant: your profile, Security, Long-lived access tokens." ;;
   proxmox-ve|proxmox-backup) SECRET_NAME=${PREFIX}_TOKEN_SECRET SECRET_WHAT="API token secret"
     SECRET_HELP="Make an API token on it (Datacenter or Configuration, Permissions, API Token) for a user that may read (an Audit role)." ;;
+  frigate) SECRET_NAME=${PREFIX}_PASSWORD SECRET_WHAT="user's password"
+    SECRET_HELP="In Frigate, under Settings, Users, add a user for labgate with the viewer role." ;;
 esac
 note "Its $SECRET_WHAT. $SECRET_HELP
 It goes straight into the container and is never shown or kept here. labgate only reads with it until you allow
@@ -565,6 +587,7 @@ writes in labgate.yaml."
 # here), refused here before any container is made
 knames=("$SECRET_NAME")
 [[ $DEVICE_TYPE != proxmox-* ]] || knames+=("${PREFIX}_TOKEN_ID")
+[[ $DEVICE_TYPE != frigate ]] || knames+=("${PREFIX}_USERNAME")
 for k in "${knames[@]}"; do
   bad=0
   [[ $k != *SLACK* && $RESERVED_KEYS != *" $k "* ]] || bad=1
@@ -579,6 +602,13 @@ done
   die "--device-token-id is for proxmox-ve and proxmox-backup only"
 if [[ $DEVICE_TYPE == proxmox-* ]]; then
   ask DEVICE_TOKEN_ID --device-token-id "The API token's ID (like labgate@pve!gw)" "" check_token_id
+fi
+[[ -z $DEVICE_USERNAME || $DEVICE_TYPE == frigate ]] || die "--device-username is for frigate only"
+if [[ $DEVICE_TYPE == frigate ]]; then
+  ask DEVICE_USERNAME --device-username "The Frigate user labgate signs in as" labgate check_username
+  if (( DEVICE_TLS_INSECURE )) && [[ -n $DEVICE_CERT ]]; then
+    die "--device-tls-insecure and --device-cert-sha256: give one (a pinned certificate is always checked)"
+  fi
 fi
 DEVICE_SECRET=""
 if [[ -n $DEVICE_KEY_FILE ]]; then
@@ -785,6 +815,7 @@ say "storing the device's $SECRET_WHAT in container $VMID"
 ct_setkey "$SECRET_NAME" "$DEVICE_SECRET"
 DEVICE_SECRET=""
 [[ -z $DEVICE_TOKEN_ID ]] || ct_setkey "${PREFIX}_TOKEN_ID" "$DEVICE_TOKEN_ID"
+[[ -z $DEVICE_USERNAME ]] || ct_setkey "${PREFIX}_USERNAME" "$DEVICE_USERNAME"
 (( ! DEVICE_TLS_INSECURE )) || ct_setkey "${PREFIX}_TLS_INSECURE" 1
 
 # --- Check -----------------------------------------------------------------------------------------------------------
@@ -798,7 +829,7 @@ run_check() {
 OK=1
 if ! run_check; then
   OK=0
-  if grep -Eiq "^$DEVICE_NAME .*certificate" <<<"$CHECK" && [[ $DEVICE_TYPE != home-assistant && $DEVICE_TYPE != unifi-access ]] &&
+  if grep -Eiq "^$DEVICE_NAME .*certificate" <<<"$CHECK" && [[ $DEVICE_TYPE != home-assistant && -z $DEVICE_CERT ]] &&
      (( ! DEVICE_TLS_INSECURE )); then
     note "The gateway couldn't check $DEVICE_NAME's certificate: most home devices come with one that nothing can check.
 The right fix is a certificate the gateway can check (docs/names-and-certificates.md). For now you can turn the check
@@ -830,6 +861,7 @@ case $DEVICE_TYPE in
   unifi-access) FIRST="$DEVICE_NAME GET /doors" WHAT="its doors" ;;
   home-assistant) FIRST="$DEVICE_NAME GET /" WHAT="\"API running.\"" ;;
   proxmox-ve|proxmox-backup) FIRST="$DEVICE_NAME GET /version" WHAT="its version" ;;
+  frigate) FIRST="$DEVICE_NAME GET /stats --jq '.cameras|keys'" WHAT="its cameras' names" ;;
 esac
 
 cat <<EOF

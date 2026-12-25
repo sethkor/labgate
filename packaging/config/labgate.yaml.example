@@ -117,6 +117,9 @@ targets:
   #   url: [https://pve-a.home.arpa:8006, https://pve-b.home.arpa:8006]
   # proxmox-backup:
   #   url: https://pbs.home.arpa:8007
+  # frigate:                    # its port with a sign-in (8971, never 5000); a user of its own, with the viewer role
+  #   url: https://frigate.home.arpa:8971
+  #   cert_sha256: <64 hex digits>   # only if Frigate made its own certificate (docs/devices.md, "Frigate")
   # nas:                        # another name for a target: type says which module
   #   type: proxmox-backup
   #   url: https://pbs2.home.arpa:8007

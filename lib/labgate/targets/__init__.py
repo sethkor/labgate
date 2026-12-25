@@ -17,9 +17,14 @@ class SignInFailed(Exception):
     by its auth; the text is shown to the caller, so it never holds a credential or the device's own words."""
 
 
+class NoUserName(SignInFailed):
+    """No sign-in was tried: secrets.env has no user name for it."""
+
+
 class Target:
     """One target. base, auth and ctx take the env (secrets.env) and return the base URL (or a list of URLs, tried
-    in order), the auth headers (signing in first, if it must: SignInFailed) and the ssl context. probe: check's (method, path). unwrap: the answer's "data".
+    in order), the auth headers (signing in first, if it must: SignInFailed) and the ssl context.
+    probe: check's (method, path). unwrap: the answer's "data".
     Read allowlist (is_read): get_denied, path segments whose GET is a write; read_posts, POST paths (fullmatch
     regexes, no query string) that are reads; read_encoded, GET and HEAD paths (fullmatch regexes, no query string)
     that are reads although they hold a %, which makes any other path a write; ws_read(msg), the WS read check for a
@@ -179,5 +184,5 @@ def connect(ts, name):
     except secrets.SecretUnavailable as e:
         policy.refuse("secret-unavailable", f"{gateway.PROG}: {name}: {e} (refused, nothing sent)", name)
     except SignInFailed as e:
-        policy.audit("call", name, "POST", "/login", status="error:SignInFailed")
+        policy.audit("call", name, "POST", "/login", status=f"error:{type(e).__name__}")
         sys.exit(f"{gateway.PROG}: {name}: {e} (the call itself wasn't sent)")

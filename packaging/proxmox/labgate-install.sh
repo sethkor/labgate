@@ -538,6 +538,8 @@ if [[ $DEVICE_TYPE == unifi-access || $DEVICE_TYPE == frigate ]]; then
   sni=(); h=${hp%:*}; [[ $h == \[* || $h =~ ^[0-9.]+$ ]] || sni=(-servername "$h")
   own=1   # it needs a pin
   if [[ -n $DEVICE_CERT ]]; then :
+  elif [[ $DEVICE_TYPE == frigate ]] && (( DEVICE_TLS_INSECURE )); then
+    own=0   # nothing to pin: its certificate isn't checked
   elif [[ $DEVICE_TYPE == unifi-access ]]; then
     note "UniFi Access is checked by its certificate's fingerprint (its SHA-256), not by a name."
   elif (( INTERACTIVE )); then

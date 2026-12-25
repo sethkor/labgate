@@ -423,7 +423,10 @@ def _ask_site(ask, name, default):
 
 def _ask_cert(ask, name, typ, default=None):
     check = _matching(config.CERT_SHA256, "64 hex digits, or 32 colon-separated pairs")
-    if typ == "frigate":   # its pin is optional
+    if typ == "frigate" and default:   # its pin is optional; Enter keeps the one it has, so a word takes it out
+        return _ask(ask, f"{name}'s certificate SHA-256 (none: no pin, it's checked by name)",
+                    lambda text: "none" if text.lower() == "none" else check(text), default)
+    if typ == "frigate":
         return _ask(ask, f"{name}'s certificate SHA-256, only if Frigate made its own certificate (docs/devices.md, "
                          "\"Frigate\", says how to read it; empty: it's checked by name)", _optional(check), default or "")
     unset = "; empty: it stays unset, and every call is refused" if default == "" else ""
@@ -486,7 +489,12 @@ def _changes(ask, cfg):
             setting((*at, "site"), t.site, _ask_site(ask, n, t.site))
         if "cert_sha256" in kind["keys"]:
             old = t.cert_sha256 or ""
-            setting((*at, "cert_sha256"), old, _ask_cert(ask, n, t.type, old).replace(":", "").lower())
+            new = _ask_cert(ask, n, t.type, old).replace(":", "").lower()
+            if new == "none":
+                said.append(f"{'.'.join(at)}.cert_sha256: {old} -> no pin")
+                out.append(((*at, "cert_sha256"), None))
+            else:
+                setting((*at, "cert_sha256"), old, new)
         rules = _described(t.writes) if t.writes not in (None, "open") else None
         now = "keep" if rules else t.writes or "absent"
         new = _ask_writes(ask, n, t.type, now, rules)

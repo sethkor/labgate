@@ -89,8 +89,9 @@ with stubhttp.Stub() as s:
         check("... and check says why", rc == 0 and got == [LOGIN]
               and any(l.startswith("frigate error: ") and want in l for l in out.splitlines()), (rc, out, err))
     signs_in(s)
-    rc, out, err, _, got = run(gateway(s.url, keys={"FRIGATE_PASSWORD": "pw-secret"}), s, "frigate", "GET", "/events")
-    check("no user name: says which key, nothing sent", rc == 1 and "no FRIGATE_USERNAME" in err and not got, (rc, err, got))
+    rc, out, err, log, got = run(gateway(s.url, keys={"FRIGATE_PASSWORD": "pw-secret"}), s, "frigate", "GET", "/events")
+    check("no user name: says which key, nothing sent, and the journal says it's that", rc == 1 and not got
+          and "no FRIGATE_USERNAME" in err and "status=error:NoUserName" in log, (rc, err, got, log))
     rc, out, err, _, got = run(gateway(s.url, keys={"FRIGATE_USERNAME": "labgate"}), s, "frigate", "GET", "/events")
     check("no password: not set up, nothing sent", rc == 3 and "no FRIGATE_PASSWORD" in err and not got, (rc, err, got))
     rc, out, err, _ = gateway("https://127.0.0.1:1").run("frigate", "GET", "/events", stub=s)
@@ -152,10 +153,12 @@ with stubhttp.Stub() as s:
           and "status=start" in log, (rc, err, got, log))
     rc, out, err, log, got = run(ruled, s, "frigate", "DELETE", f"/events/{ID}")
     check("... and another refused", rc == 3 and not got, (rc, err, got))
-    for p in ("/login", "/login/", "/LOGIN?x=1"):
-        rc, out, err, log, got = run(opened, s, "frigate", "POST", p, '{"user": "admin", "password": "guess"}')
-        check(f"writes: open: POST {p} refused: the sign-in is the gateway's", rc == 3 and "signs in itself" in err and not got,
-              (rc, err, got))
+    for g, role in ((opened, "agent"), (gw, "admin")):
+        for p in ("/login", "/login/", "/LOGIN?x=1", "/%6cogin", "/./login", "/x/../login", "//login", "/login#x",
+                  "/x\\..\\login"):
+            rc, out, err, log, got = run(g, s, "frigate", "POST", p, '{"user": "admin", "password": "guess"}', role=role)
+            check(f"{role}, any write allowed: POST {p} refused: the sign-in is the gateway's", rc == 3 and not got
+                  and ("signs in itself" in err or "in a Frigate path" in err), (rc, err, got))
     s.answer("POST", "/api/login", status=401, body={})
     rc, out, err, log, got = run(opened, s, *VIEWED)
     check("a write whose sign-in fails: not sent, never logged as started", rc == 1 and got == [LOGIN]

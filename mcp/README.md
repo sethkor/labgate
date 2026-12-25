@@ -168,6 +168,7 @@ types turned on (`packaging/config/labgate.yaml.example`); use the tool names yo
       "mcp__labgate__gw_home-assistant_ws",
       "mcp__labgate__gw_proxmox-ve_call",
       "mcp__labgate__gw_proxmox-backup_call",
+      "mcp__labgate__gw_frigate_call",
       "mcp__labgate__gw_check",
       "mcp__labgate__gw_classify",
       "mcp__labgate__gw_help",

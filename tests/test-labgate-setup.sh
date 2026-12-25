@@ -247,6 +247,14 @@ rc, shown, err, g, now, kept = again(slack, [*KEEP, "", ""])
 check("init again: the same with Slack, whose webhook file is asked about too",
       rc == 0 and now == slack and not kept and "[/etc/gw/hook]" in err, (rc, shown, err))
 
+pin_line = f"    cert_sha256: {'ab' * 32}\n"
+frig = f"notify: none\ntargets:\n  frigate:\n    url: https://frigate.example:8971\n{pin_line}"
+rc, shown, err, g, now, kept = again(frig, [""] * 7)   # name, role, notifier; its URL, pin and writes; no new target
+check("init again: Enter keeps frigate's pin", rc == 0 and now == frig, (rc, now, err))
+rc, shown, err, g, now, kept = again(frig, ["", "", "", "", "none", "", "", "yes"])
+check("init again: none takes frigate's pin out, and says so", rc == 0 and now == frig.replace(pin_line, "")
+      and "-> no pin" in shown and loads(g).targets["frigate"].cert_sha256 is None, (rc, now, shown, err))
+
 NAS = ["nas", "proxmox-backup", "https://nas.example:8007", ""]
 want = '  nas:\n    type: "proxmox-backup"\n    url: "https://nas.example:8007"\n'
 for what, text, keep in (("none", quiet, KEEP), ("slack", slack, [*KEEP, ""])):

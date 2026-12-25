@@ -1082,7 +1082,8 @@ reference](https://docs.frigate.video/integrations/api/frigate-http-api).
   summary or a search
 - a camera's latest picture, its recordings, and the pictures, clips and previews of events and reviews
 
-The rest is refused before anything is sent. Frigate hides most passwords in `/config`, but not all. `/logs` can hold its first
+The rest is refused before anything is sent, and so is any path with a `%`: to look for a label with a space in it, put it
+in the query (`/events?label=traffic%20light`). Frigate hides most passwords in `/config`, but not all. `/logs` can hold its first
 administrator password, `/metrics` and `/go2rtc/streams` describe your cameras' streams, and a camera's live video never ends. If
 you miss a read, [ask for it](https://github.com/sethkor/labgate/issues/new/choose).
 

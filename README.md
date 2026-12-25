@@ -433,8 +433,8 @@ installer numbers them:
    address from DHCP; change any you like. A fixed address (or one reserved in your router) is best, since the agent
    connects to it.
 4. **Your first device**: its type, a short name, its address (what you type in a browser to reach it) and its API
-   key, which is typed hidden and goes straight into the container. Add more devices later in
-   `/etc/labgate/labgate.yaml`.
+   key, which is typed hidden and goes straight into the container. To add more devices later, run
+   `labgate-api init --add` in the container ([how](#change-settings-or-add-a-device)).
 5. **Slack alerts** (optional): a webhook URL ([docs/slack.md](docs/slack.md)); press Enter to skip.
 
 At the end it checks that the device answers, then prints a `Host gw` block to add to the agent machine's
@@ -497,15 +497,41 @@ Then, whichever path you took (pvebakery's example says where its keys and secre
 - **Keys:** one per caller, each with a role and `from=` its address
   ([example](packaging/config/authorized_keys.example)); keep your admin key off the agent machine
   ([docs/admin-keys.md](docs/admin-keys.md): what `from=` accepts, and why).
-- **Config:** `/etc/labgate/labgate.yaml` ([example](packaging/config/labgate.yaml.example)), or run `labgate-api
-  init` on the gateway to write one from questions. It never touches a file that's there: to add a device later, edit
-  the file ([each device's lines](docs/devices.md)).
+- **Config:** run `labgate-api init` as root on the gateway. It asks a few questions and writes
+  `/etc/labgate/labgate.yaml`. [Run it again](#change-settings-or-add-a-device) to change a setting or add a device, or
+  edit the file yourself ([example](packaging/config/labgate.yaml.example), [each device's lines](docs/devices.md)).
+  Without `--config`, `install.sh` starts you with the example, which has a `unifi-network` device at a placeholder
+  address: give `init` your console's address. If you don't have one, add your own device first, then take those lines
+  out of the file (`targets:` can't be left empty).
 - **Device keys:** `ssh -t labgate@<gateway> setkey UNIFI_NETWORK_API_KEY` from your admin key, or from a secrets
   manager ([docs/design.md](docs/design.md#plug-in-any-secret-manager)).
 - **Slack** (optional): [docs/slack.md](docs/slack.md).
 
 What's installed where: [docs/design.md](docs/design.md#whats-installed-where). Where to run it and why:
 [docs/placement.md](docs/placement.md).
+
+### Change settings or add a device
+
+Run `labgate-api init` again, as root on the gateway. It asks the same questions with your current settings as the
+defaults, so Enter keeps each one, then asks for new devices:
+
+```text
+gateway name (lower-case letters and digits) [gw]:
+notifier (none or slack) [slack]:
+home-assistant's URL [https://homeassistant.home.arpa:8123]:
+home-assistant's writes (keep: your 3 rules; absent: read-only; open: any write) [keep]:
+a new device's name, such as its type (just Enter: no more):
+```
+
+(Some questions are left out here.) `labgate-api init --add` asks only for new devices.
+
+- **It shows what would change, and writes only if you answer `yes`.** Enter all the way through changes nothing.
+- **It changes only the lines whose answers changed.** Your comments, rules and other settings stay as they are. If it
+  can't change a line safely, it names the line and stops, with nothing written.
+- **Your old file is kept** beside the new one, as `labgate.yaml.before-init-<date and time>`. Nothing removes these
+  copies, so delete them once you're happy with the change.
+- For a new device, it ends with the `setkey` commands to run from your admin key.
+- To rename a device or take one out, edit the file. A new name means new key names, so save its keys again.
 
 ### Upgrading and checking a release
 

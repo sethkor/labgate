@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 import yaml
 from labgate import __version__, config
+from labgate.edit import last_line
 from labgate.writes import RAW
 
 
@@ -45,14 +46,6 @@ def entries(node):
             raise ByHandError(f"line {k.start_mark.line + 1}: {k.value} is set twice")
         out[k.value] = (k, v)
     return out
-
-
-def last_line(node):
-    """The last line that holds any of node (a block's own end mark is where the next token starts)."""
-    if isinstance(node, yaml.ScalarNode) or not node.value or node.flow_style:
-        return node.end_mark.line - (1 if node.end_mark.column == 0 and node.end_mark.line > node.start_mark.line else 0)
-    last = node.value[-1]
-    return last_line(last[1] if isinstance(node, yaml.MappingNode) else last)
 
 
 def rule_path(item):

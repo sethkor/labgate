@@ -107,7 +107,8 @@ chmod 0640 /etc/labgate/slack-webhook
 The file must hold the URL and nothing else, on one line. `/etc/labgate/slack-webhook` and the group `labgate` are
 the defaults these docs use. The installer sets the real ones (`install.sh --slack-webhook FILE` installs the alerts
 webhook this way). A routine webhook goes in its own file the same way, for example
-`/etc/labgate/slack-webhook-routine`. Then point `labgate.yaml` at the files:
+`/etc/labgate/slack-webhook-routine`. Then point `labgate.yaml` at the files. `labgate-api init`, as root,
+sets the first one; the rest you add by hand:
 
 ```yaml
 notify:

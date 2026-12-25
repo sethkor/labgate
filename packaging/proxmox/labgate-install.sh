@@ -72,7 +72,7 @@ Keys (who may call the gateway):
 Container (defaults shown before it's made):
   --vmid N --hostname NAME --storage ID --bridge BR --vlan TAG --ip dhcp|CIDR --gw ADDR
 
-Device (the first one; add more later in labgate.yaml):
+Device (the first one; add more later with labgate-api init --add):
   --device-type TYPE         one of: ${TYPES[*]}
   --device-name NAME         the target's name (default: its type)
   --device-address HOST      its IP address or DNS name (the URL is made from it), or
@@ -493,7 +493,7 @@ fi
 
 # --- 3. Device -------------------------------------------------------------------------------------------------------
 
-note "4. Your first device (add more later in /etc/labgate/labgate.yaml). Types:
+note "4. Your first device (add more later with labgate-api init --add). Types:
    unifi-network (UniFi console: UDM, UDR, Cloud Gateway)   unifi-protect (UniFi cameras)   unifi-access (door access)
    home-assistant   proxmox-ve   proxmox-backup"
 ask DEVICE_TYPE --device-type "Its type" "" check_type

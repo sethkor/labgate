@@ -586,7 +586,11 @@ budget over the file's value (a bad file is ignored).
   plugin's own checks of its `plugins.<name>` keys aren't fuzzed).
 - It must be a regular file owned by root and not writable by group or other.
 - `labgate-api init`, run on the gateway itself (never over SSH), asks for the settings on a terminal and writes a
-  read-only file. It writes only once the file loads as the gateway will load it, and never over an existing file.
+  read-only file. It writes only once the file loads as the gateway will load it.
+- With a file there already, `init` [changes that one](../README.md#change-settings-or-add-a-device). It edits the text
+  rather than writing the file afresh, so comments and settings it doesn't ask about stay. After each edit it reads the
+  text again, and stops unless the settings are the old ones with exactly that change. The new file replaces the old in
+  one step, with the same owner and mode.
 
 **Other names, for an install that already has them.** Leave these out and nothing changes:
 

@@ -21,7 +21,7 @@ Usage:
   labgate-api --import-keys <dir>                    # as root on the gateway: a secret source's <dir>/<KEY> files
   labgate-api setkey <NAME>                          # prompt (hidden; needs a terminal: ssh -t) and save a key to secrets.env
   labgate-api delkey <NAME>                          # remove a key from secrets.env (asks to confirm)
-  labgate-api init [--out <path>]                    # on the gateway only: write a new labgate.yaml from questions
+  labgate-api init [--add] [--out <path>]            # on the gateway only: write labgate.yaml from questions, or change it
   labgate-api allow suggest <target> --since <when>  # on the gateway only: writes: rules for the writes the journal saw
 
 targets: labgate.yaml's, by the names it gives them (by default their types: unifi-network, unifi-protect,

@@ -23,8 +23,9 @@ Three parts of this can involve other companies:
 - **Your AI client** normally sends what a tool returns to the company that runs its model, such as Anthropic for
   Claude. That company's privacy terms and your settings with it apply, not this page. Whatever the agent can read
   through the gateway can end up there, so give it a role and device keys that read only what you're happy to share.
-- **Slack**, only if you set it up ([Slack alerts](docs/slack.md)): the gateway posts writes, admin calls, refusals and
-  warnings to your own workspace. A post can name the call's path, where it came from and its role.
+- **Slack is off by default**, and labgate works without it. If you [set it up](docs/slack.md), the gateway posts
+  writes, admin calls, refusals and warnings to your own workspace. A post can name the call's path, where it
+  came from and its role.
 - **Services you connect yourself:** the [AWS](docs/aws.md) and [GitHub](docs/github.md) plugins call those services
   with your account, and a [secrets backend](docs/design.md#secrets-backends) you choose is asked for your device keys.
   Any other plugin you add contacts what it was written to contact.
@@ -35,7 +36,7 @@ On the gateway:
 
 - **Credentials:** your device keys, a Slack webhook's address if you use Slack, and what a plugin needs, such as the AWS
   plugin's certificate and key. They stay until you delete them. Keys fetched from a
-  [secret source](docs/design.md#secret-sources) are kept in memory only, for less than 48 hours.
+  [secret source](docs/design.md#secret-sources) are kept in memory only, for about 48 hours at most.
 - **The audit log**, in the system journal: each call's time, source address, role, device, method, path and result, and
   an uploaded file's name. It never has bodies, answers, key values or the values in a query string
   ([Audit](docs/design.md#audit)). Your journal's settings decide how long it's kept. `install.sh` caps the whole journal
@@ -60,8 +61,8 @@ is one. Posts in Slack and your AI client's history are deleted there. The proje
 
 ## Downloads and GitHub
 
-Installing fetches files from GitHub and, depending on how you install, from Debian, Proxmox or AWS. Like any download,
-that shows them your internet address. Opening an issue, discussion or security report uses GitHub, under
+Installing fetches files from GitHub and, depending on how you install, from Debian, Proxmox, Docker Hub or AWS. Like any
+download, that shows them your internet address. Opening an issue, discussion or security report uses GitHub, under
 [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 Leave real addresses, keys and tokens out of what you post there.
 

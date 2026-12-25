@@ -1,8 +1,8 @@
 # labgate for Claude Code
 
 Let Claude read and change your home network's devices through a [labgate](https://github.com/sethkor/labgate) gateway
-that you run, without giving it their API keys. It works with UniFi Network, UniFi Protect, UniFi Access, Home
-Assistant, Proxmox VE and Proxmox Backup Server.
+that you run, without giving it their API keys. UniFi Network, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE
+and Proxmox Backup Server are built in, and you can add more.
 
 **You need your own labgate gateway first.** This plugin is the part that runs beside Claude. The gateway is a small
 machine or container on your network that holds the device keys, checks every call and logs it. On its own the plugin
@@ -12,18 +12,23 @@ can't reach anything.
 
 - **Tools made from your gateway:** Claude sees only the calls your key's role may make.
 - **Reads and writes as separate tools:** let reads run freely, and have Claude Code ask you before each change.
-- **A skill** that teaches Claude how to call each device and when to ask you first.
+- **Room for your other devices:** add a second one of the same type with a few lines of configuration, or a new type
+  with a small Python file on the gateway. Their tools then come from the gateway too, so this plugin needs no change.
+  [Extending labgate](https://github.com/sethkor/labgate/blob/main/docs/extending.md) has a worked TrueNAS example.
+- **A skill** that teaches Claude how to call each built-in device and when to ask you first.
 
 ## Set up
 
 1. [Install a gateway](https://github.com/sethkor/labgate#install) and add your first device.
-2. Give the gateway a `Host` alias in `~/.ssh/config`, and check that `ssh gw help` works, with your alias in place of `gw`.
+2. Give the gateway a `Host` alias in `~/.ssh/config` (`gw` here). Run `ssh gw help` once and accept its host key, then
+   check that `ssh -o BatchMode=yes gw help` works too. The plugin can't answer ssh's questions, so if your key has a
+   passphrase, load it into `ssh-agent` first.
 3. Check that `python3` on your `PATH` is 3.11 or later. The plugin needs no other packages.
-4. Install the plugin in Claude Code (2.1.275 or later for this one line;
-   [other ways](https://github.com/sethkor/labgate/blob/main/mcp/README.md)), and give it the alias as its gateway host:
+4. Install the plugin, with your alias after `gateway_host=`, then restart Claude Code:
 
-   ```
-   /plugin install labgate --marketplace sethkor/labgate
+   ```sh
+   claude plugin marketplace add sethkor/labgate
+   claude plugin install labgate@labgate --config gateway_host=gw
    ```
 
 | Setting | What it does |

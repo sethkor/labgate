@@ -1,5 +1,7 @@
 # labgate
 
+<img src="plugin/icon.svg" alt="labgate icon: a smiling robot house waving and holding a key" width="128" height="128">
+
 [![CI](https://github.com/sethkor/labgate/actions/workflows/ci.yml/badge.svg)](https://github.com/sethkor/labgate/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sethkor/labgate/badge)](https://scorecard.dev/viewer/?uri=github.com/sethkor/labgate)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18202/badge)](https://www.bestpractices.dev/projects/18202)

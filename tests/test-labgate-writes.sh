@@ -72,6 +72,8 @@ stub.answer("POST", r"/api/template", body="ok".encode())
 stub.answer("POST", r"/api/services/.*", body=[])
 stub.answer("POST", r"/api/webhook/.*", body={})
 stub.answer("POST", r"/proxy/network/api/s/default/stat/report/.*", body={"data": []})
+stub.answer("POST", r"/proxy/network/api/s/default/stat/ips/event", body={"data": []})
+stub.answer("POST", r"/proxy/network/v2/api/site/default/system-log/all", body={"data": []})
 stub.answer("POST", r"/proxy/network/api/s/default/cmd/backup", body={"data": []})
 stub.answer("GET", r"/proxy/network/api/s/default/stat/sysinfo", body={"data": [{"version": "9.1.1"}]})
 stub.ws(lambda m: {"id": m.get("id"), "type": "result", "success": True, "result": []})
@@ -90,8 +92,14 @@ check("absent: udm backup refused, cmd/backup not sent", *refused(ro, "udm", "ba
 check("absent: GET is a read", *sent(ro, "pve", "GET", "/version"))
 check("absent: HEAD is a read", *sent(ro, "pve", "HEAD", "/version"))
 check("absent: hass POST /template is a read", *sent(ro, "hass", "POST", "/template", '{"template":"{{ 1 }}"}'))
-check("absent: a udm read POST (stat/report) is a read",
-      *sent(ro, "udm", "POST", "/proxy/network/api/s/default/stat/report/daily.site", '{"attrs":["time"]}'))
+for p, body in (("api/s/default/stat/report/daily.site", '{"attrs":["time"]}'), ("api/s/default/stat/ips/event", "{}"),
+                ("v2/api/site/default/system-log/all", "{}")):
+    check(f"absent: a udm read POST ({p}) is a read", *sent(ro, "udm", "POST", f"/proxy/network/{p}", body))
+for p in ("api/s/default/stat/report", "api/s/default/stat/reports/daily.site", "api/s/default/stat/ips/event/x",
+          "api/s/default/stat/ips/events", "api/s/default/x/stat/ips/event", "v2/api/site/default/system-log/all/x",
+          "v2/api/site/default/system-log/setting", "v2/api/site/default/x/system-log/all"):
+    check(f"absent: a udm POST near one ({p}) isn't", *refused(ro, "udm", "POST", f"/proxy/network/{p}", "{}",
+                                                              want="read-only"))
 check("absent: hass ws get_states is a read", *sent(ro, "hass", "ws", '{"type":"get_states"}'))
 for svc in ("weather/get_forecasts", "calendar/get_events", "todo/get_items"):
     check(f"absent: hass {svc}, which only returns data, is a read",

@@ -1030,7 +1030,7 @@ Frigate has no API keys, so labgate signs in with a user name and password, as y
 
 1. In Frigate, as an administrator, open **Settings → Users** and add a user, such as `labgate`, with the role **viewer**.
    Give it a long password of letters and digits that you use nowhere else: the gateway [keeps it in plain
-   text](../README.md#where-your-device-keys-are-kept), as it does every device's key.
+   text](../README.md#where-your-device-keys-are-kept), as it does any key you save there.
 2. To show the agent only some cameras, make a role of your own there that names them, and give the user that role instead.
 
 **Don't use an administrator's account.** Frigate shows an administrator the command lines it reads your cameras with,

@@ -562,9 +562,9 @@ def _main(argv):
             and not (len(args) == 2 and args[1] in policy.TARGETS[args[0]].commands):   # aws: its own words, any number
         return emit(*policy.TARGETS[args[0]].words(args, ts), opts["--jq"], int(opts["--max"]), raw)
     if len(args) == 2 and args[0] in ts and args[1] in policy.TARGETS[args[0]].commands:   # udm backup, udm backups
-        sends = policy.TARGETS[args[0]].help.get("write_calls", {}).get(args[1])
-        if sends:   # writes: before its credentials, as a REST call's (the command checks again: --actions runs it too)
-            policy.check_write(args[0], *sends())
+        write_call = policy.TARGETS[args[0]].help.get("write_calls", {}).get(args[1])
+        if write_call:   # writes: before its credentials, as a REST call's (it checks again: --actions runs it too)
+            policy.check_write(args[0], *write_call())
         targets.connect(ts, args[0])
         return emit(*policy.TARGETS[args[0]].commands[args[1]](args[1], ts), opts["--jq"], int(opts["--max"]), raw)
     if len(args) < 3 or args[0] not in ts:

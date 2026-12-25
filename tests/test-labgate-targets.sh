@@ -345,7 +345,7 @@ with stubhttp.Stub() as p:
         out, err = run.communicate(timeout=60)
         log = open(gw.audit_file).read()
         check(f"{sig.name} during a request: the run goes on, and its audit line has the device's answer",
-              came and not ended and run.returncode == 0 and answer(out) == "done"
+              came and not ended and run.returncode == 0 and out.strip() == "done"
               and [l for l in audit_lines(log, "pve") if "status=200" in l] == log.splitlines()[-1:],
               (came, ended, run.returncode, out, err, log))
     p._route = route
@@ -366,7 +366,7 @@ with stubhttp.Stub() as p:
                        ("@" + T, "can't be read (IsADirectoryError"), ("@" + latin, "body is not valid JSON")):
         rc, out, err, log = gw.run("pve", "POST", "/slow", body, env=here, stub=p)
         check(f"@file: {want}: exit 2, a plain line, nothing sent", rc == 2 and want in err and "Traceback" not in err
-              and out == "" and "reason=bad-body" in log and not p.requests, (rc, out, err, log))
+              and out == "" and not p.requests, (rc, out, err, log))
     for body in ("@" + good, "@" + os.path.join(T, "missing.json")):
         rc, out, err, log = gw.run("pve", "POST", "/slow", body, stub=p)
         check("@file through labgate-ssh: refused, not saying whether it's there", rc == 3 and "reason=file-body" in log

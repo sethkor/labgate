@@ -197,6 +197,7 @@ def check(env, ts):
               "(a left-out plugin may add it; else a typo, refused once nothing is left out)")
     for line in secrets.source_check(env):
         print(line)
+    width = max([5, *map(len, ts)])   # the names' column: the longest target's, at least the cert lines' own
     conns = {}
     for name in ts:
         # it reads its own credentials (per box, say): none connected first
@@ -209,22 +210,22 @@ def check(env, ts):
             conns[name] = e
     for name, c in conns.items():
         if c is not None and not isinstance(c, Exception) and getattr(c[3], "hl_insecure", False):
-            print(f"{name:5} WARNING: {c[3].hl_override}=1, its certificate is NOT verified")
+            print(f"{name:{width}} WARNING: {c[3].hl_override}=1, its certificate is NOT verified")
     for name, c in conns.items():
         if isinstance(c, Exception):
-            print(f"{name:5} error: {c}")
+            print(f"{name:{width}} error: {c}")
             continue
         if policy.TARGETS[name].probe_fn:
             got = policy.TARGETS[name].probe_fn(env)   # a line, or a list of them (one per box, say)
             for line in (got if isinstance(got, list) else [got]):
-                print(f"{name:5} {line}")
+                print(f"{name:{width}} {line}")
             continue
         m, p = policy.TARGETS[name].probe
         try:
             status, _ = http.rest(*c, m, p, None)
-            print(f"{name:5} {'ok' if status < 400 else f'HTTP {status}'}")
+            print(f"{name:{width}} {'ok' if status < 400 else f'HTTP {status}'}")
         except Exception as e:
-            print(f"{name:5} error: {e}")
+            print(f"{name:{width}} error: {e}")
     for fn in policy.PLUGINS.check_lines:
         try:   # a plugin's own line: its fault is its line, never check's
             got = fn(env, ts)
@@ -561,6 +562,9 @@ def _main(argv):
             and not (len(args) == 2 and args[1] in policy.TARGETS[args[0]].commands):   # aws: its own words, any number
         return emit(*policy.TARGETS[args[0]].words(args, ts), opts["--jq"], int(opts["--max"]), raw)
     if len(args) == 2 and args[0] in ts and args[1] in policy.TARGETS[args[0]].commands:   # udm backup, udm backups
+        sends = policy.TARGETS[args[0]].help.get("write_calls", {}).get(args[1])
+        if sends:   # writes: before its credentials, as a REST call's (the command checks again: --actions runs it too)
+            policy.check_write(args[0], *sends())
         targets.connect(ts, args[0])
         return emit(*policy.TARGETS[args[0]].commands[args[1]](args[1], ts), opts["--jq"], int(opts["--max"]), raw)
     if len(args) < 3 or args[0] not in ts:
@@ -591,10 +595,14 @@ def _main(argv):
                 if gateway.restricted():
                     policy.refuse("file-body", f"{gateway.PROG}: @file bodies are disabled here; pipe the JSON "
                                                "and use @-")
-                body = json.load(open(src[1:]))
+                with open(src[1:]) as f:
+                    body = json.load(f)
             else:
                 body = json.loads(src)
-        except json.JSONDecodeError:
+        except OSError as e:   # only on the gateway itself: no such file, or not one this user can read
+            policy.refuse("bad-body", f"{gateway.PROG}: body: {policy._clean(src[1:])[:200]} can't be read "
+                                      f"({type(e).__name__}; refused, nothing sent)")
+        except ValueError:   # not JSON, or not UTF-8
             policy.refuse("bad-body", f"{gateway.PROG}: body is not valid JSON")
 
     gate = policy.TARGETS[target].allowed   # on the path as it's sent (main adds a leading / below)

@@ -5,14 +5,16 @@
 # labgate.yaml gives: two targets of one type under different names, each with its own key slot, its own URL and
 # its own audit lines; a target under its public name with no type: line; a target named after one of hl's words
 # refused; device URLs from labgate.yaml only, https, for all seven types (secrets.env's <NAME>_URL ignored, check
-# without a line for it: ). No network beyond 127.0.0.1. Needs python3-yaml and openssl.
+# without a line for it: ); check's names in one column; a redirect to another host sent without the credential; a
+# hang-up during a request; an @file body that can't be read.
+# No network beyond 127.0.0.1. Needs python3-yaml and openssl.
 # Run: tests/test-labgate-targets.sh
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 timeout 300 python3 -I - "$PWD/tests" "$T" <<'PY'
-import json, os, sys
+import json, os, signal, subprocess, sys, threading
 sys.dont_write_bytecode = True
 TESTS, T = sys.argv[1:3]
 sys.path.insert(0, TESTS)
@@ -253,6 +255,9 @@ with stubhttp.Stub() as h1, stubhttp.Stub() as h2, stubhttp.Stub() as h3:
     check("two of a type: check probes both, in file order", names == ["hass", "hass-garage"]
           and all(l.split()[1] == "ok" for l in out.splitlines() if l.split()[:1] in (["hass"], ["hass-garage"])),
           (rc, out, err))
+    states = {l.split()[0]: l.index(" ok") for l in out.splitlines() if l.endswith(" ok")}
+    check("two of a type: check's answers line up after the longest name",
+          states == {"hass": 11, "hass-garage": 11}, out)
     for s in (h1, h2, h3):
         s.requests.clear()
     gw = gateway(text, {"HASS_TOKEN": "tok-house", "HASS_GARAGE_TOKEN": "tok-garage", "HASS_GARAGE_URL": h3.url,
@@ -282,6 +287,90 @@ with stubhttp.Stub() as u1, stubhttp.Stub() as u2:
     check("udm-shed backups: audited as udm-shed, its site's path", any(
           "path=/proxy/network/api/s/shed/cmd/backup" in l for l in audit_lines(log, "udm-shed"))
           and not audit_lines(log, "udm"), log)
+
+# --- a redirect: to another host (here another port) without the credential, on the same one with it ------------------
+with stubhttp.Stub() as a, stubhttp.Stub() as b:
+    a.answer("GET", r"/(api|x)/here", body={"stub": "a"})
+    b.answer("GET", r"/there", body={"stub": "b"})
+    a.answer("GET", r"/(api|x)/away", status=302, headers={"Location": b.url + "/there"})
+    a.answer("GET", r"/(api|x)/near", status=302, headers={"Location": a.url + "/x/here"})
+    gw = gateway(f"targets:\n  hass: {{type: home-assistant, url: '{a.url}'}}\n"
+                 f"  udm: {{type: unifi-network, url: '{a.url}'}}\n",
+                 {"HASS_TOKEN": "tok-hass", "UDM_API_KEY": "key-udm"})
+    for name, head, cred, pre in (("hass", "authorization", "Bearer tok-hass", ""),
+                                  ("udm", "x-api-key", "key-udm", "/x")):
+        a.requests.clear(); b.requests.clear()
+        rc, out, err, _ = gw.run(name, "GET", pre + "/away", env=bundle(a, b), stub=a)
+        check(f"redirect, {name}: followed to the other host", rc == 0 and answer(out) == {"stub": "b"}
+              and [r["path"] for r in b.requests] == ["/there"], (rc, out, err))
+        check(f"redirect, {name}: its {head} went to the device only",
+              [r["headers"].get(head) for r in a.requests] == [cred]
+              and not any(cred in v for r in b.requests for v in r["headers"].values()), (a.requests, b.requests))
+        a.requests.clear()
+        rc, out, err, _ = gw.run(name, "GET", pre + "/near", env=bundle(a, b), stub=a)
+        check(f"redirect, {name}: on the same host it goes with it", rc == 0 and answer(out) == {"stub": "a"}
+              and [r["headers"].get(head) for r in a.requests] == [cred, cred], (rc, out, err, a.requests))
+
+# --- the client hangs up (SIGHUP) or presses Ctrl-C (SIGINT) while the device is answering ----------------------------
+with stubhttp.Stub() as p:
+    p.answer("POST", r"/api2/json/slow", body={"data": "done"})
+    gw = gateway(f"targets:\n  pve: {{type: proxmox-ve, url: '{p.url}', writes: open}}\n",
+                 {"PVE_TOKEN_ID": "claude@pve!t", "PVE_TOKEN_SECRET": "s"})
+    route, arrived, go = p._route, threading.Event(), threading.Event()
+    def slow(method, path):   # the request has come, and its answer waits for go
+        arrived.set(); go.wait(30)
+        return route(method, path)
+    p._route = slow
+    def default_signals():   # whatever this test's own parent ignores, the run starts with the usual ones
+        for s in (signal.SIGHUP, signal.SIGINT):
+            signal.signal(s, signal.SIG_DFL)
+    for sig in (signal.SIGHUP, signal.SIGINT):
+        arrived.clear(); go.clear()
+        if os.path.exists(gw.audit_file):
+            os.unlink(gw.audit_file)
+        run = subprocess.Popen([sys.executable, "-I", os.path.join(gw.dir, "labgate-api"), "pve", "POST", "/slow"],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               preexec_fn=default_signals, env={
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": gw.home, "HL_RESTRICTED": "1", "HL_ROLE": "agent",
+            "HL_AUDIT_FILE": gw.audit_file, "SSH_CONNECTION": "192.0.2.1 5 192.0.2.2 22", "LANG": "C.UTF-8",
+            "SSL_CERT_FILE": p.ca_file})
+        came = arrived.wait(30)
+        run.send_signal(sig)
+        try:   # still waiting for the device, not ended by the signal
+            run.wait(1)
+            ended = True
+        except subprocess.TimeoutExpired:
+            ended = False
+        go.set()
+        out, err = run.communicate(timeout=60)
+        log = open(gw.audit_file).read()
+        check(f"{sig.name} during a request: the run goes on, and its audit line has the device's answer",
+              came and not ended and run.returncode == 0 and answer(out) == "done"
+              and [l for l in audit_lines(log, "pve") if "status=200" in l] == log.splitlines()[-1:],
+              (came, ended, run.returncode, out, err, log))
+    p._route = route
+
+    # an @file body, on the gateway itself (through labgate-ssh every one is refused, whether it's there or not)
+    p.requests.clear()
+    here = {"HL_RESTRICTED": None, "HL_ROLE": None}
+    good, latin = os.path.join(T, "body.json"), os.path.join(T, "latin.json")
+    with open(good, "w") as f:
+        f.write('{"a": 1}')
+    with open(latin, "wb") as f:
+        f.write(b'{"a": "\xe9"}')
+    rc, out, err, _ = gw.run("pve", "POST", "/slow", "@" + good, env=here, stub=p)
+    check("@file: its JSON is the body", rc == 0 and [json.loads(r["body"]) for r in p.requests] == [{"a": 1}],
+          (rc, out, err, p.requests))
+    p.requests.clear()
+    for body, want in (("@" + os.path.join(T, "missing.json"), "missing.json can't be read (FileNotFoundError"),
+                       ("@" + T, "can't be read (IsADirectoryError"), ("@" + latin, "body is not valid JSON")):
+        rc, out, err, log = gw.run("pve", "POST", "/slow", body, env=here, stub=p)
+        check(f"@file: {want}: exit 2, a plain line, nothing sent", rc == 2 and want in err and "Traceback" not in err
+              and out == "" and "reason=bad-body" in log and not p.requests, (rc, out, err, log))
+    for body in ("@" + good, "@" + os.path.join(T, "missing.json")):
+        rc, out, err, log = gw.run("pve", "POST", "/slow", body, stub=p)
+        check("@file through labgate-ssh: refused, not saying whether it's there", rc == 3 and "reason=file-body" in log
+              and "can't be read" not in err and not p.requests, (rc, out, err, log))
 
 # --- a target under its public name, no type: line: its key slot from that name -------------------------------------
 with stubhttp.Stub() as h:

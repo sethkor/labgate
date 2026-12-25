@@ -5,6 +5,7 @@
   "description": "Let Claude read and change your homelab devices (UniFi, Home Assistant, Proxmox and more) through your own labgate gateway, without giving it their API keys",
   "author": {"name": "labgate contributors"},
   "license": "Apache-2.0",
+  "icon": "./icon.png",
   "keywords": ["homelab", "proxmox", "home-assistant", "unifi", "ssh", "mcp"],
   "documentationUrl": "https://github.com/sethkor/labgate/blob/main/mcp/README.md",
   "supportUrl": "https://github.com/sethkor/labgate/discussions",

@@ -764,7 +764,8 @@ Sources are read by the boot fetch only. A call never runs one: it reads the cop
   can't be contained by either.
 - A fetch that fails before it can write a new copy posts to the alerts channel every time: the `secret-refs` file or
   the secrets file can't be used, a file with the old name `hl-keys` is still there, or `/run/labgate` can't be
-  written. So does a stop that removed the copy before any read. The post names which; the full reason is in the unit's journal only, as it can quote a line of the file.
+  written. So does a stop that removed the copy before any read. The post names which; the full reason
+  is in the unit's journal only, as it can quote a line of the file.
 - Each entry in the copy records its reference and a hash of its source's definition (command, `env:`, token key
   and variable, reference rules). A call reads only an entry fetched for the reference and the definition there are
   now: change either, and the key is refused until the next fetch.

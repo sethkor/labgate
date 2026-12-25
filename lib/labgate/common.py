@@ -227,7 +227,8 @@ class Grouper:
     kind in a window posts, the rest are counted, each counted one's item (a short text, e.g. "who: target method
     path") kept once with its count, at most ITEMS distinct (the rest only counted), and the caller's timer posts a
     summary per ended window (due) that can list them. spend() is a budget per key in the same
-    file ("budget:<key>" entries, which due removes once their window ends)."""
+    file ("budget:<key>" entries, which due removes once their window ends). late_after: how long after a window's
+    start its summary counts as late, when due may run well after the window ends (default: the window)."""
 
     ITEMS = 20          # distinct items kept per window
     ITEM_LEN = 200      # characters kept of each
@@ -260,16 +261,19 @@ class Grouper:
         return out
 
     def claim(self, kind, now=None, item=None):
-        """(post now?, late count, late items): False while kind's window is open (counted, item kept: ITEMS); True
-        starting a new window, with the count and items the old window still held if it started late_after or more
-        ago, or in the future (a clock set back): its summary never posted. State unusable: (True, 0, []), so the
-        event posts anyway."""
+        """(post now?, late count, late items): False while kind's window is open (counted, item kept: ITEMS), and
+        after it ends until late_after while it still holds counted events: due's summary of them is to come, so this
+        one joins them. True starting a new window, with the count and items the old window still held if it started
+        late_after or more ago, or in the future (a clock set back): its summary never posted. State unusable:
+        (True, 0, []), so the event posts anyway."""
         now = time.time() if now is None else now
 
         def change(st):
             g = st.get(kind)
-            if isinstance(g, dict) and 0 <= now - g.get("start", 0) < self.window:
-                g["count"] = int(g.get("count", 0)) + 1
+            age = now - g.get("start", 0) if isinstance(g, dict) else -1
+            held = int(g.get("count", 0)) if isinstance(g, dict) else 0
+            if 0 <= age < self.window or (held and 0 <= age < self.late_after):
+                g["count"] = held + 1
                 if item is not None:
                     text, items = str(item)[:self.ITEM_LEN], self._items(g)
                     for i, (t, n) in enumerate(items):
@@ -281,8 +285,7 @@ class Grouper:
                             items.append((text, 1))
                     g["items"] = [list(i) for i in items]
                 return False, 0, []
-            old = isinstance(g, dict) and not 0 <= now - g.get("start", 0) < self.late_after
-            late, items = (int(g.get("count", 0)), self._items(g)) if old else (0, [])
+            late, items = (held, self._items(g)) if held else (0, [])   # past late_after, or a clock set back
             st[kind] = {"start": now, "count": 0}
             return True, late, items
         try:
@@ -359,8 +362,8 @@ class Notifier:
         return "posted" if r == "ok" else self.spool.put(text, channel)
 
     def grouped(self, kind, text, item=None):
-        """send(), or "grouped" while kind's window is open (item kept for the summary); a window left open past
-        late_after first gets its summary, marked late. "unnotified" with no notifier."""
+        """send(), or "grouped" while kind's window is open (as Grouper.claim has it; item kept for the
+        summary); a window left open past late_after first gets its summary, marked late. "unnotified" with no notifier."""
         if self.post is None:
             return "unnotified"
         now_ok, late, items = self.grouper.claim(kind, item=item)

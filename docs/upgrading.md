@@ -24,7 +24,7 @@ Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`,
 before.
 
 - **New, if you want it: [Frigate](devices.md#frigate).** Add it with `labgate-api init --add`. It's read-only until you
-  give it a `writes:` line, and it hasn't been tried against a real Frigate yet.
+  give it a `writes:` line. It has been tested on Frigate 0.18.4, not used daily yet.
 
 **Going back to 0.12.1:** take any `type: frigate` target, or one named `frigate`, out of `labgate.yaml` first. An older
 version refuses every call while it's there.

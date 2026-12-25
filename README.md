@@ -28,7 +28,7 @@ context stays small). No shell, no forwarding, no free-form access: every SSH ke
 | Home Assistant | `home-assistant` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#home-assistant) |
 | Proxmox VE | `proxmox-ve` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-ve) |
 | Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-backup-server) |
-| Frigate | `frigate` | Only those `writes:` allows | New: tested against a stand-in, not a real Frigate yet; [setup guide](docs/devices.md#frigate) |
+| Frigate | `frigate` | Only those `writes:` allows | New: tested on Frigate 0.18.4, not in daily use; [setup guide](docs/devices.md#frigate) |
 | AWS, read-only (a gateway of its own) | the `aws` plugin | None (read-only) | [docs/aws.md](docs/aws.md); tested against a stand-in AWS CLI (see [In daily use](#in-daily-use)) |
 | GitHub, as a bot account (a gateway of its own) | the `gh` plugin | A few fixed writes: issues, comments, labels, its own pull requests | [docs/github.md](docs/github.md); tested against a stand-in GitHub API (see [In daily use](#in-daily-use)) |
 

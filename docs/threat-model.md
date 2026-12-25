@@ -346,9 +346,10 @@ credentials. The second is up to the agent platform, not the gateway.
 - **An agent can use up Frigate's sign-ins.** Each call makes one, and Frigate's `failed_login_rate_limit`, if set, counts them
   all. It counts by address, so the gateway locks out only itself, unless a proxy in front makes everyone look like one
   address (Frigate's `trusted_proxies` fixes that).
-- **Frigate's reads were chosen from its source, not yet from a real one.** The list leaves out what's known to hold passwords or stream
-  addresses. With an administrator's account, `/stats` also shows the command lines that hold the cameras' addresses, and
-  Frigate doesn't hide every password in them: one more reason for the viewer role. A later Frigate could put one in an answer that has none now.
+- **Frigate's reads were chosen from its source, version 0.18.4.** The list leaves out what's known to hold passwords or
+  stream addresses. On a real 0.18.4, with a password in a camera's address, no read gave it to a viewer. With an
+  administrator's account, `/stats` did, so give labgate a viewer. A later Frigate could put a password in an answer that
+  has none now.
 - **No rate limits on reads.** Apart from the write budget, nothing limits how many calls a key makes. A busy or
   hostile agent can load the gateway. It can't use up a secrets manager's request budget: calls read the boot
   fetch's copy, never the manager.

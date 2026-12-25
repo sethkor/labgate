@@ -13,7 +13,7 @@ from labgate.targets import NoUserName, SignInFailed, Target
 
 # Frigate has no long-lived API token: POST /api/login takes a user name and password, and its answer sets a cookie that
 # holds a JWT, which is then sent as a Bearer token. labgate signs in on every call and keeps the token nowhere, so it
-# has none to renew or to leak from a file. (Read in Frigate 0.18.4's source.)
+# has none to renew or to leak from a file. (As Frigate 0.18.4 does it.)
 JWT = r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"
 COOKIE = re.compile(rf"\s*([A-Za-z0-9_-]+)=\"?({JWT})\"?\s*(?:;.*)?", re.DOTALL)
 COOKIE_NAME = "frigate_token"   # its default (auth.cookie_name); under another name, the one cookie that holds a JWT
@@ -50,7 +50,7 @@ def sign_in(base, ctx, user, password):
 # cameras' ffmpeg command lines, /go2rtc/streams and /ffprobe deal in stream addresses, /logs can hold the first admin
 # password, and some GETs make Frigate connect to an address the caller gives. A path is added with a test, once its
 # answer is known to hold no secret and never to end (GET /<camera> is an endless video). Known for a viewer: an
-# administrator's /stats has the ffmpeg command lines too, in which Frigate hides most camera passwords, not all.
+# administrator's /stats has the ffmpeg command lines too, and gave a camera's password on a real 0.18.4.
 _S = "[A-Za-z0-9_-][A-Za-z0-9_.-]*"   # one segment, never . or ..; short, as an MCP tool's description lists every path
 _CAMERA = "(?!(?:logs|go2rtc)/)" + _S   # /logs/<service> and /go2rtc/streams/<name> can have a camera path's shape
 _SPAN = f"/start/{_S}/end/{_S}"

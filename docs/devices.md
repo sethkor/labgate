@@ -1020,9 +1020,9 @@ container's backup is `/admin/datastore/store1/pxar-file-download` instead. How 
 
 ## Frigate
 
-[Frigate](https://frigate.video) is an open-source video recorder for your cameras. **labgate's Frigate target is new and
-hasn't been tried against a real Frigate yet**: it was written from the documentation and source of version 0.18.4. If you
-try it, please [say how it went](https://github.com/sethkor/labgate/issues/188).
+[Frigate](https://frigate.video) is an open-source video recorder for your cameras. labgate's Frigate target is new.
+It has been tested on version 0.18.4, in Docker with a sample video as its camera, but isn't in daily use. If you try
+it, please [say how it went](https://github.com/sethkor/labgate/discussions).
 
 ### 1. Make a user for labgate
 
@@ -1032,9 +1032,10 @@ Frigate has no API keys, so labgate signs in with a user name and password, as y
    Give it a long password of letters and digits.
 2. To show the agent only some cameras, make a role of your own there that names them, and give the user that role instead.
 
-**Don't use an administrator's account.** Frigate shows an administrator more, such as the command lines that hold your
-cameras' addresses. A viewer can change little, and labgate's `writes:` keeps the agent from even that. From Frigate's page
-on [authentication](https://docs.frigate.video/configuration/authentication).
+**Don't use an administrator's account.** Frigate shows an administrator the command lines it reads your cameras with,
+and in our test `/stats` gave a camera's password that way. A viewer didn't get it. A viewer can change little, and
+labgate's `writes:` keeps the agent from even that. From Frigate's page on
+[authentication](https://docs.frigate.video/configuration/authentication).
 
 **How labgate signs in.** It does it afresh for every call and keeps nothing but the user name and password. So a new
 password works from the next call, and there's no session to run out. If your Frigate has a `failed_login_rate_limit`,
@@ -1071,6 +1072,8 @@ ssh gw "frigate GET /stats --jq '.cameras|keys'"
 ssh gw "frigate GET /events?limit=5 --jq '.[]|{id,camera,label,start_time}'"
 ssh gw "frigate GET /review?limit=5"
 ```
+
+`/events/search` answers HTTP 400 unless Frigate's semantic search is on.
 
 Paths start after `/api`, which labgate adds. Calls are in Frigate's [API
 reference](https://docs.frigate.video/integrations/api/frigate-http-api).

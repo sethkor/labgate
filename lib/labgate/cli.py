@@ -86,9 +86,10 @@ def jq_refusal(jq):
 
 def refuse_bad_jq(jq):
     """bad-jq for a filter jq_refusal names, else nothing: exit 2 (a usage reason) but posted through labgate-ssh (a
-    security refusal), because it's checked once, right after the options, before every other refusal: a journal-only
-    bad-jq there would let a caller add `--jq env` to silence the post of whatever it would otherwise have been
-    refused. Before anything is read or sent."""
+    security refusal), because it's checked once, right after the options are parsed, before the refusals that
+    depend on what the call is (the role checks and a first-word --fetch-secrets come earlier): a journal-only bad-jq
+    there would let a caller add `--jq env` to silence the post of whatever it would otherwise have been refused.
+    Before anything is read or sent."""
     bad = jq_refusal(jq)
     if bad:
         policy.refuse("bad-jq", f"{gateway.PROG}: --jq may not use {bad} here (no modules, files or environment; "
@@ -166,7 +167,8 @@ def check(env, ts):
     if not policy.notifying():
         print("notify: none: nothing is posted (writes, admin calls, refusals, certificate and key warnings): "
               "the start line of each write, admin call, setkey and delkey made over ssh is marked "
-              "reason=unnotified in the audit log")
+              "reason=unnotified in the audit log, and the warnings are 'notice:' lines in the journal "
+              f"({gateway.hint('log')})")
     opened = [n for n in ts if policy.TARGETS[n].writes is not None and policy.TARGETS[n].writes.open]
     if opened:   # writes: open is the easy start, not the end: flagged; a warning without a notifier
         print(f"writes open: {' '.join(opened)}: any write goes, file uploads included, posted first"
@@ -438,7 +440,7 @@ def _main(argv):
     role = policy.PLUGINS.roles.get(gateway.role())
     if role is not None and role.prefix and gateway.restricted():
         argv = [role.prefix] + list(argv)
-    if argv[:1] != ["--fetch-secrets"]:   # the fetch posts nothing before its reads: no Slack thread while sources run
+    if argv[:1] != ["--fetch-secrets"]:   # the fetch posts nothing before its reads: no Slack thread then
         policy.plugins_report()
     target_opts = {o: (n, fn) for n, t in policy.TARGETS.items() for o, fn in t.options.items()}   # a plugin target's --box, say
     opts = {"--jq": None, "--max": str(gateway.DEFAULT_MAX), **{o: None for o in target_opts}}
@@ -642,8 +644,8 @@ def _main(argv):
 
 def refuse_bad_binary(args, given):
     """--binary where it means nothing: bad-binary, before anything is read or sent. Exit 2 but posted through
-    labgate-ssh, for refuse_bad_jq's reason: it's checked before every other refusal, so a journal-only one would let a
-    caller add --binary to silence the post of whatever it would otherwise have been refused."""
+    labgate-ssh, for refuse_bad_jq's reason: it's checked right after it, before the call's own refusals, so a journal-only
+    one would let a caller add --binary to silence the post of whatever it would otherwise have been refused."""
     if args[:1] == ["classify"]:   # answers with JSON, about the call --binary would make
         return
     if given & {"--jq", "--max"}:

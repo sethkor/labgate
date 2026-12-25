@@ -622,8 +622,10 @@ def fetch_secrets():
     rather than leaving every key without a value, but only while that value was fetched less than KEEP_MAX_S (48 h)
     ago: past that the copy is dropped as if there were none, posted once as a security refusal (the
     token stays a kill switch); some keys failing alone (a deleted or moved item) is written as above. Posts to
-    the alerts channel when a key fails, or every read did (again only when what fails changes), and once when all work
-    again. Exit 1 when any key failed (the unit retries, backing off).
+    the alerts channel when a key fails, or every read did (again only when what fails changes), once when all work
+    again, and each time a run that failed, or a stop that left no copy, ends before writing one (_post_unwritten;
+    not a stop while it reads REFS_FILE, which changes nothing). Exit 1 when any key failed (the unit retries, backing
+    off).
     Refused through labgate-ssh: no client starts a fetch. No REFS_FILE: removes any copy left and does nothing else."""
     if gateway.restricted():   # defence in depth: cli.main refuses it through labgate-ssh before it gets here
         policy.refuse("fetch-secrets-restricted", f"{gateway.PROG}: --fetch-secrets is for {UNIT} only")
@@ -651,8 +653,14 @@ def fetch_secrets():
         signal.signal(s, stop)
     with contextlib.suppress(ValueError, OSError):   # no core of this process either: it holds tokens and values
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    _refuse_legacy()
-    refs = read_refs_file() or {}
+    try:
+        _refuse_legacy()
+        refs = read_refs_file() or {}
+    except Stopped:   # nothing read or changed yet
+        raise
+    except BaseException:
+        _post_unwritten("the secret-refs file can't be used, or one with its old name (hl-keys) is still there", FIX)
+        raise
     if not refs:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(CACHE_FILE)
@@ -669,9 +677,10 @@ def fetch_secrets():
                 f"was. Is {UNIT}'s TimeoutStartSec long enough for the wait (up to about {DNS_WAIT_S} s) and its sources? "
                 f"`{gateway.hint('log_unit', unit=UNIT)}`")
             sys.exit(f"{s.code} while waiting for DNS, any copy left as it was")
-    keep, expired = None, False
+    keep, expired, failing = None, False, ("secrets.env, or a key in it, can't be used", FIX)
     try:   # any way out before the new copy is in place removes the old one (but a stop's, above): no older value
         env = load_env()
+        failing = ("an unexpected error",)
         prev = read_cache()
         was = {} if isinstance(prev, SecretUnavailable) else {
             k: str(e.get("error")) for k, e in prev["keys"].items() if isinstance(e, dict) and e.get("status") != "ok"}
@@ -696,7 +705,7 @@ def fetch_secrets():
         stopped = None
         # The reads. The signal handling around them (here and in _collect) assumes no other thread is alive while
         # they run: nothing may post to Slack (common.Slack's thread) before them, which is why cli skips
-        # plugins_report for --fetch-secrets and every post here comes after.
+        # plugins_report for --fetch-secrets and every post here comes after, or ends the run.
         try:
             try:
                 for k, ref in sorted(refs.items()):
@@ -728,6 +737,7 @@ def fetch_secrets():
             kept = prev                          # were, the failed run beside
             out = {"version": CACHE_VERSION, "at": prev.get("at"), "keys": keep, "failed": {"at": now, "errors": errors}}
         d = os.path.dirname(CACHE_FILE)
+        failing = (f"{CACHE_FILE} can't be written",)
         try:
             fd, tmp = tempfile.mkstemp(dir=d, prefix=".secrets.")   # mode 600
             try:
@@ -747,11 +757,14 @@ def fetch_secrets():
                 os.unlink(CACHE_FILE)   # first: a post is a network call, and SIGKILL may follow
             if expired:   # this run would have dropped it: say so, as below
                 _post_expired(prev, refs, {})
+            else:
+                _post_unwritten(f"it was stopped ({s.signame}) before any read")
             sys.exit(f"{s.code}, no copy left")
         sys.exit(f"{s.code}, the copy fetched {_when(prev.get('at'))} left as it was")
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(CACHE_FILE)
+        _post_unwritten(*failing)
         raise
     if kept:   # the unit's journal: names and outcomes, never a value
         print(f"{gateway.PROG}: every secret-source read failed; kept the copy fetched {_when(kept.get('at'))}")
@@ -780,7 +793,7 @@ def fetch_secrets():
             f"copy fetched {_when(kept.get('at'))} was kept: the calls that need {', '.join(served)} keep "
             f"working on it until a fetch works or it expires at {_when(until)} ({KEEP_MAX_S // 3600} h after it was "
             f"fetched; then they're refused)"
-            + (f" ({', '.join(still)} still refused: not in that copy)" if still else "")
+            + (f" ({', '.join(still)} still refused: no value in that copy)" if still else "")
             + f", and a value rotated since then isn't picked up:\n```{lines}```\n{UNIT} "
             f"tries again in 5 minutes, then less often (at most 2 hours apart): "
             f"`{gateway.hint('log_unit', unit=UNIT)}`")
@@ -798,6 +811,23 @@ def fetch_secrets():
         sys.exit(f"{stopped.code} after {read} of {len(refs)} reads; " + (
             f"the copy fetched {_when(kept.get('at'))} kept" if kept else "the reads so far written, the rest refused"))
     return 1 if errors else 0
+
+
+FIX = "Every call is refused until that's fixed"   # load_env refuses them for the same file
+
+
+def _post_unwritten(why, effect=None):
+    """The post for a run that ended before it could write the copy: every time, as a stop is, since nothing
+    records that it was posted. why is fixed text: the run's own message can quote a bad line, so it goes only to the
+    unit's journal; stops are ignored from here (the post is short), so that message is the one the run ends with.
+    effect: what it means for calls, when it isn't about the copy."""
+    for s in STOP_SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+    effect = effect or ("The earlier copy is still there" if os.path.lexists(CACHE_FILE) else
+            "No copy is left, so calls that need its keys are refused until a fetch works")
+    policy.post_or_spool(
+        f":warning: {gateway.GW}: the secrets fetch failed before it could write a new copy: {policy.slack_text(why)}. "
+        f"{effect}. The reason: `{gateway.hint('log_unit', unit=UNIT)}`")
 
 
 def _post_expired(prev, refs, errors):

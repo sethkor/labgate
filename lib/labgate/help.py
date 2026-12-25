@@ -34,7 +34,7 @@ EXIT = {"0": "done, HTTP status below 400",
         "255": "ssh itself failed, not the gateway"}
 OPTIONS = [{"name": "jq", "flag": "--jq", "type": "string", "description": "jq filter on the JSON before printing"},
            {"name": "max", "flag": "--max", "type": "integer", "minimum": 0, "default": gateway.DEFAULT_MAX,
-            "description": "truncate to N characters, 0 = no limit"},
+            "description": "truncate to N characters, 0 = no limit; stderr says when it cut"},
            {"name": "raw", "flag": "--raw", "type": "boolean", "default": False,
             "description": "no HTTP <status> line on stderr"}]
 # A writes: rule's {name}: one segment as labgate.writes.SEGMENT takes it, never . or .. (Writes refuses those first)

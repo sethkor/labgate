@@ -525,7 +525,8 @@ a new target's name (empty: no more):
 - **It shows what would change, and writes only if you answer `yes`.** Enter all the way through changes nothing.
 - **It changes only the lines whose answers changed.** Your comments, rules and other settings stay as they are. If it
   can't change a line safely, it names the line and stops, with nothing written.
-- **Your old file is kept** beside the new one, as `labgate.yaml.before-init-<date and time>`.
+- **Your old file is kept** beside the new one, as `labgate.yaml.before-init-<date and time>`. Nothing removes these
+  copies, so delete them once you're happy with the change.
 - For a new device, it ends with the `setkey` commands to run from your admin key.
 - To rename a device or take one out, edit the file. A new name means new key names, so save its keys again.
 

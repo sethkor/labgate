@@ -310,6 +310,9 @@ left = quiet + "plugins:\n  broken: {anything: 1}\n"
 rc, shown, err, g, now, kept = again(left, [*KEEP, ""], files={"lib/plugins/broken.py": "raise ValueError('x')\n"})
 check("init again: a left-out plugin's settings don't stop it, as they don't the gateway", rc == 0 and now == left,
       (rc, err))
+rc, shown, err, g, now, kept = again(quiet, [*KEEP[1:], ""], files={"instance": "gw8 108\n"})
+check("init again: a name the instance file sets isn't asked, and that's said", rc == 0 and now == quiet
+      and "name is gw8" in shown and "gateway name" not in err, (rc, shown, err))
 lists = {"targets": "hass\n", "setkey-keys": "HASS_TOKEN\n"}
 rc, shown, err, g, now, kept = again(quiet, ["", "", "", "https://a.example", "", "", "", "", "yes"], files=lists)
 check("init again: a new URL isn't a new device for the gateway's own lists", rc == 0
@@ -393,6 +396,21 @@ finally:
     os.replace = real
 check("init again: Ctrl-C while it's written: it finishes, and says where the old file is",
       rc == 0 and "gw7" in open(late).read() and "late.yaml.before-init-" in said.getvalue(), (rc, said.getvalue()))
+class Clock:   # one that stands still, in time's place
+    def strftime(self, fmt): return "20260101-000000"
+twice, clock = os.path.join(T, "twice.yaml"), setup.time
+open(twice, "w").write("notify: none\n")
+open(f"{twice}.before-init-20260101-000000", "w").write("older\n")
+setup.time = Clock()
+try:
+    setup._replace(twice, "notify: none\n", "targets: {}\n")
+    why = "no error"
+except setup.Stop as e:
+    why = str(e)
+finally:
+    setup.time = clock
+check("init again: a kept file by that name stops it, said, and both files stay", "run it again" in why
+      and open(twice).read() == "notify: none\n" and open(f"{twice}.before-init-20260101-000000").read() == "older\n", why)
 accent = os.path.join(T, "accent.yaml")
 p = subprocess.run([sys.executable, "-X", "utf8=0", "-c", "import sys; sys.path.insert(0, sys.argv[1]); from labgate "
                     "import setup; setup._write_new(sys.argv[2], '# \\u00e9\\n')", LIB, accent], capture_output=True,

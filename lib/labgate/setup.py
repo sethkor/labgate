@@ -247,7 +247,10 @@ def _replace(path, before, after):
             os.fchown(f.fileno(), st.st_uid, st.st_gid)
             os.fchmod(f.fileno(), stat.S_IMODE(st.st_mode))
             os.fsync(f.fileno())
-        os.link(path, kept, follow_symlinks=False)   # the old file itself, and never over one that's there
+        try:
+            os.link(path, kept, follow_symlinks=False)   # the old file itself, and never over one that's there
+        except FileExistsError:
+            raise Stop(f"{kept} is there already (another init this second?): run it again") from None
         try:
             if config.read(kept, st.st_uid) != before:
                 raise Stop(f"{path} was changed meanwhile")
@@ -359,7 +362,7 @@ def _change(out, ask, add):
         if now.caller_role != cfg.caller_role:
             print(f"The agent's line in authorized_keys must now run `labgate-ssh {now.caller_role}`: with "
                   f"{cfg.caller_role} its calls are refused")
-        if now.name != cfg.name and gateway.GW_VMID == "-":   # else the instance file names it
+        if now.name != cfg.name:
             print(f"The log and messages now say {now.name}, and `{gateway.PROG} allow suggest` sees only calls made "
                   "from now on. SSH aliases you've set up keep their names")
         _say_next(now, [t["name"] for t in new], out, slack=now.notify != cfg.notify,
@@ -450,8 +453,11 @@ def _changes(ask, cfg):
         if new != old:
             said.append(f"{'.'.join(keys)}: {old or 'not set'} -> {new}")
             out.append((keys, new if value is None else value))
-    name = cfg.name or gateway.GW   # unset: the name it goes by
-    setting(("gateway", "name"), name, _ask_name(ask, name))
+    if gateway.GW_VMID == "-":
+        name = cfg.name or gateway.GW   # unset: the name it goes by
+        setting(("gateway", "name"), name, _ask_name(ask, name))
+    else:   # labgate.yaml's isn't used
+        print(f"this gateway's name is {gateway.GW}: {gateway.INSTANCE_FILE} sets it, so it isn't asked here")
     setting(("gateway", "caller_role"), cfg.caller_role, _ask_role(ask, cfg.caller_role))
     notify = _ask_notify(ask, cfg.notifier)
     if notify == "slack":

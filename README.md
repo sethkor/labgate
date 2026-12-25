@@ -539,6 +539,28 @@ a new device's name, such as its type (just Enter: no more):
 - For a new device, it ends with the `setkey` commands to run from your admin key.
 - To rename a device or take one out, edit the file. A new name means new key names, so save its keys again.
 
+### Where your device keys are kept
+
+The device keys and passwords you give the guided installer, or save with `setkey`, are kept on the gateway, **in plain
+text**, in a file that only the gateway's own user and root can read. They can't be hashed as a website hashes your
+password, because labgate has to send the real one to the device.
+
+- **labgate doesn't give them to your agent.** The gateway adds the key to each call itself.
+- **They're sent to your devices only over HTTPS.** labgate refuses a device address that starts with `http://`.
+  It also checks the device's certificate, so nothing else can pose as the device and collect the key, unless you turn
+  that check off.
+- **The installer and `setkey` ask for a key at a hidden prompt,** so it isn't shown on your screen or saved in your
+  shell history.
+- **Who could read them:** anyone with root on the gateway or on the machine that hosts it, and anyone who can open a
+  backup of it. Protect those backups as you would the keys.
+- **So give each key the least access that does the job,** such as a read-only one where the device
+  offers it, and don't reuse a password from anywhere else. [Each device's guide](docs/devices.md) says what to choose.
+
+If you already use a secrets manager, labgate can [use the keys in it](docs/design.md#secrets-backends) instead. If the
+gateway fetches them itself, the file holds the token it signs in to the manager with, if it needs one, and the fetched
+keys are kept in the gateway's memory, also in plain text. If whatever deploys your gateway delivers them, they're in
+the file, as above. More: [the threat model](docs/threat-model.md#assets).
+
 ### Upgrading and checking a release
 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however

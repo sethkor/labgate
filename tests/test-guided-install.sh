@@ -33,6 +33,10 @@ sha=$(sha256sum "$T/labgate-$ver.tar.gz" | cut -d' ' -f1)
 mkdir -p "$T/old/labgate-v0.1.0"; cp -a "$T/pkg/labgate-$ver/." "$T/old/labgate-v0.1.0"
 sed -i 's/^def store(/def _not_store(/' "$T/old/labgate-v0.1.0/lib/labgate/keys.py"
 tar -czf "$T/labgate-v0.1.0.tar.gz" -C "$T/old" labgate-v0.1.0
+# And one with the installer, from before labgate had frigate
+mkdir -p "$T/old/labgate-v0.2.0"; cp -a "$T/pkg/labgate-$ver/." "$T/old/labgate-v0.2.0"
+rm "$T/old/labgate-v0.2.0/lib/labgate/targets/frigate.py"
+tar -czf "$T/labgate-v0.2.0.tar.gz" -C "$T/old" labgate-v0.2.0
 
 ssh-keygen -q -t ed25519 -N "" -C agent -f "$T/agent" </dev/null
 ssh-keygen -q -t ed25519 -N "" -C admin -f "$T/admin" </dev/null
@@ -261,6 +265,8 @@ refused "wider than a /8" "a too-wide network (install.sh's own check)" "${base[
 refused "isn't an IP address" "an address out of range" "${base[@]}" "${good[@]}" --agent-address 192.0.2.300
 refused "a release from before this installer" "a release too old for it" --non-interactive \
   --tarball "$T/labgate-v0.1.0.tar.gz" --agent-address 192.0.2.10 "${good[@]}"
+refused "labgate-v0.2.0.tar.gz is a release from before labgate had frigate" "a release from before the device's type" \
+  --non-interactive --tarball "$T/labgate-v0.2.0.tar.gz" "${frig[@]}"
 refused "its sha256 is [0-9a-f]{64}, not 0{64}" "a wrong sha256" --non-interactive --tarball "$T/labgate-$ver.tar.gz" \
   --sha256 "$(printf '0%.0s' {1..64})" --agent-address 192.0.2.10 "${good[@]}"
 refused "must be 64 lower-case hex" "a malformed sha256" --non-interactive --version "$ver" --sha256 xyz \
@@ -318,6 +324,16 @@ bash "$inst" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --dry-run > "$
 rc=$?
 expect "dry run: exit 0, create-lxc.sh's commands shown, no container touched" \
   "[[ $rc == 0 ]] && grep -q '^+ pct create 123 ' '$T/out' && ! grep -qE '^pct (create|exec|push)' '$STUB_LOG'" "$T/out"
+
+fresh
+bash "$inst" "${base[@]}" "${frig[@]}" --dry-run > "$T/out" 2>&1
+expect "dry run, frigate: the summary and the would-store line name the user name's key too" \
+  "grep -q 'password as FRIGATE_PASSWORD and its user name as FRIGATE_USERNAME\$' '$T/out' && grep -q 'would store FRIGATE_PASSWORD and FRIGATE_USERNAME as setkey does' '$T/out'" "$T/out"
+# Every type the installer offers is a target's file under that name (its check of the release relies on it)
+read -ra types <<<"$(sed -n 's/^TYPES=(\(.*\))$/\1/p' "$inst")"
+missing=""
+for t in "${types[@]}"; do [[ -f $repo/lib/labgate/targets/${t//-/_}.py ]] || missing+=" $t"; done
+expect "every device type has its target file:${missing:- none missing}" "[[ ${#types[@]} -gt 0 && -z '$missing' ]]"
 
 # --- Interactive: the questions on a terminal, a bad answer asked again, each answer read ---------------------------
 fresh

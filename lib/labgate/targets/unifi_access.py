@@ -63,8 +63,9 @@ def feed_problem(msg):
     return f"besides {', '.join(listen.OPTIONS)} it takes nothing" if msg else None
 
 
-LISTEN = {"description": "Access's notifications (doorbell calls, remote unlocks) for a while: up to seconds (default "
-                         "30) or events, whichever is first",
+LISTEN = {"description": "Access's notifications (device changes, remote unlocks) for a while: up to seconds (default "
+                         "30) or events, whichever is first. Doorbell calls may not be among them: Access doesn't "
+                         "always send them",
           "message": "seconds, events and match, or {}"}
 
 TYPE = "unifi-access"

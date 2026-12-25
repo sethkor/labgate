@@ -1,8 +1,8 @@
 # /etc/labgate/labgate.yaml: the gateway's settings. install.sh installs this example the first time (--config FILE
 # installs yours instead, and later runs keep what's there). It must be a regular file owned by root, not writable
 # by group or other. It's read at every call: an unknown key, a bad value, a key set twice, an anchor, alias or tag
-# makes every call fail closed, naming this file and the line. Edit a copy and put it in place as root;
-# `labgate-api init` (on the gateway, as an admin) writes a new one from questions.
+# makes every call fail closed, naming this file and the line. Edit a copy and put it in place as root, or
+# run `labgate-api init` as root on the gateway: it asks for the main settings and your devices, and changes only those.
 #
 # Nothing secret goes here: device keys and secret sources' tokens are in the secrets file (setkey), references to
 # a secrets manager in the secret-refs file beside this one, and each Slack webhook URL in a file of its own

@@ -845,7 +845,7 @@ main() {
   install_sshd
   install_units
   reload_services
-  say "done. Next: edit $INSTALL_DIR/labgate.yaml (its targets: and their url:), then from your admin key: ssh -t $USER_NAME@<this host> setkey UNIFI_NETWORK_API_KEY (docs/admin-keys.md)"
+  say "done. Next: run labgate-api init here as root, or edit $INSTALL_DIR/labgate.yaml (its targets: and their url:), then from your admin key: ssh -t $USER_NAME@<this host> setkey UNIFI_NETWORK_API_KEY (docs/admin-keys.md)"
 }
 
 # Run when executed (BASH_SOURCE[0] is $0) or fed on stdin (bash -s, bash < install.sh: BASH_SOURCE[0] unset or

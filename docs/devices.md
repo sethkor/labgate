@@ -24,8 +24,9 @@ differs.
 
 1. Make a key on the device for labgate alone, with as little power as the device allows. A *key* or *token* is a
    long password for programs. A key of its own can be revoked without touching anything else.
-2. Add the device to `/etc/labgate/labgate.yaml` on the gateway, as root. Each entry under `targets:` is a *target*:
-   one device the agent may call. The file is read at every call, so there's nothing to restart.
+2. Add the device on the gateway, as root: run `labgate-api init --add`, which asks for its name, type and URL, or
+   edit `/etc/labgate/labgate.yaml` yourself. Each entry under `targets:` there is a *target*: one device the agent may
+   call. The file is read at every call, so there's nothing to restart.
 3. Save the key on the gateway with `setkey`, from your [admin key](admin-keys.md). It asks for the value without
    showing it.
 4. Run `check`, then make a first read.

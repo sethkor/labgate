@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # labgate's gateway-only admin commands, through
 # hl installed on its own (tests/stubhttp.py's Gateway): `init` asks on a terminal (a pty here), writes a
-# labgate.yaml that loads, read-only (0444), never over a file or a link that's there, nothing without a terminal or
-# a usable answer; `allow suggest` on a fixture journal prints a writes: block that loads back and allows exactly the
+# labgate.yaml that loads, read-only (0444), never through a link, nothing without a terminal or a usable answer; run
+# again it changes only the lines whose answers changed, once told yes, and keeps the old file (tests/test_edit.py has
+# the layouts); `allow suggest` on a fixture journal prints a writes: block that loads back and allows exactly the
 # writes the journal saw sent, or a preset that covers them and says what it allows (installed on a gateway,
 # against a stub device: those go, others are refused; udm
 # backup as the call it sends; a ws type and a literal {x} never a rule); both refused (setup-not-local) from every
@@ -137,11 +138,9 @@ p = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, 
                    capture_output=True, text=True, env={"PATH": os.environ.get("PATH", ""), "HOME": ig.home})
 check("init: the gateway loads it as its labgate.yaml (no CONFIG_ERROR; caller role the default)",
       p.stdout.strip() == "None agent", (p.stdout, p.stderr))
-before = open(ig.config).read()
-rc, shown, err = init_pty(ig, ["gw3"])
-check("init: never over a file that's there",
-      rc == 1 and "is there already" in err and open(ig.config).read() == before,
-      (rc, err))
+check("init: says what's next, the setkey commands with their key names, then check",
+      "ssh -t gw2-admin setkey PVE_TOKEN_ID" in shown and "setkey PVE_TOKEN_SECRET" in shown
+      and "setkey UNIFI_NETWORK_API_KEY" in shown and "ssh gw2 check" in shown, shown)
 other = os.path.join(T, "other.yaml")
 rc, out, err, audit = ig.run("init", "--out", other, env=LOCAL)
 check("init without a terminal refused, nothing written", rc == 1 and "terminal" in err and not os.path.exists(other),
@@ -177,6 +176,143 @@ for what, dest in (("a symlink", os.path.join(T, "real.yaml")), ("a dangling sym
     check(f"init: --out at {what} refused, nothing written through it",
           rc == 1 and "is there already" in err and os.path.islink(link)
           and (open(dest).read() == "x\n" if what == "a symlink" else not os.path.exists(dest)), (rc, err))
+
+# --- init again: a file that's there -------------------------------------------------------------------------------
+MINE = """# my gateway
+gateway:
+  name: gw   # short
+  max_listeners: 1
+
+NOTIFY
+secret_sources:
+  vault: {command: [/usr/bin/vault, '{ref}'], token: VAULT_TOKEN}
+
+targets:
+  pve:   # the cluster
+    type: proxmox-ve
+    url: ['URL']
+    writes:
+      # only snapshots
+      rules:
+        - "DELETE /nodes/{node}/qemu/{vmid}/snapshot/{name}"   # old ones
+        - {method: POST, path: "/nodes/{node}/qemu/{vmid}/status/start", roles: [agent]}
+  hass:
+    type: home-assistant
+    url: 'URL'   # by name
+    writes: [lights]
+    downloads: none
+  # the end
+""".replace("URL", URL)
+NONE = "notify: none   # quiet\n"
+SLACK = "notify:\n  slack:\n    webhook_file: /etc/gw/hook   # alerts\n    alerts_label: '#a'\n"
+quiet, slack = MINE.replace("NOTIFY\n", NONE), MINE.replace("NOTIFY\n", SLACK)
+KEEP = [""] * 7   # its name, role and notifier; pve's URL and writes; hass's
+
+def again(text, answers, *args, mode=0o644, plugins=False):
+    """init on a gateway whose labgate.yaml is text: (rc, shown, err, the gateway, the text now, the files kept)."""
+    g = gateway("", plugins=plugins)
+    open(g.config, "w").write(text)
+    os.chmod(g.config, mode)
+    rc, shown, err = init_pty(g, answers, *args)
+    files = os.listdir(g.dir)
+    if any(".yaml.init-" in f for f in files):
+        check("init again: no temporary file left", False, files)
+    return rc, shown, err, g, open(g.config).read(), [f for f in files if ".before-init-" in f]
+
+def loads(g):
+    return config.load(g.config, os.getuid(), later=True)
+
+rc, shown, err, g, now, kept = again(quiet, [*KEEP, ""])
+check("init again: Enter throughout leaves the file as it was, byte for byte, and keeps no copy",
+      rc == 0 and now == quiet and not kept and "nothing to change" in shown, (rc, shown, err))
+check("init again: the settings now are the defaults, a target's rules kept by default",
+      "[gw]" in err and f"[{URL}]" in err and "keep: your 2 rules" in err and "keep: your 1 preset" in err
+      and err.count("[keep]") == 2, err)
+rc, shown, err, g, now, kept = again(slack, [*KEEP, "", ""])
+check("init again: the same with Slack, whose webhook file is asked about too",
+      rc == 0 and now == slack and not kept and "[/etc/gw/hook]" in err, (rc, shown, err))
+
+NAS = ["nas", "proxmox-backup", "https://nas.example:8007", ""]
+want = '  nas:\n    type: "proxmox-backup"\n    url: "https://nas.example:8007"\n'
+for what, text, keep in (("none", quiet, KEEP), ("slack", slack, [*KEEP, ""])):
+    rc, shown, err, g, now, kept = again(text, [*keep, *NAS, "", "yes"], mode=0o444)
+    added = now[now.index(want):now.index("  # the end")] if want in now else "?"
+    check(f"init again: a new target, notifier {what}: only its lines added, comments and rules as they were",
+          rc == 0 and now.replace(added, "") == text, (rc, now, err))
+    check(f"init again: a new target, notifier {what}: it loads", list(loads(g).targets) == ["pve", "hass", "nas"])
+    check(f"init again: notifier {what}: the old file is kept and said, and the mode is the same", len(kept) == 1
+          and open(os.path.join(g.dir, kept[0])).read() == text and stat.S_IMODE(os.stat(g.config).st_mode) == 0o444
+          and kept[0] in shown, (kept, shown))
+    check(f"init again: notifier {what}: what's next is the new target's keys only",
+          "setkey NAS_TOKEN_ID" in shown and "setkey NAS_TOKEN_SECRET" in shown and "setkey PVE" not in shown, shown)
+rc, shown, err, g, now, kept = again(quiet, [*NAS, "", "yes"], "--add")
+check("init --add: only the new target is asked about", rc == 0 and want in now and "gateway name" not in err,
+      (rc, now, err))
+
+rc, shown, err, g, now, kept = again(
+    quiet, ["gw9", "", "", "https://a.example, https://b.example", "", "", "absent", "", "yes"])
+check("init again: only the lines whose answers changed", rc == 0 and now == quiet.replace(
+    "name: gw ", "name: gw9 ").replace(f"['{URL}']", '["https://a.example", "https://b.example"]').replace(
+    "    writes: [lights]\n", ""), (rc, now, err))
+check("init again: what would be dropped is said, and the change shown first",
+      "this takes out hass's 1 preset" in shown and "-    writes: [lights]" in shown and "+  name: gw9" in shown, shown)
+rc, shown, err, g, now, kept = again(quiet, ["", "", "", "", "open", "", "", "", "yes"])
+check("init again: open says how many rules it drops, and drops only those",
+      rc == 0 and "this takes out pve's 2 rules" in shown and loads(g).targets["pve"].writes == "open"
+      and len(loads(g).targets["hass"].writes.presets) == 1, (rc, shown, now, err))
+rc, shown, err, g, now, kept = again(quiet, ["", "", "slack", "/etc/gw/hook", "", "", "", "", "", "yes"])
+check("init again: none to slack", rc == 0 and now == quiet.replace(
+    NONE, 'notify:   # quiet\n  slack:\n    webhook_file: "/etc/gw/hook"\n'), (rc, now, err))
+rc, shown, err, g, now, kept = again(slack, ["", "", "none", "", "", "", "", "", "yes"])
+check("init again: slack to none", rc == 0 and "takes out everything under notify.slack" in shown
+      and now == slack.replace(SLACK, "notify: none\n"), (rc, now, err))
+
+for what, answers in (("not told yes", [*KEEP, *NAS, "", ""]), ("told no", [*KEEP, *NAS, "", "no"]),
+                      ("the input ends part-way", ["gw9", "", "\x04"]),
+                      ("the input ends at the last question", [*KEEP, *NAS, "", "\x04"])):
+    rc, shown, err, g, now, kept = again(quiet, answers)
+    check(f"init again: {what}: nothing changed, nothing kept",
+          rc == 1 and "nothing written" in err and now == quiet and not kept, (rc, shown, err))
+rc, shown, err, g, now, kept = again(quiet, ["", "bot", *KEEP[2:]])
+check("init again: answers that wouldn't load aren't written (a rule names the old role)",
+      rc == 1 and "don't load" in err and "role agent" in err and now == quiet and not kept, (rc, err))
+rc, shown, err, g, now, kept = again(quiet, ["", "vm", *KEEP[1:], ""], plugins=True)
+check("init again: a plugin's role isn't the agent's",
+      rc == 0 and "another role's name" in err and now == quiet, (rc, err))
+rc, shown, err, g, now, kept = again(quiet.replace("roles: [agent]", "note: x"), ["", "bot", *KEEP[2:], "", "yes"])
+check("init again: another role for the agent: its key's line is said",
+      rc == 0 and "labgate-ssh bot" in shown and loads(g).caller_role == "bot", (rc, shown, err))
+bad = quiet.replace("max_listeners", "max_listenrs")
+rc, shown, err, g, now, kept = again(bad, [])
+check("init again: a file that doesn't load is said, with its line, and left", rc == 1 and "labgate.yaml:4" in err
+      and "by hand" in err and now == bad, (rc, err))
+flat = quiet.replace(f"  hass:\n    type: home-assistant\n    url: '{URL}'   # by name\n    writes: [lights]\n"
+                     "    downloads: none\n", f"  hass: {{type: home-assistant, url: '{URL}', writes: [lights]}}\n")
+rc, shown, err, g, now, kept = again(flat, ["", "", "", "", "", "", "absent"])
+check("init again: a line it can't change safely is named, and it stops",
+      rc == 1 and f"line {flat[:flat.index('  hass:')].count(chr(10)) + 1}: targets.hass.writes" in err
+      and now == flat and not kept, (rc, err))
+rc, shown, err = init_pty(ig, [], "--add", "--out", os.path.join(T, "none.yaml"))
+check("init --add without a file: refused", rc == 1 and "without --add" in err, (rc, err))
+g = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}']}}\n")
+before = open(g.config).read()
+rc, out, err, audit = g.run("init", env=LOCAL)
+check("init again without a terminal: refused", rc == 1 and "terminal" in err and open(g.config).read() == before, err)
+
+from labgate import setup
+race = os.path.join(T, "race.yaml")
+open(race, "w").write("notify: none\n")
+def ctrl_c(prompt):
+    raise KeyboardInterrupt
+rc = setup.init(["--out", race], ask=ctrl_c)
+check("init again: Ctrl-C changes nothing", rc == 1 and open(race).read() == "notify: none\n", rc)
+try:
+    setup._replace(race, "notify: other\n", "targets: {}\n")
+    why = "replaced"
+except setup.Stop as e:
+    why = str(e)
+check("init again: a file changed meanwhile isn't replaced", "meanwhile" in why and open(race).read() == "notify: none\n"
+      and [f for f in os.listdir(T) if f.startswith("race")] == ["race.yaml"], (why, os.listdir(T)))
 
 # --- allow suggest -------------------------------------------------------------------------------------------------
 def line(i, role, target, method, path, status, reason=""):

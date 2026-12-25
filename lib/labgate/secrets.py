@@ -376,10 +376,15 @@ CLOCK_SLACK_S = 3600   # a fetch time this far ahead of the clock is refused (a 
 KEY_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 
 
+def _legacy_left():
+    """True while a file with the refs file's old name is there and isn't the refs file itself (gateway.refs_file)."""
+    return REFS_FILE != LEGACY_KEYS_FILE and os.path.lexists(LEGACY_KEYS_FILE)
+
+
 def _refuse_legacy():
     """Every call refused while the refs file's old name exists: its op:// lines are no longer read, and serving its
     keys from secrets.env instead would be a silent change."""
-    if REFS_FILE != LEGACY_KEYS_FILE and os.path.lexists(LEGACY_KEYS_FILE):   # named so on purpose: its lines are checked
+    if _legacy_left():
         policy.refuse("secret-unavailable",
                       f"{gateway.PROG}: {LEGACY_KEYS_FILE} exists: that's the secret-refs file's old name, and its "
                       f"lines are no longer read. Every call refused until an admin moves them to {REFS_FILE} as "
@@ -659,7 +664,8 @@ def fetch_secrets():
     except Stopped:   # nothing read or changed yet
         raise
     except BaseException:
-        _post_unwritten("the secret-refs file can't be used, or one with its old name (hl-keys) is still there", FIX)
+        _post_unwritten("a file with the secret-refs file's old name (hl-keys) is still there" if _legacy_left() else
+                        "the secret-refs file can't be used", FIX)
         raise
     if not refs:
         with contextlib.suppress(FileNotFoundError):

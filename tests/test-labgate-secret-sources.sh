@@ -260,6 +260,8 @@ for args in (("pve", "GET", "/version"), ("check",)):
 rc, out, log = fetch()
 check("hl-keys present: the fetch refuses too, no source run, any copy removed", rc not in (0, 1) and "hl-keys exists" in out
       and srclog() == [] and not os.path.exists(secrets.CACHE_FILE), out)
+check("hl-keys present: the fetch's post says so, not that the refs file is at fault", len(posts) == 1
+      and "old name (hl-keys) is still there" in posts[0] and "can't be used" not in posts[0], posts)
 os.unlink(secrets.LEGACY_KEYS_FILE)
 rc, out, log = run("pve", "GET", "/version")
 check("hl-keys removed: calls work again", rc == 0, out)
@@ -934,6 +936,11 @@ os.rename(name, secrets.LEGACY_KEYS_FILE)
 secrets.REFS_FILE = secrets.LEGACY_KEYS_FILE
 rc, out, log = hass()
 check("refs_file: hl-keys: the calls read it, not refused as the old file", rc == 0 and auth() == "Bearer s3cret-gh", (rc, out))
+write(secrets.REFS_FILE, "LEAKME\n", 0o644)
+rc, out, log = fetch()
+check("refs_file: hl-keys: a failed fetch's post doesn't call it an old name", rc not in (0, 1)
+      and unwritten("secret-refs file can't be used") and "old name" not in posts[0], (out, posts))
+refs({"HASS_TOKEN": GH, "PBS_TOKEN_SECRET": MAIL})
 os.rename(secrets.LEGACY_KEYS_FILE, name)
 secrets.REFS_FILE = name
 

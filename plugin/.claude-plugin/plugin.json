@@ -6,6 +6,9 @@
   "author": {"name": "labgate contributors"},
   "license": "Apache-2.0",
   "keywords": ["homelab", "proxmox", "home-assistant", "unifi", "ssh", "mcp"],
+  "documentationUrl": "https://github.com/sethkor/labgate/blob/main/mcp/README.md",
+  "supportUrl": "https://github.com/sethkor/labgate/discussions",
+  "privacyPolicyUrl": "https://github.com/sethkor/labgate/blob/main/PRIVACY.md",
   "mcpServers": {
     "labgate": {
       "command": "python3",

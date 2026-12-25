@@ -558,8 +558,8 @@ password, because labgate has to send the real one to the device.
 
 If you already use a secrets manager, labgate can [use the keys in it](docs/design.md#secrets-backends) instead. If the
 gateway fetches them itself, the file holds the token it signs in to the manager with, if it needs one, and the fetched
-keys are kept in the gateway's memory, also in plain text. If whatever deploys your gateway delivers them, they're in
-the file, as above. More: [the threat model](docs/threat-model.md#assets).
+keys are kept in a second file, in the gateway's memory (`/run/labgate/secrets`), also in plain text. If whatever
+deploys your gateway delivers them, they're in the first file, as above. More: [the threat model](docs/threat-model.md#assets).
 
 ### Upgrading and checking a release
 

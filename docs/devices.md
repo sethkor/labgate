@@ -1,18 +1,18 @@
 # Setting up each device
 
-How to connect UniFi Protect, UniFi Access, Home Assistant, Proxmox VE and Proxmox Backup Server to a labgate gateway
-that's already [installed](../README.md#install). UniFi Network is covered in README's [Try it in 10
-minutes](../README.md#try-it-in-10-minutes-docker-try-only).
+How to connect UniFi Network, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE and Proxmox Backup Server to a
+labgate gateway that's already [installed](../README.md#install).
 
 - [Before you start](#before-you-start)
 - [Give each key an end date](#give-each-key-an-end-date)
+- [UniFi Network](#unifi-network)
 - [UniFi Protect](#unifi-protect)
 - [UniFi Access](#unifi-access)
 - [Home Assistant](#home-assistant)
 - [Proxmox VE](#proxmox-ve)
 - [Proxmox Backup Server](#proxmox-backup-server)
 
-All five are in daily use on the maintainer's own gateway, which labgate grew out of: see [In daily
+All six are in daily use on the maintainer's own gateway, which labgate grew out of: see [In daily
 use](../README.md#in-daily-use). labgate's automated tests use stubs (small stand-ins for the devices), not real ones:
 see [Tested with](../README.md#tested-with). The steps on the devices were checked against the documentation
 linked in each section in December 2026. Menu names may move between versions, so follow the vendor's page if a label
@@ -48,12 +48,14 @@ fails before the key is sent. Many devices arrive with a certificate that can't 
 better one: [names and certificates](names-and-certificates.md) explains how. UniFi Access is the exception: its
 certificate is *pinned*, meaning labgate accepts one exact certificate that you name.
 
-For an emergency only, `setkey <NAME>_TLS_INSECURE` with the value `1` turns the check off for UniFi Protect, Proxmox
-VE or Proxmox Backup Server. Traffic is still encrypted, but the gateway can no longer tell your device from an
-impostor that wants its key. `check` warns until you remove it with `delkey`.
+For an emergency only, `setkey <NAME>_TLS_INSECURE` with the value `1` turns the check off for UniFi Network, UniFi
+Protect, Proxmox VE or Proxmox Backup Server. Traffic is still encrypted, but the gateway can no longer tell your device
+from an impostor that wants its key. `check` warns until you remove it with `delkey`.
 
 **Pictures and files.** Just ask your agent: it can fetch any file the device's key can read, with nothing to set. By
 hand, add `--binary` to the call. To allow only some files, or none (`downloads: none`), see each device's last step.
+The exception is UniFi Network's [backup file](#8-the-consoles-backup-file), which holds the console's secrets: fetching
+it counts as a write, so it's refused unless `writes:` allows it.
 
 **Writes and Slack.** A *read* only looks; a *write* changes something. A target with no `writes:` line is read-only
 for the agent. `writes:` can list the exact calls to allow, or say `open` to allow any ([how rules
@@ -93,6 +95,112 @@ week earlier. Then:
 
 - On Proxmox VE and Proxmox Backup Server, move the date. (A new token there would need its role given again.)
 - On the others, make a new key and save it with `setkey`, which replaces the old one.
+
+## UniFi Network
+
+### 1. Make an API key
+
+1. Sign in to the console that runs UniFi Network, such as a Dream Machine or Cloud Gateway, at its local address.
+2. Open **Integrations**. Where it is depends on the version: if it isn't in Network, look in the console's own
+   settings, under **Control Plane**.
+3. Select **Create New API Key** and give it a name, such as `labgate`.
+4. Copy the key now: it's shown only once.
+
+From Ubiquiti's [Network API reference](https://developer.ui.com/network/) ("Obtaining an API Key", read for version
+11.1.65). That page names Integrations but not where it is: **Control Plane** is from users' reports.
+
+- **Make the key on the console**, not at `unifi.ui.com`. That site makes keys for Ubiquiti's cloud service, and labgate
+  calls your console directly.
+- **Make one for labgate alone**, so you can delete it without breaking anything else.
+- **A personal key belongs to the UniFi account that made it**, and stops working if that account is deleted.
+
+**Don't count on this key being limited to reads.** Ubiquiti's reference describes no read-only key and no way to choose
+what a key may do, and the API can change your network. Treat it as a key that can write: labgate's `writes:` is what
+keeps the agent read-only. The reference also doesn't say which administrators can make a key, or whether a key can do
+less when its maker can. Users describe [a way to get a read-only
+key](https://community.ui.com/questions/Workaround-getting-a-read-only-UniFi-Network-API-key-tested-writes-return-403/edaeb299-ed87-4f7c-afa7-f68b714c0a47)
+on Ubiquiti's forum. We haven't tried it, and an update could change how it works.
+
+### 2. Add the target
+
+```yaml
+targets:
+  unifi-network:
+    url: https://unifi.home.arpa
+```
+
+`url` is your console's address. UniFi can split a network into *sites*, and most homes have one, called `default`. For
+another, add a `site:` line with the `internalReference` that the first read below shows. labgate uses it for backups.
+
+### 3. Save the key and check it
+
+```sh
+ssh -t gw-admin setkey UNIFI_NETWORK_API_KEY
+ssh gw check
+```
+
+`check` should print `unifi-network ok`.
+
+### 4. First reads
+
+```sh
+ssh gw "unifi-network GET /proxy/network/integration/v1/sites --jq '.data[]|{id,name,internalReference}'"
+ssh gw "unifi-network GET /proxy/network/integration/v1/sites/<id>/devices --jq '.data[]|{name,state}'"
+ssh gw "unifi-network GET /proxy/network/integration/v1/sites/<id>/clients?limit=200 --jq '.data[]|{name,ipAddress}'"
+ssh gw unifi-network backups
+```
+
+The first lists your sites. Put its `id` in place of `<id>` in the next two: the second lists your UniFi equipment, and
+the third what's connected to it. These lists come 25 at a time unless you ask for more with `limit`, and `totalCount` in
+the answer says how many there are. The last lists the console's backups, newest first, without opening them.
+
+### 5. Certificate
+
+The console's certificate must verify: signed by an authority the gateway trusts, for the name in `url:`. There is no
+pin for UniFi Network. See [names and certificates](names-and-certificates.md).
+
+### 6. Writes
+
+None by default. The quickest start is a ready-made set: `writes: [restart-devices]` lets the agent restart any UniFi
+device, the router included, and change nothing else. The README has narrower rules: [restart one access
+point](../README.md#example-restart-one-access-point), and [draft a firewall rule that you switch
+on](../README.md#example-draft-a-firewall-rule-that-you-switch-on).
+
+This lets the agent take a backup with `ssh gw unifi-network backup`, and nothing else. It's useful before you change
+something:
+
+```yaml
+  unifi-network:
+    url: https://unifi.home.arpa
+    writes:
+      rules:
+        - method: POST
+          path: /proxy/network/api/s/{site}/cmd/backup
+          body: [cmd]
+          values: {cmd: backup}
+```
+
+The backup stays on the console. Each new one replaces the last one you asked for, until UniFi Network is updated. The
+automatic ones aren't touched.
+
+Be careful with `open` here: the agent could then change your firewall or Wi-Fi, cut you off from the console, or fetch
+its [backup file](#8-the-consoles-backup-file). Allowed and refused writes are posted to Slack [as
+above](#before-you-start).
+
+labgate can draft rules from what your agent did ([example](../README.md#example-draft-the-rules-from-what-your-agent-did)).
+
+### 7. Text other people can influence
+
+**Any device that joins your network can choose the name it gives itself**, a visitor's phone on your guest Wi-Fi
+included, and that name appears in the list of clients and in the logs. The names of neighbours' Wi-Fi networks, if you
+read those, are chosen by strangers too. Treat all of it as data, never as instructions ([threat
+model](threat-model.md#prompt-injection)).
+
+### 8. The console's backup file
+
+**A backup file holds the console's secrets**, so labgate counts fetching one as a write. With no `writes:` line it's
+refused, and so it is with the rules above. `writes: open` allows it, unless you add `downloads: none`. To allow it on
+purpose, see [design](design.md#downloads-which-files-may-be-returned).
 
 ## UniFi Protect
 
@@ -223,6 +331,8 @@ can already get them, and anything that can reach the console at such an address
 don't set up streams for that camera.
 
 ## UniFi Access
+
+labgate calls Access on the UniFi OS console that runs it, whichever model that is. Only a UniFi NVR has been tried.
 
 ### 1. Make a view-only API token
 
@@ -482,7 +592,7 @@ targets:
 
 Use the port your Home Assistant listens on. From version 2026.8, Home Assistant Operating System's default is 80
 rather than 8123 ([HTTP settings](https://www.home-assistant.io/integrations/http/)). Without a port in `url:`,
-labgate uses 443. The address must start with `https://`: see [the certificate](#5-certificate-2).
+labgate uses 443. The address must start with `https://`: see [the certificate](#5-certificate-3).
 
 ### 3. Save the token and check it
 

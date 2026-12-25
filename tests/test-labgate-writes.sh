@@ -541,6 +541,8 @@ for typ, yes, no in (
         ("unifi-network", ("POST", AP, {"action": "RESTART"}), ("POST", AP, {"action": "OTHER"})),
         ("unifi-network", ("POST", V1 + "firewall/policies", {"name": "x", "enabled": False}),
          ("POST", V1 + "firewall/policies", {"name": "x", "enabled": True})),
+        ("unifi-network", ("POST", "/proxy/network/api/s/default/cmd/backup", {"cmd": "backup"}),
+         ("POST", "/proxy/network/api/s/default/cmd/backup", {"cmd": "delete-backup"})),
         ("home-assistant", ("POST", "/services/light/turn_on", {"entity_id": "light.porch"}),
          ("POST", "/services/light/turn_on", {"entity_id": "light.hall"})),
         ("home-assistant", ("POST", "/webhook/porch-light", None), ("POST", "/webhook/other", None)),

@@ -217,8 +217,10 @@ What the JSON object can have:
   listening off**, for your admin key too.
 - **The log** has a line for each when it starts, and one when it ends, with `events=` and `seconds=`, never an event's
   content.
-- The feeds of UniFi Protect and UniFi Access are built from Ubiquiti's API references and haven't been tried on a real
-  console yet.
+- **UniFi Access may leave out doorbell calls**, which its reference says it sends ([what we
+  saw](devices.md#4-first-reads-2)).
+- UniFi Protect's `events` feed and UniFi Access's have been tried on a real console. Protect's `devices` and `updates`
+  are built from Ubiquiti's API reference and haven't been yet.
 
 ### `writes:`, the write allowlist
 

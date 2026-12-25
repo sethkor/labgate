@@ -424,12 +424,17 @@ echo '{"topic":"door_openings","since":1767225600,"until":1769817600,"timezone":
 `since` and `until` are times in seconds since 1970 (`date +%s` prints the time now), at most a month apart. `--max 0`
 stops labgate cutting a long answer short. (Section 9.3 of Ubiquiti's reference.)
 
-The agent can also wait for Access's notifications, such as a doorbell call
+The agent can also wait for Access's notifications, such as a change to one of its devices
 ([listening](design.md#listen-a-devices-events-for-a-while)). The token needs `view:device`:
 
 ```sh
 ssh gw "unifi-access listen '{\"seconds\": 60}'"
 ```
+
+**Don't rely on it for doorbell calls.** Ubiquiti's reference says a call arrives as `access.remote_view`, but Access
+doesn't always send it: in our test on Access 4.3.33 the phone rang and no such event came. Others [have seen the
+same](https://github.com/huelsevoort/access-intercom-homeassistant/issues/9). The system log (the third read above, with
+`"topic":"all"`) does have a call nobody answered, but in that test only once it had stopped ringing.
 
 ### 5. Certificate
 

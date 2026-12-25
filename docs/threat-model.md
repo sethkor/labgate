@@ -2,7 +2,7 @@
 
 labgate lets an AI agent (or any automation) work with home-lab devices without the agent's machine holding any
 device credential. The first component, an **API gateway** (`labgate-api`), is for UniFi Network, UniFi Protect
-and UniFi Access consoles, Home Assistant, Proxmox VE and Proxmox Backup Server. A second gateway, an **ops gateway**,
+and UniFi Access consoles, Home Assistant, Proxmox VE, Proxmox Backup Server and Frigate. A second gateway, an **ops gateway**,
 for host operations on Proxmox nodes, is planned. This page covers it only where it shapes the design. Short-lived
 root on the nodes, the riskiest part of host operations, is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass).
 
@@ -96,7 +96,8 @@ flowchart LR
   refused; nothing skips the check (no trust on first use, no override). The pin is only as good as the path you read
   it over, so read it on a LAN you trust. Whether every Access install ships the same certificate isn't known: if a
   vendor certificate were shared across installs, the pin would prove only "an Access server", not yours, which is
-  one reason to keep the Access token view-only unless you use `writes:`. A redirect to another
+  one reason to keep the Access token view-only unless you use `writes:`. A Frigate target can be pinned the same way;
+  without a pin its certificate is checked by chain and name. A redirect to another
   host or to plain HTTP is followed without the credential headers. Device URLs come from `labgate.yaml` only (a
   reviewed change): a `*_URL` in the secrets file is ignored, and `setkey`/`delkey` refuse the name.
 - **B3, device output back to the agent:** responses pass through unchanged, apart from `--jq` filtering and a size
@@ -269,7 +270,7 @@ credentials. The second is up to the agent platform, not the gateway.
 - **The checks bind the SSH path only.** A shell inside the gateway (from its host's console) can run the CLI without
   them. Only the administrator should have one.
 - **A per-device TLS override exists** (`<NAME>_TLS_INSECURE=1`, set by the admin with `setkey`; Home Assistant has
-  none, and it never skips UniFi Access's pin). While it's on, that device's traffic is encrypted but not
+  none, and it never skips a pin, UniFi Access's or Frigate's). While it's on, that device's traffic is encrypted but not
   authenticated. Each run that uses it warns the caller on stderr, `check` prints a warning, and the daily
   certificate check keeps reporting the certificate.
 - **`--jq` runs jq on the gateway, as the gateway user, sandboxed.** A filter naming `import`, `include`,
@@ -338,6 +339,15 @@ credentials. The second is up to the agent platform, not the gateway.
   single door, so the rule is the only thing that keeps the agent to the one you chose, and a stolen token isn't held
   to it. The admin key isn't either. Name one door, never `open`, and see [what to think about
   first](devices.md#6-writes-unlocking-a-door).
+- **For Frigate, the gateway holds a password.** Frigate has no API keys. Whoever stole the password could sign in to Frigate's own
+  pages with it, so give labgate a user of its own with the viewer role. The gateway signs in for each call and stores no
+  token, but Frigate has no way to end one: the token of a call stays good for a day by default
+  (`auth.session_length`), even after you change the password. It's never in a file, the journal or an answer.
+- **An agent can use up Frigate's sign-ins.** Each call makes one, and Frigate's `failed_login_rate_limit`, if set, counts them
+  all. It counts by address, so the gateway locks out only itself, unless a proxy in front makes everyone look like one
+  address (Frigate's `trusted_proxies` fixes that).
+- **Frigate's reads were chosen from its source, not yet from a real one.** The list leaves out what's known to hold passwords or stream
+  addresses. A later Frigate could put one in an answer that has none now.
 - **No rate limits on reads.** Apart from the write budget, nothing limits how many calls a key makes. A busy or
   hostile agent can load the gateway. It can't use up a secrets manager's request budget: calls read the boot
   fetch's copy, never the manager.

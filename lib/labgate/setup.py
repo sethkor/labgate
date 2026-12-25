@@ -421,8 +421,11 @@ def _ask_site(ask, name, default):
     return _ask(ask, f"{name}'s site", _matching(config.SITE, "letters, digits, _ and -"), default)
 
 
-def _ask_cert(ask, name, default=None):
+def _ask_cert(ask, name, typ, default=None):
     check = _matching(config.CERT_SHA256, "64 hex digits, or 32 colon-separated pairs")
+    if typ == "frigate":   # its pin is optional
+        return _ask(ask, f"{name}'s certificate SHA-256, only if Frigate made its own certificate (docs/devices.md, "
+                         "\"Frigate\", says how to read it; empty: it's checked by name)", _optional(check), default or "")
     unset = "; empty: it stays unset, and every call is refused" if default == "" else ""
     return _ask(ask, f"{name}'s certificate SHA-256 (docs/devices.md, \"UniFi Access\", says how to read it{unset})",
                 check if default is None else _optional(check), default)
@@ -483,7 +486,7 @@ def _changes(ask, cfg):
             setting((*at, "site"), t.site, _ask_site(ask, n, t.site))
         if "cert_sha256" in kind["keys"]:
             old = t.cert_sha256 or ""
-            setting((*at, "cert_sha256"), old, _ask_cert(ask, n, old).replace(":", "").lower())
+            setting((*at, "cert_sha256"), old, _ask_cert(ask, n, t.type, old).replace(":", "").lower())
         rules = _described(t.writes) if t.writes not in (None, "open") else None
         now = "keep" if rules else t.writes or "absent"
         new = _ask_writes(ask, n, t.type, now, rules)
@@ -536,7 +539,7 @@ def _new_targets(ask, names, load):
         if "site" in config.TYPES[typ]["keys"]:
             t["site"] = _ask_site(ask, n, "default")
         if "cert_sha256" in config.TYPES[typ]["keys"]:   # unifi-access: without its pin every connection is refused
-            t["cert_sha256"] = _ask_cert(ask, n)
+            t["cert_sha256"] = _ask_cert(ask, n, typ)
         t["writes"] = _ask_writes(ask, n, typ)
         try:   # the file so far, with this target, as the gateway would load it (key slots, clashes): else ask again
             load([*out, t])

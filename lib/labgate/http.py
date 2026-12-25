@@ -12,7 +12,8 @@ from labgate import common, gateway, uploads
 
 # Every device's certificate is verified, chain and name, but Access's port
 # 12445, whose own certificate is pinned instead (labgate.yaml's targets.<name>.cert_sha256; no pin, no connection).
-# The emergency override is per device (UDM, UNVR, PVE, PBS; not HA, and never Access's pin): <DEV>_TLS_INSECURE=1
+# Frigate's is pinned too where its target has a cert_sha256.
+# The emergency override is per device (UDM, UNVR, PVE, PBS, Frigate; not HA, and never a pin): <DEV>_TLS_INSECURE=1
 # in secrets.env, set with the admin key's setkey (which posts), makes that device's calls encrypted only, and every
 # run that uses it warns on stderr. A plugin role that reads no secrets.env always verifies (the daily certificate
 # check says first when a certificate stops verifying).
@@ -84,7 +85,7 @@ class PinnedContext(ssl.SSLContext):
 
 
 def pinned_tls(pin, name=None, port=None):
-    """The context for a target whose certificate is pinned (Access, labgate.yaml's targets.<name>.cert_sha256):
+    """The context for a target whose certificate is pinned (Access, Frigate if set; labgate.yaml's targets.<name>.cert_sha256):
     encrypted, no chain or name check, the pin checked instead (PinnedContext). No pin: every connection refused.
     name and port (the target's, as its URL has them) are for the messages only. No <DEV>_TLS_INSECURE override
     applies (hl_insecure stays False)."""

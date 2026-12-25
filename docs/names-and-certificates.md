@@ -44,7 +44,8 @@ reissued (and the new CA certificate installed where the old one was trusted). H
 tools is in their documentation. Keep the CA's key off the gateway.
 
 UniFi Access is the one exception: its developer API port serves a certificate of its own, so its target takes a pin
-(`cert_sha256`) instead (see [below](#why-it-matters-for-labgate)). No other target has a pin setting.
+(`cert_sha256`) instead (see [below](#why-it-matters-for-labgate)). A Frigate target can take one too, for the certificate Frigate makes
+itself. No other target has a pin setting.
 
 ## The registered-domain approach
 

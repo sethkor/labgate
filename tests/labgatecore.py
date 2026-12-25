@@ -16,7 +16,7 @@ import sys
 # Where a name is looked for, the entry's own module last (labgate-ssh's audit and post_refusal, the imported modules)
 MODULES = ("cli", "help", "git", "keys", "certs", "targets.unifi_network", "targets.unifi_protect",
            "targets.unifi_access", "targets.home_assistant", "targets.proxmox_ve", "targets.proxmox_backup",
-           "targets", "listen", "websocket", "http", "secrets", "policy", "gateway", "common", "config", "gitpush",
+           "targets.frigate", "targets", "listen", "websocket", "http", "secrets", "policy", "gateway", "common", "config", "gitpush",
            "plugins")
 
 

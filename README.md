@@ -28,6 +28,7 @@ context stays small). No shell, no forwarding, no free-form access: every SSH ke
 | Home Assistant | `home-assistant` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#home-assistant) |
 | Proxmox VE | `proxmox-ve` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-ve) |
 | Proxmox Backup Server | `proxmox-backup` | Only those `writes:` allows | Device code [in daily use](#in-daily-use); [setup guide](docs/devices.md#proxmox-backup-server) |
+| Frigate | `frigate` | Only those `writes:` allows | New: tested against a stand-in, not a real Frigate yet; [setup guide](docs/devices.md#frigate) |
 | AWS, read-only (a gateway of its own) | the `aws` plugin | None (read-only) | [docs/aws.md](docs/aws.md); tested against a stand-in AWS CLI (see [In daily use](#in-daily-use)) |
 | GitHub, as a bot account (a gateway of its own) | the `gh` plugin | A few fixed writes: issues, comments, labels, its own pull requests | [docs/github.md](docs/github.md); tested against a stand-in GitHub API (see [In daily use](#in-daily-use)) |
 
@@ -51,7 +52,8 @@ setups are welcome, a UDR or Cloud Gateway most of all.
 ## What it can and can't do
 
 You ask your agent in plain words. The agent works out which calls to make, and labgate decides whether each one may go
-and makes it. labgate has no list of supported API calls: it can pass on almost any call the device's API has. These
+and makes it. labgate has no list of supported API calls: it can pass on almost any call the device's API has (Frigate's
+reads are the exception). These
 things decide what works for you:
 
 - **Your `writes:` lines** in `labgate.yaml`: which changes the agent may make. Without them it can only look.
@@ -72,6 +74,7 @@ things decide what works for you:
 | Home Assistant | Every entity's state, areas, devices, automations | Turn things on and off, run scripts, create and edit automations |
 | Proxmox VE | Nodes, virtual machines, containers, storage, tasks, backup jobs | Start, stop, move and change guests |
 | Proxmox Backup Server | Datastores, backups, how full they are, whether jobs worked | Start verify, prune and other jobs |
+| Frigate | Events, reviews, recordings and camera health ([a fixed list](docs/devices.md#4-first-reads-6)) | Mark items as reviewed; more with an administrator's account |
 
 The AWS and GitHub gateways have fixed lists of their own: [docs/aws.md](docs/aws.md), [docs/github.md](docs/github.md).
 
@@ -92,6 +95,7 @@ The AWS and GitHub gateways have fixed lists of their own: [docs/aws.md](docs/aw
 - Proxmox VE: *"Which virtual machines and containers aren't in any backup job?"*
 - Proxmox VE: *"Which guests use the most memory, and is any node close to full?"*
 - Proxmox Backup Server: *"Did last night's backups work, and how full is the datastore?"*
+- Frigate: *"Did anyone come up the driveway last night?"*
 - Several at once: *"The TV keeps dropping off the Wi-Fi. Check UniFi and Home Assistant and tell me when it happens."*
 
 **These change something,** so each needs a `writes:` line that allows it ([how to write
@@ -542,6 +546,9 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
+**From 0.12.0 or 0.12.1 to 0.13.0:** nothing to change. labgate can now read from Frigate, if you add it
+([details](docs/upgrading.md#from-0120-or-0121-to-0130)).
+
 **From 0.11.0 or 0.11.1 to 0.12.0:** nothing to change. `labgate-api init` can now change your settings and add devices
 ([details](docs/upgrading.md#from-0110-or-0111-to-0120)).
 
@@ -675,7 +682,7 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Threat model](docs/threat-model.md): what labgate protects, from whom, and what it doesn't
 - [Design](docs/design.md): roles, the forced command, audit and Slack, secrets backends, plugins
 - [Setting up each device](docs/devices.md): a least-privilege key, the settings and the first calls for UniFi
-  Protect, UniFi Access, Home Assistant, Proxmox VE and Proxmox Backup Server
+  Protect, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server and Frigate
 - [MCP server and Claude Code plugin](mcp/README.md): labgate's tools in Claude Desktop, Claude Code and other MCP
   clients, with reads and writes as separate tools
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't

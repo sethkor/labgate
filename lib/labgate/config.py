@@ -43,6 +43,8 @@ TYPES = {
     "proxmox-backup": {"url_list": False, "keys": set(),
                        "slots": {"token_id": "_TOKEN_ID", "token_secret": "_TOKEN_SECRET"}},
     "home-assistant": {"url_list": False, "keys": set(), "slots": {"token": "_TOKEN"}, "ws": True},
+    "frigate": {"url_list": False, "keys": {"cert_sha256"},
+                "slots": {"username": "_USERNAME", "password": "_PASSWORD"}},
 }
 
 GATEWAY_NAME = re.compile(r"[a-z][a-z0-9]{1,15}")
@@ -56,7 +58,7 @@ UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,99}\.service")   # @: a te
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 WAIT_HOST = re.compile(rf"(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*")
 SITE = re.compile(r"[A-Za-z0-9_-]+")
-# A certificate's SHA-256 (unifi-access's cert_sha256): 64 hex digits, either case, bare or in colon-separated pairs as
+# A certificate's SHA-256 (unifi-access's and frigate's cert_sha256): 64 hex digits, either case, bare or in colon-separated pairs as
 # openssl x509 -fingerprint prints them (the part after "="); kept lower case without colons
 CERT_SHA256 = re.compile(r"[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31}")
 KEY_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")   # a secrets.env key a targets.<name>.keys entry names
@@ -191,8 +193,8 @@ class Config:
 
 class Target:
     """One targets.<name> entry: type, url (a string, or a list for a type that takes one; None: the target is off),
-    site (unifi-network), cert_sha256 (unifi-access: its certificate's pin, lower-case hex; None when unset, and then
-    every connection to it is refused), writes (None: read-only, the default; "open": any write; else a writes.Spec,
+    site (unifi-network), cert_sha256 (its certificate's pin, lower-case hex; None when unset, and then
+    unifi-access refuses every connection, and frigate checks by chain and name), writes (None: read-only, the default; "open": any write; else a writes.Spec,
     its presets looked up when the target's module makes it: labgate.writes.resolve), downloads (None: no line, so
     any file may be downloaded, as with "open"; "none": no file; else a writes.Spec whose rules are DownloadRules),
     keys ({slot: secrets.env key},

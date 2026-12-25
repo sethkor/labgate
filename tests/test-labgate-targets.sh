@@ -4,7 +4,7 @@
 # Home Assistant (REST and ws), Proxmox VE (a dead first node, then the next) and Proxmox Backup, and the names
 # labgate.yaml gives: two targets of one type under different names, each with its own key slot, its own URL and
 # its own audit lines; a target under its public name with no type: line; a target named after one of hl's words
-# refused; device URLs from labgate.yaml only, https, for all six types (secrets.env's <NAME>_URL ignored, check
+# refused; device URLs from labgate.yaml only, https, for all seven types (secrets.env's <NAME>_URL ignored, check
 # without a line for it: ). No network beyond 127.0.0.1. Needs python3-yaml and openssl.
 # Run: tests/test-labgate-targets.sh
 set -uo pipefail
@@ -324,14 +324,15 @@ check("a target named check: the refusal audited as bad-config", "reason=bad-con
 # --- device URLs: labgate.yaml's only, https -------------------------------------
 # A plain listener stands where a device would be: it must never see a connection, so nothing (no credential) is
 # sent there. labgate.yaml's http:// is refused at load (config.URL: bad-config, exit 3). secrets.env's <NAME>_URL is
-# ignored, never read, for all six types: http://, an empty value, a list, or an https URL to another host (a second
+# ignored, never read, for all seven types: http://, an empty value, a list, or an https URL to another host (a second
 # stub, which must see nothing), the call and check still go to labgate.yaml's url. device_url's own https check
 # (past config.URL) is test-labgate-config.sh's.
 import socket
 TYPES = (("udm", "unifi-network", {"UDM_API_KEY": "k"}), ("unvr", "unifi-protect", {"UNVR_API_KEY": "k"}),
          ("access", "unifi-access", {"ACCESS_TOKEN": "k"}), ("hass", "home-assistant", {"HASS_TOKEN": "k"}),
          ("pve", "proxmox-ve", {"PVE_TOKEN_ID": "i@pve!t", "PVE_TOKEN_SECRET": "s"}),
-         ("pbs", "proxmox-backup", {"PBS_TOKEN_ID": "i@pbs!t", "PBS_TOKEN_SECRET": "s"}))
+         ("pbs", "proxmox-backup", {"PBS_TOKEN_ID": "i@pbs!t", "PBS_TOKEN_SECRET": "s"}),
+         ("frigate", "frigate", {"FRIGATE_USERNAME": "u", "FRIGATE_PASSWORD": "p"}))
 with socket.socket() as lst, stubhttp.Stub() as ok, stubhttp.Stub() as other:
     lst.bind(("127.0.0.1", 0)); lst.listen(8); lst.setblocking(False)
     plain = f"http://127.0.0.1:{lst.getsockname()[1]}"
@@ -344,13 +345,13 @@ with socket.socket() as lst, stubhttp.Stub() as ok, stubhttp.Stub() as other:
     for name, kind, keys in TYPES:
         p = name.upper()
         gw = gateway(f"targets:\n  {name}: {{type: {kind}, url: '{plain}'}}\n", keys)
-        rc, out, err, log = gw.run(name, "GET", "/x")
+        rc, out, err, log = gw.run(name, "GET", "/events/x")   # a path on frigate's list of reads
         check(f" {kind}: http:// in labgate.yaml refused at load (bad-config), nothing sent", rc == 3
               and "reason=bad-config" in log and "https://" in err and untouched(), (rc, err, log))
         for label, url in (("http://", plain), ("an empty value", ""), ("a list", f"{other.url} {plain}"),
                            ("https:// to another host", other.url)):
             gw = gateway(f"targets:\n  {name}: {{type: {kind}, url: '{ok.url}'}}\n", {**keys, f"{p}_URL": url})
-            for call in ((name, "GET", "/x"), ("check",)):
+            for call in ((name, "GET", "/events/x"), ("check",)):
                 rc, out, err, log = gw.run(*call, env=bundle(ok), stub=ok)
                 check(f" {kind}: {label} in secrets.env's {p}_URL ignored ({call[0]}): labgate.yaml's url called",
                       # access: no cert_sha256 here, so no request, but the error names its host

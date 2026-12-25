@@ -1,6 +1,6 @@
 ---
 name: labgate-api
-description: Read or change devices behind a labgate API gateway (UniFi controller/UDM, UniFi Protect/UNVR, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server) through its MCP tools or `ssh <gateway> …`. Use this instead of a browser or the devices' web UIs, and instead of asking for device API keys.
+description: Read or change devices behind a labgate API gateway (UniFi controller/UDM, UniFi Protect/UNVR, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server, Frigate) through its MCP tools or `ssh <gateway> …`. Use this instead of a browser or the devices' web UIs, and instead of asking for device API keys.
 ---
 
 # Devices through the labgate gateway
@@ -17,7 +17,7 @@ gateway's own name (its `gateway.name`), not the SSH host alias, and `<target>` 
 `labgate.yaml`. A server set up with several gateways has each one's tools: check the `<gw>` part before a write, and
 wait for one gateway's write to answer before a write on another that depends on it.
 The names below are the example config's (`unifi-network`, `unifi-protect`, `unifi-access`,
-`home-assistant`, `proxmox-ve`, `proxmox-backup`); the tools you have show this gateway's own:
+`home-assistant`, `proxmox-ve`, `proxmox-backup`, `frigate`); the tools you have show this gateway's own:
 
 | Tool | What |
 |---|---|
@@ -160,6 +160,16 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
 - `/admin/datastore`, `/admin/datastore/<store>/groups`, `/admin/datastore/<store>/snapshots`,
   `/admin/datastore/<store>/status`, `/admin/gc`, `/admin/prune`, `/admin/verify`, `/nodes/localhost/tasks`,
   `/status/datastore-usage`, `/version`.
+
+## Frigate (target `frigate`; paths are under `/api`)
+
+- Its cameras' names: `GET /stats` (`jq: ".cameras|keys"`). `/config` is refused, as it can hold passwords; so is any read not
+  on the gateway's list, shown in the read tool's description.
+- What was seen: `GET /events?camera=<name>&label=person&after=<s>&before=<s>&limit=20` (times are Unix seconds), one with
+  `/events/<id>`. What needs a look: `GET /review?reviewed=0&limit=20`. Always give a `limit`.
+- Pictures and clips, with `<gw>_frigate_fetch`: `/<camera>/latest.jpg`, `/events/<id>/snapshot.jpg`, `/events/<id>/clip.mp4`.
+- `couldn't sign in` means the call wasn't sent. HTTP 429 there is Frigate's own limit on sign-ins, one for each call: make
+  fewer calls, and tell the user.
 
 ## If it fails
 

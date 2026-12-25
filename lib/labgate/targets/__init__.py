@@ -12,9 +12,14 @@ from labgate import config, gateway, policy, secrets, writes
 from labgate import listen as listening   # Target's own word is listen
 
 
+class SignInFailed(Exception):
+    """A target whose API has no key of its own to send (Frigate) couldn't be signed in to, so its call isn't sent. Raised
+    by its auth; the text is shown to the caller, so it never holds a credential or the device's own words."""
+
+
 class Target:
     """One target. base, auth and ctx take the env (secrets.env) and return the base URL (or a list of URLs, tried
-    in order), the auth headers and the ssl context. probe: check's (method, path). unwrap: the answer's "data".
+    in order), the auth headers (signing in first, if it must: SignInFailed) and the ssl context. probe: check's (method, path). unwrap: the answer's "data".
     Read allowlist (is_read): get_denied, path segments whose GET is a write; read_posts, POST paths (fullmatch
     regexes, no query string) that are reads; read_encoded, GET and HEAD paths (fullmatch regexes, no query string)
     that are reads although they hold a %, which makes any other path a write; ws_read(msg), the WS read check for a
@@ -30,8 +35,8 @@ class Target:
     when the call may go, else why not (refused before the call itself is sent; it may make its own reads).
     probe_fn(env): check's line for a target that isn't REST (a plugin's IMAP target, say), in place of probe; reads: every method in
     methods and word in commands is a read (journal only, never a Slack post), for a target that has no writes.
-    pin: the SHA-256 its certificate must have, for one that can't verify by chain and name (access; pinned_tls):
-    None, not pinned; "", pinned but no pin set, so every connection is refused.
+    pin: the SHA-256 its certificate must have, for one that can't verify by chain and name (access; frigate, if
+    set; pinned_tls): None, not pinned; "", pinned but no pin set, so every connection is refused.
     needs: a key it's enabled only with (enabled_targets): a target whose credential arrives after the deploy.
     options: {"--name": f(value, args)}, options of this target's that take a value (--box, say): labgate-api's parser
     knows them, and calls each f once per run, with None when it wasn't given (so f also resets the run's state).
@@ -167,8 +172,12 @@ class Connections(Mapping):
 
 def connect(ts, name):
     """ts[name], or the call refused before anything is sent when a credential the boot fetch should have given
-    isn't there (fail closed; posted as a security refusal, secret-unavailable)."""
+    isn't there (fail closed; posted as a security refusal, secret-unavailable), or when it can't be signed in to (an
+    error, exit 1, in the journal as the sign-in it was)."""
     try:
         return ts[name]
     except secrets.SecretUnavailable as e:
         policy.refuse("secret-unavailable", f"{gateway.PROG}: {name}: {e} (refused, nothing sent)", name)
+    except SignInFailed as e:
+        policy.audit("call", name, "POST", "/login", status="error:SignInFailed")
+        sys.exit(f"{gateway.PROG}: {name}: {e} (the call itself wasn't sent)")

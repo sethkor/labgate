@@ -557,6 +557,7 @@ for typ, yes, no in (
         ("home-assistant", ("POST", "/config/automation/config/a1", {"alias": "x"}),
          ("DELETE", "/config/automation/config/a1", None)),
         ("proxmox-ve", ("POST", "/nodes/pve-a/qemu/101/status/start", None), ("DELETE", "/nodes/pve-a/qemu/101", None)),
+        ("frigate", ("POST", "/reviews/viewed", {"ids": ["a"]}), ("POST", "/reviews/delete", {"ids": ["a"]})),
         ("proxmox-backup", ("POST", "/admin/datastore/store1/gc", None), ("POST", "/admin/datastore/store2/gc", None))):
     ws = documented.get(typ, [])
     check(f"the docs' {typ} examples: {yes[0]} {yes[1]} allowed", any(w.refusal(*yes, "agent") is None for w in ws), len(ws))

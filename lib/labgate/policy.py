@@ -55,7 +55,7 @@ SECURITY_REFUSALS = {"setkey-not-admin", "delkey-not-admin", "setkey-reserved", 
                      "write-budget",   # a caller's writes past gateway.max_writes_per_window
                      "bad-binary",   # --binary where it means nothing: exit 2 (cli.refuse_bad_binary)
                      "bad-upload",   # an upload option that can't be used, or on a read: exit 2 (cli.upload_of)
-                     "bad-jq"}   # a --jq filter naming a module, file or environment word: exit 2
+                     "bad-jq"}   # a --jq filter naming a module, file or environment word, or starting with -: exit 2
 
 # The roles labgate-ssh may pass: the core's two (the caller role, agent by default, and admin), then the plugins'
 # (labgate.cli adds them once lib/plugins/ has loaded; PLUGINS.roles holds each Role)

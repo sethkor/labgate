@@ -20,15 +20,16 @@ can't reach anything.
 ## Set up
 
 1. [Install a gateway](https://github.com/sethkor/labgate#install) and add your first device.
-2. Give the gateway a `Host` alias in `~/.ssh/config` (`gw` here). Run `ssh gw help` once and accept its host key, then
-   check that `ssh -o BatchMode=yes gw help` works too. The plugin can't answer ssh's questions, so if your key has a
-   passphrase, load it into `ssh-agent` first.
+2. Give the gateway a `Host` alias in `~/.ssh/config` (`labgate` here, as the installer prints it). Run
+   `ssh labgate help` once and accept its host key, then check that `ssh -o BatchMode=yes labgate help` works too. The
+   plugin can't answer ssh's questions, so if your key has a passphrase, load it into `ssh-agent` first.
+   Up to 0.13.0 the installer prints `Host gw`: use `gw` in these steps, or change that line to `Host labgate gw`.
 3. Check that `python3` on your `PATH` is 3.11 or later. The plugin needs no other packages.
 4. Install the plugin, with your alias after `gateway_host=`, then restart Claude Code:
 
    ```sh
    claude plugin marketplace add sethkor/labgate
-   claude plugin install labgate@labgate --config gateway_host=gw
+   claude plugin install labgate@labgate --config gateway_host=labgate
    ```
 
 | Setting | What it does |

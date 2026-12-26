@@ -1852,7 +1852,7 @@ class Server:
                     self.turn.wait(0.5)
                     self.gone = self.gone or reader_gone(self.out)
             if not asked:
-                # `labgate_mcp.py --host gw </dev/null`: the check in the README. Say what each gateway answered.
+                # `labgate_mcp.py --host labgate </dev/null`: the check in the README. Say what each gateway answered.
                 for gw in self.gws:
                     gw.first_try.wait()
         finally:

@@ -68,7 +68,7 @@ To post to a private channel, the person creating the webhook must be a member o
 ## 2. A Slack app
 
 1. Go to **api.slack.com/apps** and choose **Create New App**.
-2. Choose to build it yourself (**From scratch**), name it after the gateway (for example `labgate gw`) and pick
+2. Choose to build it yourself (**From scratch**), name it after the gateway (for example `labgate`) and pick
    your workspace.
 3. Under **Incoming Webhooks**, turn on **Activate Incoming Webhooks**.
 4. Choose **Add New Webhook to Workspace**, pick the alerts channel, then **Allow**.
@@ -124,7 +124,7 @@ notify:
 From the admin host, run something that posts:
 
 ```sh
-ssh -t gw-admin check
+ssh -t labgate-admin check
 ```
 
 A 👤 admin-call post should appear within a few seconds, ending with the journal id of the call: in the routine
@@ -132,7 +132,7 @@ channel if you set one up, else in the alerts channel. If it lands in the alerts
 post", the routine webhook is the one to fix. If nothing appears, check each file's content, owner and mode, the
 `webhook_file` and `routine_webhook_file` paths, and that the gateway can reach Slack over HTTPS 443 (DNS
 included). To test the alerts webhook on its own, try something a non-admin key may not do, such as
-`ssh gw setkey X` from the agent's key: its ⛔ refusal posts to the alerts channel.
+`ssh labgate setkey X` from the agent's key: its ⛔ refusal posts to the alerts channel.
 
 ## When Slack is down
 

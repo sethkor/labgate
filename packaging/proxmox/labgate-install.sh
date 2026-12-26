@@ -837,14 +837,14 @@ if ! run_check; then
     note "The gateway couldn't check $DEVICE_NAME's certificate: most home devices come with one that nothing can check.
 The right fix is a certificate the gateway can check (docs/names-and-certificates.md). For now you can turn the check
 off for this device: the connection stays encrypted, but something on your network could pretend to be it.
-Turn it back on later: $( (( NO_ADMIN )) && echo "on this node, pct enter $VMID, then remove ${PREFIX}_TLS_INSECURE from the gateway user's secrets.env" || echo "ssh gw-admin delkey ${PREFIX}_TLS_INSECURE")"
+Turn it back on later: $( (( NO_ADMIN )) && echo "on this node, pct enter $VMID, then remove ${PREFIX}_TLS_INSECURE from the gateway user's secrets.env" || echo "ssh labgate-admin delkey ${PREFIX}_TLS_INSECURE")"
     if (( INTERACTIVE )) && yes_no "Turn off certificate checks for $DEVICE_NAME for now?" n; then
       # The gateway is installed and its key stored by now: a failure here is said, and the run goes on to print how
       # to connect (and exits 3), rather than dying with advice to remove a working gateway
       if printf '1\n' | as_gw python3 -I -c "$PY" "$CT_LIB" setkey "${PREFIX}_TLS_INSECURE"; then
         run_check && OK=1
       else
-        say "warning: the override wasn't stored (above). Set it later: $( (( NO_ADMIN )) && echo "pct enter $VMID, then add ${PREFIX}_TLS_INSECURE=1 to the gateway user's secrets.env" || echo "ssh gw-admin setkey ${PREFIX}_TLS_INSECURE (the Host block below), and type 1")"
+        say "warning: the override wasn't stored (above). Set it later: $( (( NO_ADMIN )) && echo "pct enter $VMID, then add ${PREFIX}_TLS_INSECURE=1 to the gateway user's secrets.env" || echo "ssh labgate-admin setkey ${PREFIX}_TLS_INSECURE (the Host block below), and type 1")"
       fi
     fi
   fi
@@ -874,7 +874,7 @@ $([[ $IP == dhcp ]] && echo "Its address came from DHCP: reserve it in your rout
 
 On the agent machine, add this to ~/.ssh/config:
 
-Host gw
+Host labgate
   HostName $ADDR
   User labgate
   IdentityFile $AGENT_IDENTITY
@@ -882,7 +882,7 @@ Host gw
 
 Then the first call, which should print $WHAT:
 
-  ssh gw $FIRST
+  ssh labgate $FIRST
 
 (Without the alias: ssh -i $AGENT_IDENTITY labgate@$ADDR $FIRST)
 $TRUST
@@ -892,14 +892,14 @@ if (( ! NO_ADMIN )); then
 
 On the computer you work from (not the agent machine), for changing keys later:
 
-Host gw-admin
+Host labgate-admin
   HostName $ADDR
   User labgate
   IdentityFile $ADMIN_IDENTITY
   IdentitiesOnly yes
   RequestTTY yes
 
-  ssh gw-admin setkey $SECRET_NAME     (docs/admin-keys.md)
+  ssh labgate-admin setkey $SECRET_NAME     (docs/admin-keys.md)
 EOF
 fi
 if (( OK )); then

@@ -40,13 +40,13 @@ fix the filter, and don't repeat a write.
 **Shell fallback** (a client with Bash but no MCP): `ssh <gateway> <target> <METHOD> <path> [@-] [--jq FILTER] [--max N]`.
 No shell runs on the gateway, so `;`, `|` and `$()` do nothing there. Quote for your local shell: the whole remote
 command in double quotes, jq filters in single quotes inside, e.g.
-`ssh gw "proxmox-ve GET /cluster/resources --jq '.[]|.id'"`. Bodies go on stdin with `@-`:
-`echo '{"entity_id":"light.x"}' | ssh gw home-assistant POST /services/light/turn_on @-`. `@file` is refused.
+`ssh labgate "proxmox-ve GET /cluster/resources --jq '.[]|.id'"`. Bodies go on stdin with `@-`:
+`echo '{"entity_id":"light.x"}' | ssh labgate home-assistant POST /services/light/turn_on @-`. `@file` is refused.
 A picture or other file: add `--binary` and redirect it to a file, e.g.
-`ssh gw "home-assistant GET /camera_proxy/camera.x --binary" > x.jpg`. Any exit but 0 means the file isn't whole. Don't add `--jq` or `--max`.
+`ssh labgate "home-assistant GET /camera_proxy/camera.x --binary" > x.jpg`. Any exit but 0 means the file isn't whole. Don't add `--jq` or `--max`.
 Sending a file is SSH only, and only where `help` shows an upload. It's a change, so get the user's OK for that file and
 destination. Give its exact size, and the file on stdin:
-`ssh gw "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=iso --form-file filename=x.iso:$size" < x.iso`,
+`ssh labgate "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=iso --form-file filename=x.iso:$size" < x.iso`,
 with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before sending again.
 
 ## Rules

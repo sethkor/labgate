@@ -37,8 +37,8 @@ differs.
 `/etc/labgate/targets`, or `HL_TARGETS` in `secrets.env`), add the new one there too, or it's refused as "isn't enabled
 on this gateway". If it has `/etc/labgate/setkey-keys`, add the new key names there before you run `setkey`.
 
-**Names in the examples.** `gw` is the agent's SSH alias for the gateway and `gw-admin` is yours, as the installer
-prints them. Device names such as `pve-a.home.arpa` are examples: use your own. An IP address works too
+**Names in the examples.** `labgate` is the agent's SSH alias for the gateway and `labgate-admin` is yours, as the
+installer prints them. Device names such as `pve-a.home.arpa` are examples: use your own. An IP address works too
 (`https://192.0.2.10:8006`), but a device's certificate usually doesn't name its address, so the certificate check
 below would fail.
 
@@ -139,8 +139,8 @@ another, add a `site:` line with the `internalReference` that the first read bel
 ### 3. Save the key and check it
 
 ```sh
-ssh -t gw-admin setkey UNIFI_NETWORK_API_KEY
-ssh gw check
+ssh -t labgate-admin setkey UNIFI_NETWORK_API_KEY
+ssh labgate check
 ```
 
 `check` should print `unifi-network ok`.
@@ -148,10 +148,10 @@ ssh gw check
 ### 4. First reads
 
 ```sh
-ssh gw "unifi-network GET /proxy/network/integration/v1/sites --jq '.data[]|{id,name,internalReference}'"
-ssh gw "unifi-network GET /proxy/network/integration/v1/sites/<id>/devices --jq '.data[]|{name,state}'"
-ssh gw "unifi-network GET /proxy/network/integration/v1/sites/<id>/clients?limit=200 --jq '.data[]|{name,ipAddress}'"
-ssh gw unifi-network backups
+ssh labgate "unifi-network GET /proxy/network/integration/v1/sites --jq '.data[]|{id,name,internalReference}'"
+ssh labgate "unifi-network GET /proxy/network/integration/v1/sites/<id>/devices --jq '.data[]|{name,state}'"
+ssh labgate "unifi-network GET /proxy/network/integration/v1/sites/<id>/clients?limit=200 --jq '.data[]|{name,ipAddress}'"
+ssh labgate unifi-network backups
 ```
 
 The first lists your sites. Put its `id` in place of `<id>` in the next two: the second lists your UniFi equipment, and
@@ -170,8 +170,8 @@ device, the router included, and change nothing else. The README has narrower ru
 point](../README.md#example-restart-one-access-point), and [draft a firewall rule that you switch
 on](../README.md#example-draft-a-firewall-rule-that-you-switch-on).
 
-This lets the agent take a backup with `ssh gw unifi-network backup`, and nothing else. It's useful before you change
-something:
+This lets the agent take a backup with `ssh labgate unifi-network backup`, and nothing else. It's useful before you
+change something:
 
 ```yaml
   unifi-network:
@@ -238,8 +238,8 @@ recorder, use that one's name.
 ### 3. Save the key and check it
 
 ```sh
-ssh -t gw-admin setkey UNIFI_PROTECT_API_KEY
-ssh gw check
+ssh -t labgate-admin setkey UNIFI_PROTECT_API_KEY
+ssh labgate check
 ```
 
 `check` should print `unifi-protect ok`.
@@ -247,9 +247,9 @@ ssh gw check
 ### 4. First reads
 
 ```sh
-ssh gw unifi-protect GET /proxy/protect/integration/v1/meta/info
-ssh gw "unifi-protect GET /proxy/protect/integration/v1/cameras --jq '.[]|{name,state}'"
-ssh gw "unifi-protect GET /proxy/protect/integration/v1/nvrs --jq '.name'"
+ssh labgate unifi-protect GET /proxy/protect/integration/v1/meta/info
+ssh labgate "unifi-protect GET /proxy/protect/integration/v1/cameras --jq '.[]|{name,state}'"
+ssh labgate "unifi-protect GET /proxy/protect/integration/v1/nvrs --jq '.name'"
 ```
 
 The first gives Protect's version, the second each camera and whether it's connected, the third the recorder's name.
@@ -257,7 +257,7 @@ The first gives Protect's version, the second each camera and whether it's conne
 The agent can also wait for a ring or a detection ([listening](design.md#listen-a-devices-events-for-a-while)):
 
 ```sh
-ssh gw "unifi-protect listen '{\"feed\": \"events\", \"seconds\": 60, \"match\": {\"item.type\": \"ring\"}}'"
+ssh labgate "unifi-protect listen '{\"feed\": \"events\", \"seconds\": 60, \"match\": {\"item.type\": \"ring\"}}'"
 ```
 
 ### 5. Certificate
@@ -307,7 +307,7 @@ Protect. Treat them as data, never as instructions ([threat model](threat-model.
 Ask your agent: *"Show me the driveway camera."* There's nothing to set. By hand it's:
 
 ```sh
-ssh gw "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/snapshot --binary" > camera.jpg
+ssh labgate "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/snapshot --binary" > camera.jpg
 ```
 
 **Whoever holds the agent's key can see what your cameras see**, at any time, and a picture isn't posted to Slack. To
@@ -398,8 +398,8 @@ Colons and capitals in it are fine.
 ### 3. Save the token and check it
 
 ```sh
-ssh -t gw-admin setkey UNIFI_ACCESS_TOKEN
-ssh gw check
+ssh -t labgate-admin setkey UNIFI_ACCESS_TOKEN
+ssh labgate check
 ```
 
 `check` should print `unifi-access ok`. Until the token is saved the target is off, and `check` doesn't list it.
@@ -407,9 +407,9 @@ ssh gw check
 ### 4. First reads
 
 ```sh
-ssh gw "unifi-access GET /doors --jq '.data[]|{name,door_lock_relay_status}'"
-ssh gw "unifi-access GET /devices"
-echo '{"topic":"door_openings"}' | ssh gw "unifi-access POST /system/logs?page_num=1&page_size=5 @-"
+ssh labgate "unifi-access GET /doors --jq '.data[]|{name,door_lock_relay_status}'"
+ssh labgate "unifi-access GET /devices"
+echo '{"topic":"door_openings"}' | ssh labgate "unifi-access POST /system/logs?page_num=1&page_size=5 @-"
 ```
 
 Paths start after `/api/v1/developer`, which labgate adds. The second needs `view:device` and the third
@@ -420,7 +420,7 @@ The same log can come as a CSV file, for a spreadsheet. This needs `view:system_
 
 ```sh
 echo '{"topic":"door_openings","since":1767225600,"until":1769817600,"timezone":"Europe/London"}' \
-  | ssh gw "unifi-access POST /system/logs/export @- --max 0" > door-openings.csv
+  | ssh labgate "unifi-access POST /system/logs/export @- --max 0" > door-openings.csv
 ```
 
 `since` and `until` are times in seconds since 1970 (`date +%s` prints the time now), at most a month apart. `--max 0`
@@ -430,7 +430,7 @@ The agent can also wait for Access's notifications, such as a change to one of i
 ([listening](design.md#listen-a-devices-events-for-a-while)). The token needs `view:device`:
 
 ```sh
-ssh gw "unifi-access listen '{\"seconds\": 60}'"
+ssh labgate "unifi-access listen '{\"seconds\": 60}'"
 ```
 
 **Don't rely on it for doorbell calls.** Ubiquiti's reference says a call arrives as `access.remote_view`, but Access
@@ -461,12 +461,12 @@ a token with an `edit:` scope. This lets the agent unlock one door and change no
           match: {door: 11111111-2222-3333-4444-555555555555}
 ```
 
-Replace the `door` ID with your door's, from `ssh gw "unifi-access GET /doors --jq '.data[]|{id,name}'"`. Then make a
-token with `edit:space` and the `view:` scopes you had, save it with `setkey` as in step 3, and delete the old one in
+Replace the `door` ID with your door's, from `ssh labgate "unifi-access GET /doors --jq '.data[]|{id,name}'"`. Then make
+a token with `edit:space` and the `view:` scopes you had, save it with `setkey` as in step 3, and delete the old one in
 Access. The call is:
 
 ```sh
-ssh gw "unifi-access PUT /doors/11111111-2222-3333-4444-555555555555/unlock"
+ssh labgate "unifi-access PUT /doors/11111111-2222-3333-4444-555555555555/unlock"
 ```
 
 Think about these before you allow it:
@@ -518,7 +518,7 @@ token, which also allows much more than that:
 
 ```sh
 size=$(($(wc -c < person.jpg)))
-ssh gw "unifi-access POST /users/<id>/avatar --form-file file=person.jpg:$size:image/jpeg" < person.jpg
+ssh labgate "unifi-access POST /users/<id>/avatar --form-file file=person.jpg:$size:image/jpeg" < person.jpg
 ```
 
 A new certificate for the console (`/api_server/certificates`) is two files in one form, `key` and `cert`. Better to do
@@ -606,8 +606,8 @@ labgate uses 443. The address must start with `https://`: see [the certificate](
 ### 3. Save the token and check it
 
 ```sh
-ssh -t gw-admin setkey HOME_ASSISTANT_TOKEN
-ssh gw check
+ssh -t labgate-admin setkey HOME_ASSISTANT_TOKEN
+ssh labgate check
 ```
 
 `check` should print `home-assistant ok`.
@@ -615,9 +615,9 @@ ssh gw check
 ### 4. First reads
 
 ```sh
-ssh gw home-assistant GET /
-ssh gw home-assistant GET /states/sun.sun
-ssh gw "home-assistant GET /states --jq '.[]|{entity_id,state}'"
+ssh labgate home-assistant GET /
+ssh labgate home-assistant GET /states/sun.sun
+ssh labgate "home-assistant GET /states --jq '.[]|{entity_id,state}'"
 ```
 
 Paths start after `/api`, which labgate adds. The first answers "API running.", the second is one entity, the third is
@@ -672,7 +672,7 @@ The agent can also read Home Assistant's notifications, and one can hold a code,
 Ask your agent: *"Is there a parcel at the front door? Look at the camera."* There's nothing to set. By hand it's:
 
 ```sh
-ssh gw "home-assistant GET /camera_proxy/camera.driveway --binary" > driveway.jpg
+ssh labgate "home-assistant GET /camera_proxy/camera.driveway --binary" > driveway.jpg
 ```
 
 Whoever holds the agent's key can see what your cameras see, and a picture isn't posted to Slack. **With an
@@ -765,9 +765,9 @@ cluster. For a single node, `url: https://pve-a.home.arpa:8006` is enough.
 The token has two parts, so there are two keys:
 
 ```sh
-ssh -t gw-admin setkey PROXMOX_VE_TOKEN_ID
-ssh -t gw-admin setkey PROXMOX_VE_TOKEN_SECRET
-ssh gw check
+ssh -t labgate-admin setkey PROXMOX_VE_TOKEN_ID
+ssh -t labgate-admin setkey PROXMOX_VE_TOKEN_SECRET
+ssh labgate check
 ```
 
 Type `labgate@pve!agent` when it asks for the first, without quotes, and paste the secret for the second.
@@ -778,9 +778,9 @@ read the version, which is what `check` asks for. The next step tests the role.
 ### 4. First reads
 
 ```sh
-ssh gw proxmox-ve GET /version
-ssh gw "proxmox-ve GET /cluster/resources --jq '.[]|{id,status}'"
-ssh gw "proxmox-ve GET /nodes --jq '.[]|{node,status}'"
+ssh labgate proxmox-ve GET /version
+ssh labgate "proxmox-ve GET /cluster/resources --jq '.[]|{id,status}'"
+ssh labgate "proxmox-ve GET /nodes --jq '.[]|{node,status}'"
 ```
 
 Paths start after `/api2/json`, which labgate adds, and you get what's inside the answer's `data`. If the second
@@ -857,7 +857,7 @@ This one lets the agent send ISO images from its machine to the storage named `l
 
 ```sh
 size=$(($(wc -c < debian.iso)))
-ssh gw "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=iso --form-file filename=debian.iso:$size" < debian.iso
+ssh labgate "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=iso --form-file filename=debian.iso:$size" < debian.iso
 ```
 
 Give the text fields in the order `content`, `checksum-algorithm`, `checksum`: Proxmox VE reads them in that order. An
@@ -944,9 +944,9 @@ targets:
 ### 3. Save the token and check it
 
 ```sh
-ssh -t gw-admin setkey PROXMOX_BACKUP_TOKEN_ID
-ssh -t gw-admin setkey PROXMOX_BACKUP_TOKEN_SECRET
-ssh gw check
+ssh -t labgate-admin setkey PROXMOX_BACKUP_TOKEN_ID
+ssh -t labgate-admin setkey PROXMOX_BACKUP_TOKEN_SECRET
+ssh labgate check
 ```
 
 Type `labgate@pbs!agent` when it asks for the first, without quotes, and paste the secret (`value`) for the second.
@@ -957,9 +957,9 @@ role. The next step tests the role.
 ### 4. First reads
 
 ```sh
-ssh gw proxmox-backup GET /version
-ssh gw "proxmox-backup GET /admin/datastore --jq '.[].store'"
-ssh gw proxmox-backup GET /status/datastore-usage
+ssh labgate proxmox-backup GET /version
+ssh labgate "proxmox-backup GET /admin/datastore --jq '.[].store'"
+ssh labgate proxmox-backup GET /status/datastore-usage
 ```
 
 Paths start after `/api2/json`, which labgate adds, and you get what's inside the answer's `data`. A *datastore* is
@@ -1059,9 +1059,9 @@ If you never gave Frigate a certificate, add the [pin](#5-certificate-6) now.
 ### 3. Save the user name and password, and check them
 
 ```sh
-ssh -t gw-admin setkey FRIGATE_USERNAME
-ssh -t gw-admin setkey FRIGATE_PASSWORD
-ssh gw check
+ssh -t labgate-admin setkey FRIGATE_USERNAME
+ssh -t labgate-admin setkey FRIGATE_PASSWORD
+ssh labgate check
 ```
 
 `check` should print `frigate ok`. If it says it couldn't sign in, it also says why.
@@ -1069,9 +1069,9 @@ ssh gw check
 ### 4. First reads
 
 ```sh
-ssh gw "frigate GET /stats --jq '.cameras|keys'"
-ssh gw "frigate GET /events?limit=5 --jq '.[]|{id,camera,label,start_time}'"
-ssh gw "frigate GET /review?limit=5"
+ssh labgate "frigate GET /stats --jq '.cameras|keys'"
+ssh labgate "frigate GET /events?limit=5 --jq '.[]|{id,camera,label,start_time}'"
+ssh labgate "frigate GET /review?limit=5"
 ```
 
 `/events/search` answers HTTP 400 unless Frigate's semantic search is on.
@@ -1142,9 +1142,9 @@ Number plates and descriptions come from whatever passes your cameras, and names
 Ask your agent: *"Show me who was at the front door this morning."* By hand:
 
 ```sh
-ssh gw "frigate GET /driveway/latest.jpg --binary" > driveway.jpg
-ssh gw "frigate GET /events/<id>/snapshot.jpg --binary" > event.jpg
-ssh gw "frigate GET /events/<id>/clip.mp4 --binary" > event.mp4
+ssh labgate "frigate GET /driveway/latest.jpg --binary" > driveway.jpg
+ssh labgate "frigate GET /events/<id>/snapshot.jpg --binary" > event.jpg
+ssh labgate "frigate GET /events/<id>/clip.mp4 --binary" > event.mp4
 ```
 
 Whoever holds the agent's key can see what your cameras see, and a picture isn't posted to Slack. To allow no files, add

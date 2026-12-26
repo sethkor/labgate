@@ -7,7 +7,7 @@ clients), and for any client where per-tool permissions beat shell prefix rules.
 ```mermaid
 flowchart LR
   A[Agent / MCP client] -- "stdio JSON-RPC" --> M[labgate-mcp<br/>on the client]
-  M -- "ssh -T gw 'proxmox-ve -- GET /version'" --> G[gateway<br/>forced command]
+  M -- "ssh -T labgate 'proxmox-ve -- GET /version'" --> G[gateway<br/>forced command]
   G -- "HTTPS + device key" --> D[Devices]
 ```
 
@@ -64,21 +64,21 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
    entry in `~/.ssh/config`. The guided installer prints one to paste; it looks like this (an IP address works too):
 
    ```
-   Host gw
+   Host labgate
      HostName gw.home.arpa
      User labgate
      IdentityFile ~/.ssh/labgate_gw
      IdentitiesOnly yes
    ```
 
-   Check it: `ssh gw help --json | head -c 200`, and say yes to the host key the first time. The adapter runs ssh
+   Check it: `ssh labgate help --json | head -c 200`, and say yes to the host key the first time. The adapter runs ssh
    with `BatchMode=yes`, which never asks: the host key must already be in `known_hosts`, and a key with a passphrase
    must be loaded in `ssh-agent`.
 2. Get `labgate_mcp.py`: it's one file, in `mcp/` of a checkout or an unpacked
    [release](https://github.com/sethkor/labgate/releases/latest). Copy it anywhere. For Claude Code, skip to the
    [plugin](#claude-code) below, which ships it,
    and for Claude Desktop to the [extension](#claude-desktop).
-3. Check it on its own: `python3 labgate_mcp.py --host gw </dev/null` prints how many tools it found, the gateway's
+3. Check it on its own: `python3 labgate_mcp.py --host labgate </dev/null` prints how many tools it found, the gateway's
    name and your role, then exits. If ssh failed, it says why.
 4. Add it to your client, below.
 
@@ -96,13 +96,13 @@ plugin marketplace; put your `Host` alias after `gateway_host=`:
 
 ```bash
 claude plugin marketplace add sethkor/labgate
-claude plugin install labgate@labgate --config gateway_host=gw
+claude plugin install labgate@labgate --config gateway_host=labgate
 ```
 
 Restart Claude Code, and `/mcp` lists the server. It runs `python3` from your `PATH`, which must be 3.11 or later.
-Without `--config` the alias is `gw`; `--config timeout=120` sets the call timeout too. To change either later, run
-`/plugin configure labgate@labgate` in Claude Code. `claude plugin marketplace remove labgate` removes it all: the
-marketplace, the plugin and its settings.
+Without `--config` the alias is `labgate`, the name the installer prints (up to 0.13.0, both are `gw`);
+`--config timeout=120` sets the call timeout too. To change either later, run `/plugin configure labgate@labgate`
+in Claude Code. `claude plugin marketplace remove labgate` removes it all: the marketplace, the plugin and its settings.
 
 **What you get, and updates.** The marketplace file on `main` (`.claude-plugin/marketplace.json`) names a release tag,
 and Claude Code installs the plugin from that tag, so changes merged but not yet released never reach you. Claude Code
@@ -130,13 +130,13 @@ Claude Code doesn't check the tag's signature. To check it yourself first, follo
 time:
 
 ```bash
-claude --plugin-dir ./plugin      # from a checkout or an unpacked release; uses the alias gw
+claude --plugin-dir ./plugin      # from a checkout or an unpacked release; uses the alias labgate
 ```
 
 Or just the server, without the skill or updates:
 
 ```bash
-claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgate_mcp.py --host gw
+claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgate_mcp.py --host labgate
 ```
 
 or in a project's `.mcp.json`:
@@ -146,7 +146,7 @@ or in a project's `.mcp.json`:
   "mcpServers": {
     "labgate": {
       "command": "python3",
-      "args": ["/path/to/labgate_mcp.py", "--host", "gw"]
+      "args": ["/path/to/labgate_mcp.py", "--host", "labgate"]
     }
   }
 }
@@ -154,30 +154,32 @@ or in a project's `.mcp.json`:
 
 **Permissions.** Allow the read tools and leave the writes to prompt, in `.claude/settings.json` or
 `~/.claude/settings.json`. Tool names are `mcp__<server>__<tool>` (`mcp__plugin_labgate_labgate__<tool>` when it
-comes from the plugin). This list is for a gateway named `gw` with all of the example config's device
+comes from the plugin). This list is for a gateway named `labgate` with all of the example config's device
 types turned on (`packaging/config/labgate.yaml.example`); use the tool names your client lists:
 
 ```json
 {
   "permissions": {
     "allow": [
-      "mcp__labgate__gw_unifi-network_call",
-      "mcp__labgate__gw_unifi-network_backups",
-      "mcp__labgate__gw_unifi-protect_call",
-      "mcp__labgate__gw_unifi-access_call",
-      "mcp__labgate__gw_home-assistant_call",
-      "mcp__labgate__gw_home-assistant_ws",
-      "mcp__labgate__gw_proxmox-ve_call",
-      "mcp__labgate__gw_proxmox-backup_call",
-      "mcp__labgate__gw_frigate_call",
-      "mcp__labgate__gw_check",
-      "mcp__labgate__gw_classify",
-      "mcp__labgate__gw_help",
-      "mcp__labgate__gw_refresh_tools"
+      "mcp__labgate__labgate_unifi-network_call",
+      "mcp__labgate__labgate_unifi-network_backups",
+      "mcp__labgate__labgate_unifi-protect_call",
+      "mcp__labgate__labgate_unifi-access_call",
+      "mcp__labgate__labgate_home-assistant_call",
+      "mcp__labgate__labgate_home-assistant_ws",
+      "mcp__labgate__labgate_proxmox-ve_call",
+      "mcp__labgate__labgate_proxmox-backup_call",
+      "mcp__labgate__labgate_frigate_call",
+      "mcp__labgate__labgate_check",
+      "mcp__labgate__labgate_classify",
+      "mcp__labgate__labgate_help",
+      "mcp__labgate__labgate_refresh_tools"
     ]
   }
 }
 ```
+
+`labgate_refresh_tools` is this gateway's refresh tool and also the one that asks [every gateway](#several-gateways).
 
 Name each tool: never allow the whole server (`mcp__labgate`), which would allow the `_write` tools too.
 
@@ -188,12 +190,12 @@ These are for Claude Desktop's ordinary chats. In its Claude Code sessions, use 
 **As an extension** (in releases after 0.13.0), with no Python to install and no file to edit. It's been tested on macOS
 only; Linux may work, but nobody has tried it:
 
-1. Do step 1 of [Install](#install), and check that `ssh -o BatchMode=yes gw help` works.
+1. Do step 1 of [Install](#install), and check that `ssh -o BatchMode=yes labgate help` works.
 2. Download `labgate-vX.Y.Z.mcpb` from the [latest release](https://github.com/sethkor/labgate/releases/latest).
 3. Open it with Claude Desktop, or drag it onto Settings → Extensions, and choose Install. Claude Desktop warns that the
    extension can reach everything on your computer: it runs as you, like any program you install.
-4. In Settings → Extensions, choose Configure, enter your `Host` alias as the gateway and turn the extension on. The
-   timeout and [read-only](#read-only) settings are there too.
+4. In Settings → Extensions, choose Configure, check that the gateway is your `Host` alias (it starts as `labgate`, the
+   name the installer prints) and turn the extension on. The timeout and [read-only](#read-only) settings are there too.
 
 - **It downloads Python if it needs to.** Claude Desktop runs the server with [uv](https://docs.astral.sh/uv/). The
   first start fetches uv and a Python where they're missing, so it needs the internet and can take a few minutes.
@@ -201,9 +203,10 @@ only; Linux may work, but nobody has tried it:
   [check it](../docs/verify-release.md#the-claude-desktop-extension) if you like.
 - **It doesn't update itself.** For a new release, download and install its file the same way.
 - **ssh can't ask you anything.** If the terminal works but the extension says `Permission denied`, your key may be only
-  in `ssh-agent`, which Claude Desktop may not pass on. If your agent's socket has a fixed path, as 1Password's does,
-  name it with `IdentityAgent` in that `Host`'s entry in `~/.ssh/config`. macOS's own agent gets a new path at each
-  login, so with that one use a key file without a passphrase, only for this gateway.
+  in `ssh-agent`, which Claude Desktop may not pass on. On macOS, add `UseKeychain yes` to that `Host`'s entry in
+  `~/.ssh/config`, connect once from the terminal and type the key's passphrase: macOS's own ssh then keeps it in your
+  Keychain. If your agent's socket has a fixed path, as 1Password's does, name it with `IdentityAgent` there instead.
+  Failing both, use a key file without a passphrase, only for this gateway.
 
 **Or by hand**, on any system: Settings → Developer → Edit Config (`claude_desktop_config.json`):
 
@@ -212,7 +215,7 @@ only; Linux may work, but nobody has tried it:
   "mcpServers": {
     "labgate": {
       "command": "/path/to/python3",
-      "args": ["/path/to/labgate_mcp.py", "--host", "gw"]
+      "args": ["/path/to/labgate_mcp.py", "--host", "labgate"]
     }
   }
 }
@@ -228,18 +231,18 @@ allow it.
 Give `--host` once for each gateway, and one server offers all their tools:
 
 ```bash
-claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgate_mcp.py --host gw --host gw2
+claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgate_mcp.py --host labgate --host labgate2
 ```
 
-In a JSON config that's `"args": ["/path/to/labgate_mcp.py", "--host", "gw", "--host", "gw2"]`. One `--host` can also
-name them all, separated by commas or spaces: `--host gw,gw2`. That form and `=read-only` (below) need v0.6.0 or
-later.
+In a JSON config that's `"args": ["/path/to/labgate_mcp.py", "--host", "labgate", "--host", "labgate2"]`. One `--host`
+can also name them all, separated by commas or spaces: `--host labgate,labgate2`. That form and `=read-only` (below)
+need v0.6.0 or later.
 
 The Claude Code plugin takes them that way, in its one "Gateway SSH host (or several)" setting (up to v0.5.0 it takes a
 single gateway). A setting with one alias works as before:
 
 ```bash
-claude plugin install labgate@labgate --config gateway_host=gw,gw2
+claude plugin install labgate@labgate --config gateway_host=labgate,labgate2
 ```
 
 With the plugin already installed, change the setting with `/plugin configure labgate@labgate`. If you had added the
@@ -248,8 +251,8 @@ permissions you gave its tools need the plugin's tool names ([Permissions](#clau
 
 The Claude Desktop extension has the same setting, in Settings → Extensions.
 
-To offer only the reads of one of them, put `=read-only` after it: `gw,gw2=read-only` ([Read-only](#read-only)). Each
-gateway adds its own tool definitions to what your client loads.
+To offer only the reads of one of them, put `=read-only` after it: `labgate,labgate2=read-only`
+([Read-only](#read-only)). Each gateway adds its own tool definitions to what your client loads.
 
 - **A call goes only to the gateway whose help defined the tool.** Tool names start with the gateway's own name, and
   with several gateways the titles do too.
@@ -279,9 +282,10 @@ may do. In the plugin it's the "Read-only" setting, off by default (`--config re
 the same as leaving it out.
 
 That covers every gateway. **For one of [several](#several-gateways)**, put `=read-only` after its host instead, with no
-spaces (since v0.6.0): `--host gw --host gw2=read-only`, or `gateway_host=gw,gw2=read-only` in the plugin. `gw` keeps
-its write tools and `gw2` has only its reads. `--read-only` still makes them all read-only, and `--read-only false` doesn't undo a
-gateway's own `=read-only`. Anything else after the `=` stops the server with an error.
+spaces (since v0.6.0): `--host labgate --host labgate2=read-only`, or `gateway_host=labgate,labgate2=read-only` in the
+plugin. `labgate` keeps its write tools and `labgate2` has only its reads. `--read-only` still makes them all read-only,
+and `--read-only false` doesn't undo a gateway's own `=read-only`. Anything else after the `=` stops the server with an
+error.
 
 **It's a convenience on your machine, not the enforcement.** Whoever can change the adapter's options, or run `ssh`
 with your key, isn't held by it. What stops a write is the gateway: your key's role, and `writes:` in `labgate.yaml`.

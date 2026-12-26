@@ -361,7 +361,7 @@ Server](https://www.home-assistant.io/integrations/mcp_server/). Both are good a
 | | Home Assistant's MCP Server | labgate |
 |---|---|---|
 | Covers | Home Assistant, and what you've connected to it | Home Assistant, UniFi, Proxmox [and more](#supported-devices), each directly |
-| Changes | [Allowed by default](https://www.home-assistant.io/integrations/mcp_server/#configuration-options). You can make its main address read-only, or choose sets of tools | Refused until you [allow them](docs/design.md#writes-the-write-allowlist), down to single calls |
+| Changes | [Allowed by default](https://www.home-assistant.io/integrations/mcp_server/#configuration-options). You can make its main address read-only, or limit it to sets of tools you choose; its other addresses ignore those settings | Refused on every device until you [allow them](docs/design.md#writes-the-write-allowlist), down to single calls |
 | Claude Desktop | Home Assistant [must be reachable from the internet](https://www.home-assistant.io/integrations/mcp_server/#example-claude) | Works over SSH from your computer |
 | AI apps that run only in the cloud, such as a chat website | [Work, if Home Assistant is reachable from the internet](https://www.home-assistant.io/integrations/mcp_server/#prerequisites) | Don't work: the app has to run on a computer that can reach labgate |
 | Setup | An integration in Home Assistant | A small container or virtual machine of its own |
@@ -372,10 +372,13 @@ Desktop starts on your own computer, so the connection to your home starts there
 
 Reachable from the internet doesn't mean open to anyone: you still log in to Home Assistant to connect an app, and its
 guide offers [Home Assistant Link](https://www.home-assistant.io/integrations/cloud/) for remote access. Not every app
-needs it either: the guide's example for Codex uses an address inside your home.
+needs remote access either: the guide's [example for
+Codex](https://www.home-assistant.io/integrations/mcp_server/#example-codex) uses an address inside your home. [For
+Claude Code](https://www.home-assistant.io/integrations/mcp_server/#example-claude-code), it asks for an HTTPS address
+and uses your remote one.
 
-- **Home Assistant's is simpler** if you only want to ask about Home Assistant or control it, and you already have
-  remote access.
+- **Home Assistant's is simpler** if you only want to ask about Home Assistant or control it, and your AI app can
+  already reach it.
 - **labgate suits you better** if you want to look across several systems at once, or want finer control over what the
   agent may change.
 

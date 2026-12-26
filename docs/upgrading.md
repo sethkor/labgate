@@ -35,6 +35,9 @@ before. If you use the Claude Code plugin and never gave it your gateway's name,
 - **New: an [extension for Claude Desktop](../mcp/README.md#claude-desktop)**, on the release page. The gateway doesn't
   change for it. If you added the server to `claude_desktop_config.json` by hand, take that out when you install the
   extension, or its tools are there twice.
+- **New: [live video from UniFi Protect](devices.md#9-live-video).** The gateway doesn't change for it: the plugin now
+  tells your agent how. Reading the address of a stream that exists is a read; setting one up needs a `writes:` line that
+  allows it. The address works like a password until the stream is removed.
 
 **Going back to 0.13.0:** nothing to take out. The older plugin's default is `gw` again, which is fine if your `Host`
 line has that name. If it has only `labgate`, run `/plugin configure labgate@labgate` and enter `labgate`.

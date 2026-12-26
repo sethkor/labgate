@@ -197,7 +197,7 @@ def check(env, ts):
               "(a left-out plugin may add it; else a typo, refused once nothing is left out)")
     for line in secrets.source_check(env):
         print(line)
-    width = max([5, *map(len, ts)])   # the names' column: the longest target's, at least the cert lines' own
+    width = max([5, *map(len, ts)])   # the names' column: the longest target's (the cert lines below keep 5)
     conns = {}
     for name in ts:
         # it reads its own credentials (per box, say): none connected first

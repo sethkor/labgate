@@ -103,6 +103,25 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
   `/viewers`, `/liveviews`. `PATCH /cameras/{id}` for settings (a write).
 - A camera's picture: `GET /cameras/{id}/snapshot` with `<gw>_unifi-protect_fetch` (`?highQuality=true` for a sharper one),
   where the gateway allows it. There's no call for recordings.
+- **Live video** ("show me a live stream of the front door"): a chat can't play it, but a player on the user's computer
+  can. Don't open Protect's web page first.
+  1. `GET /cameras/{id}/rtsps-stream` gives an address per quality (`high`, `medium`, `low`, and `package` on
+     cameras that have one), or null where none is set up.
+  2. All null: offer to set one up, `POST /cameras/{id}/rtsps-stream` with `{"qualities": ["medium"]}`. It's a write, so get
+     the user's OK, and say the stream stays until it's removed. Refused, or the user says no: offer a picture instead.
+  3. If you can run programs on the user's computer and it has `ffplay`, play it. The stream port has a certificate the
+     recorder made itself, kept in `~/.config/labgate/protect-stream-<host>.pem` (`<host>` is the one in the address).
+     If that file is missing or empty, ask the user before you save it, as whatever answers then is trusted from then on:
+     `mkdir -p ~/.config/labgate`, then `openssl s_client -connect <host>:7441 </dev/null 2>/dev/null |
+     openssl x509 > ~/.config/labgate/protect-stream-<host>.pem`. Play it with `ffplay -rtsp_transport tcp
+     -tls_verify 1 -ca_file ~/.config/labgate/protect-stream-<host>.pem -verifyhost unifi.local '<address>'`.
+     Use the same file next time. If it stops matching, tell the user; don't save a new one or turn the check off.
+     If you can't run a player, give the user the address to open in one of theirs.
+  4. Offer to remove a stream you set up: `DELETE /cameras/{id}/rtsps-stream?qualities=medium`. Never remove one that was
+     there before: something else may be using it.
+
+  The address works like a password for that camera: anyone who can reach the recorder can watch with it. Show it only to
+  the user, and only when they need it.
 - Waiting for a ring, motion or a detection (`<gw>_unifi-protect_listen`): `{"feed": "events", "seconds": 120, "events": 1,
   "match": {"item.type": "ring"}}`. If nothing comes, leave out `match` to see what the events look like.
 

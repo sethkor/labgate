@@ -26,6 +26,9 @@ before.
 - **`--jq` can't pass jq an option any more:** text that starts with `-`, such as `-n` or `-f`, is always read as a
   filter. A filter that starts with a minus sign, such as `-1` or `-(.x)`, works as before.
 - **Two more words are refused in a `--jq` filter:** `get_jq_origin` and `get_prog_origin`.
+- **New: an [extension for Claude Desktop](../mcp/README.md#claude-desktop)**, on the release page. The gateway doesn't
+  change for it. If you added the server to `claude_desktop_config.json` by hand, take that out when you install the
+  extension, or its tools are there twice.
 
 **Going back to 0.13.0:** nothing to take out.
 

@@ -76,7 +76,8 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
    must be loaded in `ssh-agent`.
 2. Get `labgate_mcp.py`: it's one file, in `mcp/` of a checkout or an unpacked
    [release](https://github.com/sethkor/labgate/releases/latest). Copy it anywhere. For Claude Code, skip to the
-   [plugin](#claude-code) below, which ships it.
+   [plugin](#claude-code) below, which ships it,
+   and for Claude Desktop to the [extension](#claude-desktop).
 3. Check it on its own: `python3 labgate_mcp.py --host gw </dev/null` prints how many tools it found, the gateway's
    name and your role, then exits. If ssh failed, it says why.
 4. Add it to your client, below.
@@ -182,7 +183,29 @@ Name each tool: never allow the whole server (`mcp__labgate`), which would allow
 
 ## Claude Desktop
 
-Settings → Developer → Edit Config (`claude_desktop_config.json`):
+These are for Claude Desktop's ordinary chats. In its Claude Code sessions, use the [plugin](#claude-code).
+
+**As an extension** (in releases after 0.13.0), with no Python to install and no file to edit. It's been tested on macOS
+only; Linux may work, but nobody has tried it:
+
+1. Do step 1 of [Install](#install), and check that `ssh -o BatchMode=yes gw help` works.
+2. Download `labgate-vX.Y.Z.mcpb` from the [latest release](https://github.com/sethkor/labgate/releases/latest).
+3. Open it with Claude Desktop, or drag it onto Settings → Extensions, and choose Install. Claude Desktop warns that the
+   extension can reach everything on your computer: it runs as you, like any program you install.
+4. In Settings → Extensions, choose Configure, enter your `Host` alias as the gateway and turn the extension on. The
+   timeout and [read-only](#read-only) settings are there too.
+
+- **It downloads Python if it needs to.** Claude Desktop runs the server with [uv](https://docs.astral.sh/uv/). The
+  first start fetches uv and a Python where they're missing, so it needs the internet and can take a few minutes.
+- **It isn't signed**, so Claude Desktop can't tell you who made it. Get it only from this repository's releases, and
+  [check it](../docs/verify-release.md#the-claude-desktop-extension) if you like.
+- **It doesn't update itself.** For a new release, download and install its file the same way.
+- **ssh can't ask you anything.** If the terminal works but the extension says `Permission denied`, your key may be only
+  in `ssh-agent`, which Claude Desktop may not pass on. If your agent's socket has a fixed path, as 1Password's does,
+  name it with `IdentityAgent` in that `Host`'s entry in `~/.ssh/config`. macOS's own agent gets a new path at each
+  login, so with that one use a key file without a passphrase, only for this gateway.
+
+**Or by hand**, on any system: Settings → Developer → Edit Config (`claude_desktop_config.json`):
 
 ```json
 {
@@ -223,6 +246,8 @@ With the plugin already installed, change the setting with `/plugin configure la
 server by hand for the other gateways, remove that one (`claude mcp remove <its name>`), or their tools are there twice;
 permissions you gave its tools need the plugin's tool names ([Permissions](#claude-code)).
 
+The Claude Desktop extension has the same setting, in Settings → Extensions.
+
 To offer only the reads of one of them, put `=read-only` after it: `gw,gw2=read-only` ([Read-only](#read-only)). Each
 gateway adds its own tool definitions to what your client loads.
 
@@ -250,7 +275,8 @@ gateway adds its own tool definitions to what your client loads.
 `--read-only` leaves out every tool that isn't a read: the `_write` tools, a backup, and any call the gateway doesn't
 publish read rules for. It's for trying labgate out, or for a session that should only look, whatever your key's role
 may do. In the plugin it's the "Read-only" setting, off by default (`--config read_only=true` when you install it, or
-`/plugin configure labgate@labgate` later). `--read-only false` is the same as leaving it out.
+`/plugin configure labgate@labgate` later), and the Claude Desktop extension has the same one. `--read-only false` is
+the same as leaving it out.
 
 That covers every gateway. **For one of [several](#several-gateways)**, put `=read-only` after its host instead, with no
 spaces (since v0.6.0): `--host gw --host gw2=read-only`, or `gateway_host=gw,gw2=read-only` in the plugin. `gw` keeps

@@ -1,0 +1,84 @@
+{
+  "manifest_version": "0.4",
+  "name": "labgate",
+  "display_name": "labgate",
+  "description": "Let Claude read and change your homelab devices (UniFi, Home Assistant, Proxmox and more) through your own labgate gateway, without giving it their API keys",
+  "long_description": "You need your own labgate gateway first, and `ssh -o BatchMode=yes gw help` must work from this computer with your own Host alias in place of gw. The extension runs beside Claude, holds no device keys, and turns each tool call into one ssh command to your gateway, which checks and logs it.\n\nSet-up: https://github.com/sethkor/labgate/blob/main/mcp/README.md#claude-desktop",
+  "author": {
+    "name": "labgate contributors",
+    "url": "https://github.com/sethkor/labgate"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sethkor/labgate.git"
+  },
+  "homepage": "https://github.com/sethkor/labgate",
+  "documentation": "https://github.com/sethkor/labgate/blob/main/mcp/README.md",
+  "support": "https://github.com/sethkor/labgate/discussions",
+  "privacy_policies": [
+    "https://github.com/sethkor/labgate/blob/main/PRIVACY.md"
+  ],
+  "icon": "icon.png",
+  "license": "Apache-2.0",
+  "keywords": [
+    "homelab",
+    "proxmox",
+    "home-assistant",
+    "unifi",
+    "ssh",
+    "mcp"
+  ],
+  "server": {
+    "type": "uv",
+    "entry_point": "server/labgate_mcp.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${__dirname}",
+        "server/labgate_mcp.py",
+        "--host",
+        "${user_config.gateway_host}",
+        "--timeout",
+        "${user_config.timeout}",
+        "--read-only",
+        "${user_config.read_only}"
+      ]
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "linux"
+    ],
+    "runtimes": {
+      "python": ">=3.11"
+    }
+  },
+  "user_config": {
+    "gateway_host": {
+      "type": "string",
+      "title": "Gateway SSH host (or several)",
+      "description": "The Host alias in ~/.ssh/config for your labgate gateway (its key, user and address live there), e.g. gw. For several gateways, separate them with commas; =read-only after one offers only its read tools: gw,gw2=read-only",
+      "required": true
+    },
+    "timeout": {
+      "type": "number",
+      "title": "Call timeout (seconds)",
+      "description": "Seconds to wait for one gateway call; a verb with its own timeout (such as a backup) gets at least that plus 30",
+      "default": 60,
+      "min": 5,
+      "max": 3600,
+      "required": true
+    },
+    "read_only": {
+      "type": "boolean",
+      "title": "Read-only",
+      "description": "Offer only the read tools, of every gateway, whatever your role may do. For one of several, put =read-only after its host instead. A convenience on this machine: what stops a write is the role and the writes: rules on the gateway",
+      "default": false,
+      "required": false
+    }
+  }
+}

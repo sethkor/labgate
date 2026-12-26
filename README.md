@@ -371,7 +371,10 @@ claude plugin marketplace add sethkor/labgate
 claude plugin install labgate@labgate --config gateway_host=gw
 ```
 
-Updates, pinning a release, permissions, Claude Desktop and other clients: [mcp/README.md](mcp/README.md).
+For Claude Desktop's ordinary chats, releases after 0.13.0 have an [extension](mcp/README.md#claude-desktop): download it,
+open it and enter your `Host` alias.
+
+Updates, pinning a release, permissions and other clients: [mcp/README.md](mcp/README.md).
 
 ### MCP or SSH?
 
@@ -604,7 +607,8 @@ says an answer was cut short is on stderr too, not at the end of the answer.
 
 **Checking a release** (optional): its tarball's provenance attestation, pinned to the release workflow on `main`
 (why the pins matter, and checking the signed tag: [docs/verify-release.md](docs/verify-release.md)). For the guided
-installer, put `labgate-install.sh` in place of the tarball's name as the file to check; the bundle is the same.
+installer or the Claude Desktop extension, put its name in place of the tarball's as the file to check; the bundle is the
+same.
 
 ```sh
 v=X.Y.Z
@@ -706,8 +710,8 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Design](docs/design.md): roles, the forced command, audit and Slack, secrets backends, plugins
 - [Setting up each device](docs/devices.md): a least-privilege key, the settings and the first calls for UniFi
   Protect, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server and Frigate
-- [MCP server and Claude Code plugin](mcp/README.md): labgate's tools in Claude Desktop, Claude Code and other MCP
-  clients, with reads and writes as separate tools
+- [MCP server, Claude Code plugin and Claude Desktop extension](mcp/README.md): labgate's
+  tools in Claude Desktop, Claude Code and other MCP clients, with reads and writes as separate tools
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't
 - [Names and certificates](docs/names-and-certificates.md): internal names, a private CA, and publicly-trusted device
   certificates from a registered domain without publishing addresses or making devices reachable

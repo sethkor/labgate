@@ -1,7 +1,7 @@
 # Privacy
 
-This covers labgate: the gateway, its MCP server and its Claude Code plugin. You run all of it yourself, on your own
-machines.
+This covers labgate: the gateway, its MCP server, its Claude Code plugin and its Claude Desktop extension.
+You run all of it yourself, on your own machines.
 
 **The labgate project collects nothing.** labgate has no telemetry, analytics, accounts or update checks, and no server
 run by the project. The maintainers never receive your device data, your keys or how you use it.
@@ -18,11 +18,13 @@ run by the project. The maintainers never receive your device data, your keys or
 An agent with a shell can also run `ssh` to the gateway itself, without the MCP server. The rest is the same, but a file
 it downloads or uploads that way is wherever its command says.
 
-Three parts of this can involve other companies:
+Four parts of this can involve other companies:
 
 - **Your AI client** normally sends what a tool returns to the company that runs its model, such as Anthropic for
   Claude. That company's privacy terms and your settings with it apply, not this page. Whatever the agent can read
   through the gateway can end up there, so give it a role and device keys that read only what you're happy to share.
+- **Claude Desktop's extension** needs uv and Python. Where they're missing, Claude Desktop downloads them from the
+  companies that publish them, such as GitHub.
 - **Slack is off by default**, and labgate works without it. If you [set it up](docs/slack.md), the gateway posts
   writes, admin calls, refusals and warnings to your own workspace. A post can name the call's path, where it
   came from and its role.
@@ -55,9 +57,10 @@ The MCP server holds no credentials of its own: `ssh` uses your key as it does f
 
 ## Removing your data
 
-Uninstall the plugin and delete any files it downloaded. Then delete the gateway's whole guest, which takes its keys, log
-and state with it, and any backups you made of it. Revoke the device keys on the devices, and the Slack webhook if there
-is one. Posts in Slack and your AI client's history are deleted there. The project holds nothing to delete.
+Uninstall the plugin or the extension and delete any files it downloaded. Then delete the gateway's whole guest, which
+takes its keys, log and state with it, and any backups you made of it. Revoke the device keys on the devices, and the
+Slack webhook if there is one. Posts in Slack and your AI client's history are deleted there. The project holds nothing
+to delete.
 
 ## Downloads and GitHub
 

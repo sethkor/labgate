@@ -4,7 +4,8 @@
 # hass and udm. Absent refuses every write (REST, hass ws, udm backup) before anything is sent and allows every read;
 # open allows any write; one-line and full-form rules ({name} one segment, match, body, values, roles); .., ., //, %
 # and \ refused first; query: and a webhook segment only where a rule names them, and help --json's words for them; an unknown preset or role, roles: [admin] and ws: on a type without WebSocket refuse
-# every call; a hass ws rule; check's writes line; every writes: example in the docs (UniFi Access end to end is in
+# every call; a hass ws rule; check's writes line; a shipped preset; a refusal before its target's credentials are
+# read; a caller's write budget; every writes: example in the docs (UniFi Access end to end is in
 # test-labgate-targets-unifi.sh). Parsing details on labgate.writes directly. No network beyond
 # 127.0.0.1. Needs python3-yaml and openssl. Run: tests/test-labgate-writes.sh
 set -uo pipefail
@@ -32,13 +33,14 @@ def audit_has(audit, *fields):
 SECRETS = {"PVE_TOKEN_ID": "agent@pve!t", "PVE_TOKEN_SECRET": "s-pve", "HASS_TOKEN": "tok-hass",
            "UDM_API_KEY": "udm-key"}
 n = 0
-def gateway(targets, notify="notify: none\n", plugins=False):
+def gateway(targets, notify="notify: none\n", plugins=False, secrets=SECRETS, more=""):
     """A fresh install with labgate.yaml's targets: section (text, indented two spaces) and every device key; plugins:
-    the tests' demo plugin in lib/plugins/ (a rule may name a plugin's role: scoped, from demo.py)."""
+    the tests' demo plugin in lib/plugins/ (a rule may name a plugin's role: scoped, from demo.py). more: further
+    gateway: settings (", max_writes_per_window: 2")."""
     global n
     n += 1
-    return stubhttp.Gateway(os.path.join(T, f"gw{n}"), f"gateway: {{name: gw}}\n{notify}targets:\n{targets}",
-                            SECRETS, plugins=plugins)
+    return stubhttp.Gateway(os.path.join(T, f"gw{n}"), f"gateway: {{name: gw{more}}}\n{notify}targets:\n{targets}",
+                            secrets, plugins=plugins)
 
 def refused(gw, target, *args, want="", role="agent"):
     """hl refuses the call: exit 3, nothing reaches the stub, a not-allowed refusal against target naming
@@ -158,6 +160,7 @@ rules = gateway(f"""  pve:
           path: /nodes/{{node}}/qemu/{{vmid}}/snapshot/{{snap}}
           roles: [agent, scoped]
         - {{method: PUT, path: '/nodes/{{node}}/qemu/{{vmid}}/config', body: [description]}}
+        - {{method: POST, path: '/nodes/{{node}}/qemu/{{vmid}}/status/reboot', roles: [scoped]}}
   hass:
     type: home-assistant
     url: '{URL}'
@@ -165,6 +168,7 @@ rules = gateway(f"""  pve:
       rules: [POST /services/light/turn_on]
       ws:
         - {{type: call_service, values: {{domain: light}}}}
+        - {{type: config/area_registry/update, roles: [scoped]}}
 """, plugins=True)
 S = "/nodes/pve-1/qemu/101/snapshot"
 check("one-line rule: allowed", *sent(rules, "pve", "POST", "/nodes/pve-1/qemu/101/status/start"))
@@ -204,6 +208,11 @@ check("values: the string yes refused", *refused(rules, "pve", "POST", S,
                                                                   '{"snapname":"auto-1","vmstate":"yes"}'))
 check("body: a body that isn't an object refused", *refused(rules, "pve", "POST", S, "[1]", want="JSON object"))
 check("roles: listed, the caller role allowed", *sent(rules, "pve", "DELETE", S + "/auto-1"))
+check("roles: a write whose rule lists only another role is refused, nothing sent",
+      *refused(rules, "pve", "POST", "/nodes/pve-1/qemu/101/status/reboot",
+               want="role agent isn't one the rule allows"))
+check("... a hass ws rule's too", *refused(rules, "hass", "ws", '{"type":"config/area_registry/update"}',
+                                           want="role agent isn't one the rule allows"))
 check("a flow-mapping rule with a quoted {name} path loads and allows",
       *sent(rules, "pve", "PUT", "/nodes/pve-1/qemu/101/config", '{"description":"x"}'))
 check("role admin isn't limited by rules",
@@ -230,6 +239,61 @@ check("hass ws rule: another type refused", *refused(rules, "hass", "ws", '{"typ
 check("hass ws: a read still goes", *sent(rules, "hass", "ws", '{"type":"get_states"}'))
 rc, out, err, audit = rules.run("check", stub=stub)
 check("rules: check has no writes line", rc == 0 and not any(l.startswith("writes ") for l in out.splitlines()), out)
+
+# --- a shipped preset, end to end -------------------------------------------------------------------------------------
+stub.answer("POST", r"/proxy/network/integration/v1/sites/[^/]+/devices/[^/]+/actions", body={})
+pre = gateway(f"  udm:\n    type: unifi-network\n    url: '{URL}'\n    writes: {{presets: [restart-devices]}}\n")
+ACTIONS = "/proxy/network/integration/v1/sites/site-1/devices/dev-1/actions"
+check("preset restart-devices: a restart goes", *sent(pre, "udm", "POST", ACTIONS, '{"action":"RESTART"}'))
+check("... to that path, with that body and the target's key", stub.requests[-1]["path"] == ACTIONS
+      and json.loads(stub.requests[-1]["body"]) == {"action": "RESTART"}
+      and stub.requests[-1]["headers"].get("x-api-key") == "udm-key", stub.requests[-1])
+check("... another action refused", *refused(pre, "udm", "POST", ACTIONS, '{"action":"ADOPT"}',
+                                             want="action isn't a value the rule allows"))
+check("... no body refused", *refused(pre, "udm", "POST", ACTIONS, want="no action, which the rule needs"))
+check("... another key beside it refused", *refused(pre, "udm", "POST", ACTIONS, '{"action":"RESTART","x":1}',
+                                                    want="body key x"))
+check("... another write refused", *refused(pre, "udm", "POST", "/proxy/network/integration/v1/sites/site-1/devices",
+                                            '{"action":"RESTART"}', want="no rule"))
+
+# --- refused before the target's credentials are read -----------------------------------------------------------------
+# Each key is a secret-refs one the boot fetch never gave, so reading it is a refusal of its own (secret-unavailable)
+unread = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}']}}\n  hass: {{type: home-assistant, url: '{URL}'}}\n"
+                 f"  udm: {{type: unifi-network, url: '{URL}'}}\n"
+                 "secret_sources:\n  vault: {command: [/bin/false, '{ref}']}\n",
+                 secrets={"PVE_TOKEN_ID": "agent@pve!t"},
+                 more=f", run_dir: /run/labgate-test-{os.getpid()}")   # never made: no fetched copy
+with open(os.path.join(unread.dir, "secret-refs"), "w") as f:
+    f.write("PVE_TOKEN_SECRET=vault:a\nHASS_TOKEN=vault:b\nUDM_API_KEY=vault:c\n")
+os.chmod(f.name, 0o644)
+for args in (("pve", "GET", "/version"), ("hass", "ws", '{"type":"get_states"}'), ("udm", "backups")):
+    k = len(stub.requests)
+    rc, out, err, audit = unread.run(*args, stub=stub)
+    check(f"a key that can't be read: {' '.join(args[:2])}, a read, is refused secret-unavailable, nothing sent",
+          rc == 3 and len(stub.requests) == k and audit_has(audit, "event=refused", "reason=secret-unavailable"),
+          (rc, err, audit))
+for args in (("pve", "POST", "/nodes/pve-1/qemu/101/status/start"),
+             ("hass", "ws", '{"type":"call_service","domain":"light","service":"turn_on"}'), ("udm", "backup")):
+    check(f"... {' '.join(args[:2])}, a write writes: refuses, is refused for that, its key never read",
+          *refused(unread, *args, want="read-only"))
+
+# --- the write budget (gateway.max_writes_per_window) -----------------------------------------------------------------
+few = gateway(f"  pve: {{type: proxmox-ve, url: ['{URL}'], writes: open}}\n", more=", max_writes_per_window: 2")
+START = "/nodes/pve-1/qemu/101/status/start"
+for i in (1, 2):
+    check(f"write budget of 2: write {i} goes", *sent(few, "pve", "POST", START))
+k = len(stub.requests)
+rc, out, err, audit = few.run("pve", "POST", START, stub=stub)
+check("... write 3 is refused (exit 3, write-budget), naming the setting, nothing sent and no start line",
+      rc == 3 and len(stub.requests) == k and audit_has(audit, "event=refused", "reason=write-budget", "target=pve")
+      and "status=start" not in audit and "more than 2 writes" in err and "max_writes_per_window" in err,
+      (rc, err, audit))
+check("... a read still goes", *sent(few, "pve", "GET", "/version"))
+check("... and the admin role's write", *sent(few, "pve", "POST", START, role="admin"))
+k = len(stub.requests)
+rc, out, err, audit = few.run("pve", "POST", START, stub=stub, env={"SSH_CONNECTION": "192.0.2.9 5 192.0.2.2 22"})
+check("... and a write from another address, which has a budget of its own", rc == 0 and len(stub.requests) == k + 1,
+      (rc, err, audit))
 
 # --- query: and a webhook segment ------------------------------------------------------------------------------------
 asks = gateway(f"""  pve:

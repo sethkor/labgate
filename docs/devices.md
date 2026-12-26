@@ -348,7 +348,7 @@ ssh labgate "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/rtsps-
 ```
 
 If they're all `null`, set one up in Protect, or let the agent do it. That's a write, so it needs `writes:`. This allows
-setting up and removing streams on one camera (put its id in place of `<id>`):
+setting up and removing streams on one camera (put its own id in both paths):
 
 ```yaml
   unifi-protect:
@@ -356,10 +356,10 @@ setting up and removing streams on one camera (put its id in place of `<id>`):
     writes:
       rules:
         - method: POST
-          path: /proxy/protect/integration/v1/cameras/<id>/rtsps-stream
+          path: /proxy/protect/integration/v1/cameras/0123456789abcdef01234567/rtsps-stream
           body: [qualities]
         - method: DELETE
-          path: /proxy/protect/integration/v1/cameras/<id>/rtsps-stream
+          path: /proxy/protect/integration/v1/cameras/0123456789abcdef01234567/rtsps-stream
           query: [qualities]
 ```
 

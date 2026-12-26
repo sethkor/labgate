@@ -189,9 +189,10 @@ These are for Claude Desktop's ordinary chats. In its Claude Code sessions, use 
 
 1. Do step 1 of [Install](#install), and check that `ssh -o BatchMode=yes gw help` works.
 2. Download `labgate-vX.Y.Z.mcpb` from the [latest release](https://github.com/sethkor/labgate/releases/latest).
-3. Open it with Claude Desktop, or choose it in Settings → Extensions → Advanced settings → Install Extension.
-4. Enter your `Host` alias as the gateway, and turn the extension on. The timeout and
-   [read-only](#read-only) settings are there too.
+3. Open it with Claude Desktop, or drag it onto Settings → Extensions, and choose Install. Claude Desktop warns that the
+   extension can reach everything on your computer: it runs as you, like any program you install.
+4. In Settings → Extensions, choose Configure, enter your `Host` alias as the gateway and turn the extension on. The
+   timeout and [read-only](#read-only) settings are there too.
 
 - **It downloads Python if it needs to.** Claude Desktop runs the server with [uv](https://docs.astral.sh/uv/). The
   first start fetches uv and a Python where they're missing, so it needs the internet and can take a few minutes.

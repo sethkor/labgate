@@ -102,7 +102,20 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
 - `/proxy/protect/integration/v1/meta/info`, `/cameras`, `/cameras/{id}`, `/nvrs`, `/sensors`, `/lights`,
   `/viewers`, `/liveviews`. `PATCH /cameras/{id}` for settings (a write).
 - A camera's picture: `GET /cameras/{id}/snapshot` with `<gw>_unifi-protect_fetch` (`?highQuality=true` for a sharper one),
-  where the gateway allows it. There's no call for recordings.
+  where the gateway allows it.
+- **The past** (pictures, video, events) is under another root, `/proxy/protect/api`, and works only if the owner has set up
+  a local user. Only these calls exist there, all `GET`; don't try others. Times are in milliseconds since 1970, in UTC: work
+  them out from the user's time zone.
+  - `/events?start=<ms>&end=<ms>&limit=100&orderDirection=DESC`, also `types=ring` (`motion`, `smartDetectZone`; repeat it for
+    more). Give `start` and `end` together, or `limit`. Narrow with jq: `.[]|{id,type,camera,start,end,smartDetectTypes}`.
+    One event: `/events/{id}`.
+  - With `<gw>_unifi-protect_fetch`: `/events/{id}/thumbnail` (there once the event has ended),
+    `/cameras/{id}/recording-snapshot?ts=<ms>` (may be a few seconds off), and
+    `/video/export?camera={id}&start=<ms>&end=<ms>`, an MP4 that's saved on the user's machine. Keep it to a minute or two.
+  - "needs a local user": say that the owner can set one up (labgate's docs/devices.md, "Past pictures, video and
+    events"), and offer a picture from now. A 403 is that user's role. A 404 is no recording at that time, or a Protect
+    update that moved the address. After a refused sign-in don't retry: labgate waits a minute, and the owner has to fix it.
+  - It shows people's homes and habits: fetch what was asked for, no more.
 - Waiting for a ring, motion or a detection (`<gw>_unifi-protect_listen`): `{"feed": "events", "seconds": 120, "events": 1,
   "match": {"item.type": "ring"}}`. If nothing comes, leave out `match` to see what the events look like.
 

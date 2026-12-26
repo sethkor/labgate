@@ -37,6 +37,7 @@ the audit log.
 | Type | Key names (a target called `<name>`) |
 |---|---|
 | `unifi-network`, `unifi-protect` | `<NAME>_API_KEY` |
+| `unifi-protect`, only for [past pictures, video and events](devices.md#9-past-pictures-video-and-events) | also `<NAME>_USERNAME` and `<NAME>_PASSWORD` |
 | `unifi-access`, `home-assistant` | `<NAME>_TOKEN` |
 | `proxmox-ve`, `proxmox-backup` | `<NAME>_TOKEN_ID` and `<NAME>_TOKEN_SECRET` |
 | `frigate` | `<NAME>_USERNAME` and `<NAME>_PASSWORD` |

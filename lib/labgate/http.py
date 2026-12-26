@@ -97,7 +97,8 @@ def pinned_tls(pin, name=None, port=None):
     return ctx
 
 
-AUTH_HEADERS = ("authorization", "x-api-key")   # every target's credential header (Target.auth), lower case
+# every target's credential headers (Target.auth, labgate.session), lower case
+AUTH_HEADERS = ("authorization", "x-api-key", "cookie", "x-csrf-token")
 
 
 class KeepCredentialsHome(urllib.request.HTTPRedirectHandler):

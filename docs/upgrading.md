@@ -23,6 +23,12 @@ how to turn it off.
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`, and your agent can do nothing it couldn't
 before. If you use the Claude Code plugin and never gave it your gateway's name, read the first point.
 
+- **New, if you want it: past pictures, video and events from UniFi Protect.** They need a local user on the console, whose
+  name and password you save with `setkey` ([how, and what to know first](devices.md#9-past-pictures-video-and-events)).
+  Until you do, nothing changes. Once you do, your agent can look at everything Protect has recorded, unless the target's
+  `downloads:` line limits it. It hasn't been tried on a real console yet.
+- **labgate now refuses the rest of Protect's private API** (`/proxy/protect/api/…`) itself. The API key never worked there:
+  the console answered 401. A `writes:` rule for such a path still loads, and still does nothing.
 - **The usual SSH alias is now `labgate`, not `gw`** (and `labgate-admin`, not `gw-admin`): the installer prints it, and
   it's the plugin's default. Nothing on the gateway changes, and a `Host gw` entry you already have keeps working.
   Only if you installed the plugin without giving a gateway name, so it used `gw`, do you need to act: after you
@@ -36,7 +42,9 @@ before. If you use the Claude Code plugin and never gave it your gateway's name,
   change for it. If you added the server to `claude_desktop_config.json` by hand, take that out when you install the
   extension, or its tools are there twice.
 
-**Going back to 0.13.0:** nothing to take out. The older plugin's default is `gw` again, which is fine if your `Host`
+**Going back to 0.13.0:** nothing to take out, unless you named a Protect target's `username` or `password` in a `keys:`
+line: remove those first, or the older version refuses every call. If you saved a Protect local user, the older version
+ignores it; delete that user on the console if you won't use it again. The older plugin's default is `gw` again, which is fine if your `Host`
 line has that name. If it has only `labgate`, run `/plugin configure labgate@labgate` and enter `labgate`.
 
 ## From 0.12.0 or 0.12.1 to 0.13.0

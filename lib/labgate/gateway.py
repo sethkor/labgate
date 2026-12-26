@@ -119,9 +119,12 @@ def target_problem(t, plugin_names, secret_keys=()):
     why = name_problem(t.name, plugin_names)
     if why:
         return f"targets.{t.name}: {why}; give the target another name (its type: line keeps the module)"
-    for slot in config.TYPES[t.type]["slots"]:
+    def plugins_own(k):
+        return any(k == p or p.endswith("_") and k.startswith(p) for p in (*PLUGIN_SECRET_KEYS, *secret_keys))
+    t.unset |= {s for s in t.implied() if plugins_own(t.key(s))}   # not an error: config.Target.implied
+    for slot in t.slots():
         k = t.key(slot)
-        if any(k == p or p.endswith("_") and k.startswith(p) for p in (*PLUGIN_SECRET_KEYS, *secret_keys)):
+        if plugins_own(k):
             return f"targets.{t.name}: its {slot} would be {k}, a plugin's secret (another name, or a keys: line)"
     return None
 

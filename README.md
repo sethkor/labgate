@@ -53,7 +53,7 @@ setups are welcome, a UDR or Cloud Gateway most of all.
 
 You ask your agent in plain words. The agent works out which calls to make, and labgate decides whether each one may go
 and makes it. labgate has no list of supported API calls: it can pass on almost any call the device's API has (Frigate's
-reads are the exception). These
+reads and UniFi Protect's recordings are the exceptions). These
 things decide what works for you:
 
 - **Your `writes:` lines** in `labgate.yaml`: which changes the agent may make. Without them it can only look.
@@ -69,7 +69,7 @@ things decide what works for you:
 | Device | It can look at | With `writes:` and a key that allows it, it can also |
 |---|---|---|
 | UniFi Network | Connected devices, access points and switches, networks, Wi-Fi, port forwards, firewall rules, logs, the list of backups | Change those settings, restart equipment, take a backup |
-| UniFi Protect | Cameras, sensors and lights: names, settings, whether they're connected | Change their settings, move cameras that can turn, arm and disarm the alarm |
+| UniFi Protect | Cameras, sensors and lights: names, settings, whether they're connected; past events, pictures and video with [a local user](docs/devices.md#9-past-pictures-video-and-events) | Change their settings, move cameras that can turn, arm and disarm the alarm |
 | UniFi Access | Doors, readers, who opened which door and when; users and visitors if the token allows | Unlock doors, manage users, visitors and who may open what. [Read this first](docs/devices.md#6-writes-unlocking-a-door) |
 | Home Assistant | Every entity's state, areas, devices, automations | Turn things on and off, run scripts, create and edit automations |
 | Proxmox VE | Nodes, virtual machines, containers, storage, tasks, backup jobs | Start, stop, move and change guests |
@@ -118,6 +118,8 @@ off](docs/design.md#downloads-which-files-may-be-returned), and [what to think a
 first](docs/threat-model.md#residual-risks)):
 
 - UniFi Protect: *"Show me the driveway camera."* ([how](docs/devices.md#8-pictures-from-a-camera))
+- UniFi Protect: *"Show me the driveway camera at 2 this morning."* (needs [a local user on the
+  console](docs/devices.md#9-past-pictures-video-and-events))
 - Home Assistant: *"Is there a parcel at the front door? Look at the camera."*
   ([how](docs/devices.md#8-pictures-from-a-camera-1))
 - Proxmox VE: *"Get this file out of last night's backup of the web server."*
@@ -320,8 +322,8 @@ Four limits that are easy to trip over:
   Assistant history call with an encoded time (`T00%3A00`). Plain characters work (`T00:00`), and a `%` after the `?`
   is fine. Otherwise a target without `writes:` refuses it, and only `writes: open` allows it; UniFi Access always
   refuses it. [Why, and the one exception](docs/design.md#the-read-allowlist).
-- **What the device's API leaves out:** UniFi Protect's has no list of past events or recordings, so *"What did the
-  cameras see last night?"* has no call behind it, with labgate or without.
+- **What the device's API key leaves out:** UniFi Protect's can't see past events or recordings, so *"What did the
+  cameras see last night?"* needs [a local user on the console as well](docs/devices.md#9-past-pictures-video-and-events).
 - **Some questions count as changes:** Home Assistant answers a few questions through a service call. Asking for the
   weather forecast, a calendar's events or a to-do list counts as looking. Every other service call counts as a change,
   and so does checking Home Assistant's configuration, which can install software. Without a `writes:` line that allows
@@ -712,6 +714,7 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Design](docs/design.md): roles, the forced command, audit and Slack, secrets backends, plugins
 - [Setting up each device](docs/devices.md): a least-privilege key, the settings and the first calls for UniFi
   Protect, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server and Frigate
+- [UniFi Protect compared with Home Assistant](docs/protect-comparison.md): what labgate can do, and what's still missing
 - [MCP server, Claude Code plugin and Claude Desktop extension](mcp/README.md): labgate's
   tools in Claude Desktop, Claude Code and other MCP clients, with reads and writes as separate tools
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't

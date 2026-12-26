@@ -62,6 +62,8 @@ class Target:
     uploads.Upload as the body, which a check written for JSON wouldn't know. help lists them only where writes: is
     labgate's (Target.writes); another target says so in its own help.
     listen: how its events are listened to (a labgate.listen.Listen), which adds its method listen; None: it has none.
+    login: a second way in, for the calls it takes (labgate.session.LocalUser): they go with its session, never with
+    auth's key, and every other call with auth's alone. None: it has none.
     title and help: what help --json says of it (labgate.help): title, a few words (its
     type's, never a URL or host); help, {"call": the REST call's description (absent: no REST call),
     "verbs": [the schema's verb entries for its commands and methods, argv after the target's name], "hidden":
@@ -70,7 +72,7 @@ class Target:
     def __init__(self, base, auth, ctx, probe, unwrap=False, get_denied=(), read_posts=(), ws_read=None,
                  commands=None, methods=None, allowed=None, opt_in=False, owner=None, probe_fn=None, reads=False,
                  pin=None, needs=None, options=None, precheck=None, writes=None, title="", help=None, words=None,
-                 read_encoded=(), downloads=None, uploads=False, listen=None):
+                 read_encoded=(), downloads=None, uploads=False, listen=None, login=None):
         self.base, self.auth, self.ctx, self.probe, self.unwrap, self.pin = base, auth, ctx, probe, unwrap, pin
         self.needs = needs
         self.probe_fn, self.reads = probe_fn, reads
@@ -80,7 +82,7 @@ class Target:
         self.allowed, self.opt_in, self.owner = allowed, opt_in, owner
         self.options, self.precheck, self.words = dict(options or {}), precheck, words
         self.writes, self.downloads, self.uploads = writes, downloads, uploads
-        self.listen = listen
+        self.listen, self.login = listen, login
         if listen is not None:
             self.methods["listen"] = lambda env, arg: listening.call(env, arg, listen.target)
         self.title, self.help = title, dict(help or {})
@@ -175,14 +177,14 @@ class Connections(Mapping):
         return len(self.names)
 
 
-def connect(ts, name):
-    """ts[name], or the call refused before anything is sent when a credential the boot fetch should have given
+def connect(ts, name, login=None):
+    """ts[name] (login: the target's Target.login, for a call it takes, and its session instead), or the call refused before anything is sent when a credential the boot fetch should have given
     isn't there (fail closed; posted as a security refusal, secret-unavailable), or when it can't be signed in to (an
     error, exit 1, in the journal as the sign-in it was)."""
     try:
-        return ts[name]
+        return ts[name] if login is None else login.connect(ts.env)
     except secrets.SecretUnavailable as e:
         policy.refuse("secret-unavailable", f"{gateway.PROG}: {name}: {e} (refused, nothing sent)", name)
     except SignInFailed as e:
-        policy.audit("call", name, "POST", "/login", status=f"error:{type(e).__name__}")
+        policy.audit("call", name, "POST", login.LOGIN if login else "/login", status=f"error:{type(e).__name__}")
         sys.exit(f"{gateway.PROG}: {name}: {e} (the call itself wasn't sent)")

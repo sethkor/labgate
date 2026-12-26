@@ -231,6 +231,10 @@ def check(env, ts):
             print(f"{name:{width}} {'ok' if status < 400 else f'HTTP {status}'}")
         except Exception as e:
             print(f"{name:{width}} error: {e}")
+    for name in ts:   # a second way in, once an admin has saved it
+        login = policy.TARGETS[name].login
+        if login and login.set_up(env):
+            print(f"{name:{width}} local user {login.check(env)}")
     for fn in policy.PLUGINS.check_lines:
         try:   # a plugin's own line: its fault is its line, never check's
             got = fn(env, ts)
@@ -631,7 +635,10 @@ def _main(argv):
                                      f"{gateway.MAX_UPLOAD // (1024 * 1024)} MiB (gateway.max_upload_mib; refused, "
                                      "nothing sent)", target)
     # its credentials first (the boot fetch's copy for a secret-refs key): a failure refuses before anything is sent
-    conn = targets.connect(ts, target)
+    login = policy.TARGETS[target].login
+    if login and (policy.TARGETS[target].methods.get(method.lower()) or not login.takes(method.upper(), sent)):
+        login = None
+    conn = targets.connect(ts, target, login)
     owner = policy.TARGETS[target].owner
     why = owner and not policy.TARGETS[target].methods.get(method.lower()) and owner(conn, method.upper(), sent, body)
     if why:   # e.g. a plugin target's own check: its own read went, the call itself didn't
@@ -647,7 +654,7 @@ def _main(argv):
         logged = (target, method.upper(), policy.logged_path(target, method, path, body))
         policy.announce_call(*logged)
         if binary:
-            return download(conn, method, path, body, logged, raw)
+            return download(conn, method, path, body, logged, raw, login, env)
         # an upload's audit line has the files' names and size, never what's in them
         sent_files = {"fname": upload.names, "size": upload.size} if upload else {}
         with policy.no_hangup():
@@ -655,14 +662,28 @@ def _main(argv):
                 if upload:
                     status, out = http.upload(*conn, method, path, uploads.Stream(upload))
                 else:
-                    status, out = http.rest(*ts[target], method, path, body)
+                    status, out = _sent(login, env, conn, lambda c: http.rest(*c, method, path, body))
             except Exception as e:
                 if isinstance(e, uploads.UploadStopped):
                     sent_files["size"] = e.size   # what was passed on
                 policy.audit("call", *logged, status=f"error:{type(e).__name__}", **sent_files)
                 sys.exit(f"{gateway.PROG}: {type(e).__name__}: {e}")
             policy.audit("call", *logged, status=status, **sent_files)
+        if login:
+            _explain(login, status)
     return emit(status, out, opts["--jq"], int(opts["--max"]), raw)
+
+
+def _sent(login, env, conn, send):
+    """send(conn), or with a login (Target.login) through it, which signs in again if its session had ended."""
+    return login.send(env, conn, send) if login else send(conn)
+
+
+def _explain(login, status):
+    """What an error status most likely means for a login's call, on stderr."""
+    why = login.explain(status)
+    if why:
+        print(f"{gateway.PROG}: {why}", file=sys.stderr)
 
 
 def refuse_bad_binary(args, given):
@@ -710,15 +731,16 @@ def _to_stdout(data):
         view = view[os.write(sys.stdout.fileno(), view):]
 
 
-def download(conn, method, path, body, logged, raw):
+def download(conn, method, path, body, logged, raw, login=None, env=None):
     """A --binary call, once it's allowed and announced: the file's bytes on stdout as they come, and on stderr its
     type and size (not with --raw) or why it failed; stdout then has nothing, or the part that came. Its audit line has
     the type and size, never the content. Exit 0 for a whole file, or for one whose size the device never gave: that
     can't be checked, so stderr says it, with --raw too."""
-    base, headers, _, ctx = conn
     with policy.no_hangup():
         try:
-            status, size, ctype, sized, error = http.download(base, headers, ctx, method, path, body, _to_stdout)
+            # an error answer (a session that had ended) puts nothing on stdout, so a second try starts clean
+            status, size, ctype, sized, error = _sent(login, env, conn, lambda c: http.download(
+                c[0], c[1], c[3], method, path, body, _to_stdout))
         except http.DownloadStopped as e:
             policy.audit("call", *logged, status="error:DownloadStopped", size=e.size, ctype=e.ctype)
             sys.exit(f"{gateway.PROG}: DownloadStopped: {e}")
@@ -731,6 +753,8 @@ def download(conn, method, path, body, logged, raw):
             policy.audit("call", *logged, status=status, size=size, ctype=ctype)
     if error is not None:   # never on stdout: it would be saved as the file
         print(f"HTTP {status}\n{error[:gateway.DEFAULT_MAX]}".rstrip(), file=sys.stderr)
+        if login:
+            _explain(login, status)
         return 1
     if not raw:
         print(f"{ctype}, {size} bytes", file=sys.stderr)

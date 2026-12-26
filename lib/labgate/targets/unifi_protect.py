@@ -1,11 +1,13 @@
-"""labgate.targets.unifi_protect: UniFi Protect (type unifi-protect): its integration API, and its event feeds
-(listen).
+"""labgate.targets.unifi_protect: UniFi Protect (type unifi-protect): its integration API, its event feeds (listen), and,
+with a local user, past pictures, video and events from the API that Protect's own app uses.
 
 A name's patch point (tests) is this module's attribute, read at each
 call. Every import at the top: install.sh swaps lib/ under running calls.
 """
+import re
 
-from labgate import http, listen, targets
+from labgate import help as helpdoc   # not the builtin help
+from labgate import http, listen, policy, session, targets, writes
 from labgate.targets import Target
 
 # Named write rule sets for writes: [<preset>, …] (none yet)
@@ -14,6 +16,52 @@ PRESETS = {}
 # The integration API's WebSocket feeds (Ubiquiti's reference, 7.4.119). They only send, so listening is always a read
 FEEDS = ("events", "devices", "updates")
 FEED_ROOT = "/proxy/protect/integration/v1/subscribe/"
+
+# Protect's private API: what its own app uses, not documented by Ubiquiti. It refuses the API key, so these go with the
+# local user's session, and nothing else does. A list, not everything but a few: /bootstrap, /nvr, /cameras and /keyrings
+# hold stream addresses, the Wi-Fi password, card IDs and access keys. Each path with the query parameters it may have
+# (from uiprotect, Home Assistant's library, 2026-12-22). A path is added with a test, once its answer is known to hold
+# no secret and the call to change nothing.
+PRIVATE = "/proxy/protect/api"
+_ID = "(?=[A-Za-z]*[0-9])[A-Za-z0-9]{1,64}"   # with a digit in it, so never a word that is an address of its own
+PRIVATE_READS = {
+    rf"{PRIVATE}/cameras/{_ID}/recording-snapshot": ("ts", "w", "h"),
+    rf"{PRIVATE}/video/export": ("camera", "start", "end", "channel", "lens", "fps", "type"),
+    rf"{PRIVATE}/events": ("start", "end", "limit", "offset", "orderDirection", "types", "smartDetectTypes", "categories",
+                           "allCameras", "withoutDescriptions"),
+    rf"{PRIVATE}/events/{_ID}": (),
+    rf"{PRIVATE}/events/{_ID}/thumbnail": ("w", "h"),
+}
+
+
+def is_private(path):
+    p = path.split("?", 1)[0]
+    return p == PRIVATE or p.startswith(PRIVATE + "/")
+
+
+def protect_allowed(method, path, body):
+    """None when this call may go on, else why not, for every role: under PRIVATE only a GET of PRIVATE_READS, with the
+    parameters it lists and no body. The rest of the API is writes:'s to say (policy.check_write)."""
+    if not is_private(path):
+        return None
+    p, _, query = path.partition("?")
+    names = next((n for r, n in PRIVATE_READS.items() if re.fullmatch(r, p)), None)
+    if method != "GET" or names is None:
+        return (f"{method} {policy.path_only(path)}: of Protect's private API labgate allows only GET of past pictures "
+                "(cameras/<id>/recording-snapshot), video (video/export) and events, since other answers hold passwords "
+                "and stream addresses. Use /proxy/protect/integration/v1 for the rest (docs/devices.md, \"UniFi "
+                "Protect\")")
+    if any(n not in names for n in writes._query_names(query)):
+        return f"GET {p}: takes only these parameters: {', '.join(names) or 'none'}"
+    if body is not None and body is not writes.UNKNOWN_BODY:
+        return f"GET {p}: takes no body"
+    return None
+
+
+def takes_session(method, path):
+    """Whether a call goes with the local user's session. The one place that decides it: any path that isn't exactly one of
+    PRIVATE_READS goes with the API key, however it's written."""
+    return is_private(path) and protect_allowed(method, path, None) is None
 
 
 def feed_problem(msg):
@@ -25,6 +73,21 @@ def feed_problem(msg):
 LISTEN = {"description": "Protect's events for a while: up to seconds (default 30) or events, whichever is first",
           "message": "feed: events (motion, rings, detections), devices or updates; and seconds, events and match"}
 
+CALL = ("REST call, e.g. GET /proxy/protect/integration/v1/meta/info. If the owner has set up a local user, the past too, "
+        f"times in ms: GET {PRIVATE}/events?start=&end=&limit=, {PRIVATE}/cameras/<id>/recording-snapshot?ts= and "
+        f"{PRIVATE}/video/export?camera=&start=&end= (the last two are files)")
+
+
+def protect_doc(t, role):
+    """help --json's access entry: help.default_access's, its reads narrowed under PRIVATE to PRIVATE_READS."""
+    doc = helpdoc.default_access(t, role)
+    reads = []
+    for r in doc["reads"]:   # one rule, GET and HEAD of any path, with the guards a webhook rule moves onto it
+        reads += [dict(r, path=rf"(?!{PRIVATE}(?:/|\Z)){r['path']}")]
+        reads += [dict(r, methods=["GET"], path=p) for p in PRIVATE_READS]
+    return dict(doc, reads=reads)
+
+
 TYPE = "unifi-protect"
 
 
@@ -35,15 +98,20 @@ def make(t):
     def auth(env):
         return {"X-API-KEY": env.get(key, "")}
 
+    def ctx(env):
+        return http.tls(env, t.prefix)
+
     def subscribe(env, msg, deadline):
-        return listen.feed(targets.device_url(t.name) + FEED_ROOT + msg["feed"], auth(env), http.tls(env, t.prefix),
-                           deadline)
-    return Target(
+        return listen.feed(targets.device_url(t.name) + FEED_ROOT + msg["feed"], auth(env), ctx(env), deadline)
+    target = Target(
         base=lambda env: targets.device_url(t.name),
         auth=auth,
-        ctx=lambda env: http.tls(env, t.prefix),
+        ctx=ctx,
         listen=listen.Listen(target=t.name, problem=feed_problem, read=lambda msg: True,
                              label=lambda msg: FEED_ROOT + msg["feed"], open=subscribe, doc=LISTEN),
+        login=session.LocalUser(t, ctx, takes_session, f"{PRIVATE}/events?limit=1"),
+        allowed=protect_allowed,
         probe=("GET", "/proxy/protect/integration/v1/meta/info"),
         writes=targets.writes_for(t, PRESETS),
-        title="UniFi Protect", help={"call": "REST call, e.g. GET /proxy/protect/integration/v1/meta/info"})
+        title="UniFi Protect", help={"call": CALL, "access": lambda role: protect_doc(target, role)})
+    return target

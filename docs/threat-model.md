@@ -23,6 +23,7 @@ This page says what the API gateway defends against, what it doesn't, and what i
 | Asset | Where it lives | Why it matters |
 |---|---|---|
 | Device credentials (API keys, tokens) | The gateway's secrets file, owned by the gateway user, mode 600 (the gateway refuses to run if group or other can read it), or a secrets manager read with a token held in that file (a secret source), and then in the boot fetch's copy if used | Full control of the devices, usually as admin |
+| A UniFi Protect local user's name, password and session (if used) | The first two with the other device credentials; the session in the state directory, the gateway user's, mode 600 | Sees all recorded footage and past events; the password also signs in to the console |
 | A secret source's token (if used) | The gateway's secrets file | Reads whatever its manager grants it, usually more than this gateway's keys if you let it |
 | The boot fetch's copy (if used) | `/run/labgate/secrets`: tmpfs, the gateway user's, mode 600; each value at most 48 hours old | The fetched device credentials in plain text, as in the secrets file |
 | The Slack webhook URLs (if used: the alerts one, and the routine one if set) | A file each, outside the secrets file, owned by root and readable by the gateway's group | Whoever holds it can post as the gateway, so they could forge or drown out alerts. It can't read the channel |
@@ -351,6 +352,25 @@ credentials. The second is up to the agent platform, not the gateway.
   stream addresses. On a real 0.18.4, with a password in a camera's address, no read gave it to a viewer. With an
   administrator's account, `/stats` did, so give labgate a viewer. A later Frigate could put a password in an answer that
   has none now.
+- **With a Protect local user, the gateway holds a password, and the agent can see the past.** This is off until an admin
+  saves that user's name and password ([how](devices.md#9-past-pictures-video-and-events)).
+  - **All recorded footage becomes readable,** on every camera the user can see, as far back as Protect keeps it. Pictures
+    and video follow `downloads:`, which allows any file unless you limit it. Like other reads they're in the journal
+    only, never posted.
+  - **Events say who and what was seen,** and can hold number plates, names and the IDs of NFC cards, which may be enough to
+    copy a simple card. `downloads:` doesn't limit them, as they're text. Not saving the user is the only way to keep them
+    from the agent.
+  - **The password signs in to the console too,** not only through labgate. So use a local user of its own, with the
+    smallest Protect role that works and nothing in the other apps. Which role is enough hasn't been tested.
+  - **The session is kept in a file,** in the state directory, readable by the gateway user only, who can read the password
+    anyway. It's used for a day at most. `delkey` stops labgate using it but doesn't end it on the console: to be sure,
+    delete the user there.
+  - **The session goes only with a fixed list of reads,** each checked in full, and never with a write. The API behind it
+    also gives out stream addresses, the Wi-Fi password and access keys, and labgate refuses those calls for every role.
+    The list was made from the source of uiprotect, the library that Home Assistant uses, not from Ubiquiti: a later
+    Protect could put a secret in an answer that has none now.
+  - **An agent can't use up the console's sign-ins:** after one that worked or was refused, labgate waits a minute
+    before the next, whatever the calls answer. If the state directory can't be used, each call signs in.
 - **No rate limits on reads.** Apart from the write budget, nothing limits how many calls a key makes. A busy or
   hostile agent can load the gateway. It can't use up a secrets manager's request budget: calls read the boot
   fetch's copy, never the manager.

@@ -33,10 +33,12 @@ MAX_DEPTH = 32   # nested mappings and lists; a real labgate.yaml needs fewer th
 # The core's device types: a target's type picks its module, and defaults
 # to the target's name. Per type: whether url may be a list (tried in order), the extra keys it takes, and its key
 # slots: {slot: suffix}, the secrets.env key being the target's name upper-cased (- as _) plus the suffix (a target udm's
-# api_key is UDM_API_KEY), unless targets.<name>.keys names another.
+# api_key is UDM_API_KEY), unless targets.<name>.keys names another. optional: slots that turn something on once an admin
+# saves them, and that nothing asks for.
 TYPES = {
     "unifi-network": {"url_list": False, "keys": {"site"}, "slots": {"api_key": "_API_KEY"}},
-    "unifi-protect": {"url_list": False, "keys": set(), "slots": {"api_key": "_API_KEY"}},
+    "unifi-protect": {"url_list": False, "keys": set(), "slots": {"api_key": "_API_KEY"},
+                      "optional": {"username": "_USERNAME", "password": "_PASSWORD"}},
     "unifi-access": {"url_list": False, "keys": {"cert_sha256"}, "slots": {"token": "_TOKEN"}},
     "proxmox-ve": {"url_list": True, "keys": set(),
                    "slots": {"token_id": "_TOKEN_ID", "token_secret": "_TOKEN_SECRET"}},
@@ -205,6 +207,7 @@ class Target:
         self.type, self.url, self.site, self.writes, self.keys = name, None, None, None, {}
         self.cert_sha256 = None
         self.downloads = None
+        self.unset = set()   # optional slots without a key: the name theirs would have is something else's
 
     @property
     def urls(self):
@@ -218,8 +221,22 @@ class Target:
         return self.name.upper().replace("-", "_")
 
     def key(self, slot):
-        """The secrets.env key of one of the type's key slots: keys' override, else prefix + the slot's suffix."""
-        return self.keys.get(slot) or self.prefix + TYPES[self.type]["slots"][slot]
+        """The secrets.env key of one of the type's key slots: keys' override, else prefix + the slot's suffix. None for
+        an optional one that's unset."""
+        kind = TYPES[self.type]
+        if slot in self.unset:
+            return None
+        return self.keys.get(slot) or self.prefix + {**kind["slots"], **kind.get("optional", {})}[slot]
+
+    def slots(self):
+        """The key slots this target has for sure: its type's, and the optional ones its keys: line names. Only these
+        can make a file wrong."""
+        return [*TYPES[self.type]["slots"], *(s for s in self.implied(all=True) if s in self.keys)]
+
+    def implied(self, all=False):
+        """The optional slots whose key's name labgate made up itself (all: every optional slot). One that's taken is
+        unset, not an error: a file from before the slot existed must still load."""
+        return [s for s in TYPES[self.type].get("optional", ()) if all or (s not in self.keys and s not in self.unset)]
 
 
 class SecretSource:
@@ -460,11 +477,14 @@ def parse(text, path, plugin_keys=None, later=False):
         _targets(cfg, path, top["targets"][1])
     tokens = {s.token: s.name for s in cfg.secret_sources.values() if s.token}
     for t in cfg.targets.values():   # in either order in the file: a source's token is never a device key
-        for slot in TYPES[t.type]["slots"]:
+        for slot in t.slots():
             if t.key(slot) in tokens:
                 raise ConfigError(f"{path}:{t.line}: targets.{t.name}: its {slot} would be secrets.env's "
                                   f"{t.key(slot)}, secret_sources.{tokens[t.key(slot)]}'s token (another name, or a "
                                   "keys: line)")
+    taken = {t.key(s) for t in cfg.targets.values() for s in t.slots()} | set(tokens)
+    for t in cfg.targets.values():
+        t.unset |= {s for s in t.implied() if t.key(s) in taken or _not_a_device_key(t.key(s))}
     if "plugins" in top:
         _plugins(cfg, path, top["plugins"][1], plugin_keys, later)
     return cfg
@@ -715,27 +735,32 @@ def _targets(cfg, path, node):
                 path, e["cert_sha256"][1], f"{where}.cert_sha256").replace(":", "").lower()
         if "keys" in e:
             for slot, (sk, sv) in _mapping(path, e["keys"][1], f"{where}.keys").items():
-                if slot not in kind["slots"]:
+                if slot not in kind["slots"] and slot not in kind.get("optional", ()):
                     raise _err(path, sk, f"{where}.keys.{slot[:40]}: a {t.type} target's key slots are "
-                                         f"{', '.join(kind['slots'])}")
+                                         f"{', '.join([*kind['slots'], *kind.get('optional', ())])}")
                 t.keys[slot] = _matching(KEY_NAME, "a secrets.env key's name: A-Z, 0-9 and _, starting with a letter")(
                     path, sv, f"{where}.keys.{slot}")
         if "writes" in e:
             t.writes = _writes(path, e["writes"][1], f"{where}.writes", kind.get("ws", False))
         if "downloads" in e:
             t.downloads = _downloads(path, e["downloads"][1], f"{where}.downloads")
-        for slot in kind["slots"]:
+        for slot in t.slots():
             k = t.key(slot)
-            if k in RESERVED_KEYS or "SLACK" in k or k.endswith(("_URL", "_TLS_INSECURE")):
+            if _not_a_device_key(k):
                 raise _err(path, knode, f"{where}: its {slot} would be secrets.env's {k}, which isn't a device key "
                                         "(another name, or a keys: line)")
-            other = next((o.name for o in cfg.targets.values() for s in TYPES[o.type]["slots"] if o.key(s) == k), None)
+            other = next((o.name for o in cfg.targets.values() for s in o.slots() if o.key(s) == k), None)
             if other:
                 raise _err(path, knode, f"{where}: its {slot} would be {k}, targets.{other}'s already (each target "
                                         "its own key)")
-            if [t.key(s) for s in kind["slots"]].count(k) > 1:
+            if [t.key(s) for s in t.slots()].count(k) > 1:
                 raise _err(path, knode, f"{where}: two of its key slots would be {k} (each slot its own key)")
         cfg.targets[name] = t
+
+
+def _not_a_device_key(k):
+    """Whether a secrets.env key's name is one that no target's slot may have (RESERVED_KEYS' comment)."""
+    return k in RESERVED_KEYS or "SLACK" in k or k.endswith(("_URL", "_TLS_INSECURE"))
 
 
 def _plain(path, node, key):

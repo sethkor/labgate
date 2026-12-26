@@ -134,7 +134,7 @@ A role is the forced command's argument on the key line. The client can't choose
 | Role | May | With Slack |
 |---|---|---|
 | The caller role (`agent` by default: `gateway.caller_role`) | Calls to the enabled targets (reads, and the writes each target's `writes:` allows), `check`, `help`, `classify` | Writes post before they are sent, to the routine channel if there is one (the first of each 5-minute window, then a count). Reads stay in the journal |
-| `admin` | Everything, plus `setkey <NAME>` and `delkey <NAME>` (with `ssh -t`). `writes:` doesn't limit it, but a target's own gate (UniFi Access's path checks, Frigate's list of reads, a plugin's own rules) still does | Admin calls, reads included, post before they act, grouped like writes. Every `setkey`/`delkey` posts "starting" and is **refused if that post fails** |
+| `admin` | Everything, plus `setkey <NAME>` and `delkey <NAME>` (with `ssh -t`). `writes:` doesn't limit it, but a target's own gate (UniFi Access's path checks, Frigate's list of reads, UniFi Protect's private API, a plugin's own rules) still does | Admin calls, reads included, post before they act, grouped like writes. Every `setkey`/`delkey` posts "starting" and is **refused if that post fails** |
 | Narrow roles (from plugins) | One or two fixed verbs for one job, with their own `from=` | Refusals post |
 
 A narrow role lets a script have one capability without the caller role's reach. A new role is added in code with
@@ -165,6 +165,11 @@ and whatever `writes:` says. Its API has no such paths.
 Frigate's reads are a fixed list, for every role and whatever `writes:` says: a `GET` or `HEAD` of any other path is
 refused. Some of its answers hold passwords or stream addresses, some of its `GET`s make it connect to an address the caller
 gives, and some never end ([the list](devices.md#4-first-reads-6)).
+
+UniFi Protect's private API (`/proxy/protect/api/…`, what its own app uses) is a fixed list too: `GET` of past pictures,
+video and events, each with its own query parameters, once there's [a local user](devices.md#9-past-pictures-video-and-events).
+Anything else there is refused, for every role and whatever `writes:` says, since other answers hold passwords and stream
+addresses. The rest of Protect goes through its documented API, as before.
 
 A new read is added with a test, never inferred, and only when it's certain to change nothing. Home Assistant's two
 configuration checks (`POST /config/core/check_config` and the WebSocket message `validate_config`) stay writes for that
@@ -444,12 +449,20 @@ with a worked example, in [extending.md](extending.md).
   per-device override (`<NAME>_TLS_INSECURE=1`, set by the admin with `setkey`, which posts) exists for emergencies.
   Home Assistant has none, and nothing skips Access's pin. Frigate's certificate is checked by chain and name, or against a
   pin if its target has a `cert_sha256:`, which the override doesn't skip either.
-- **Signing in:** every device but Frigate takes a fixed key with each call. Frigate has none, so the gateway signs in
+- **Signing in:** every device but Frigate takes a fixed key with each call (UniFi Protect's recordings: below). Frigate has none, so the gateway signs in
   with a user name and password just before each call (`POST /api/login`), sends the token it gets with that one call, and
   forgets it. The sign-in comes after every check that can refuse the call but the write budget, and before a write is
   posted. If it fails, the call isn't sent: exit 1, and a journal line for `POST /login` with
   `status=error:SignInFailed` (`error:NoUserName` if none is saved, when nothing was sent at all). One that works leaves no
   line of its own.
+- **Signing in to UniFi Protect:** only for the private API's fixed list, chosen by the call's exact path. Those calls carry
+  a local user's session and never the API key; every other call carries the API key and never the session. The gateway
+  signs in (`POST /api/auth/login`) and keeps the session in `session-<target>.json` in the state directory, mode 600, so
+  that calls after it, and calls made together, share it. It's tied to the URL, user name and password it was made with. A
+  new one is made when it's about to run out, or once when the console answers 401, after which the call is sent again:
+  they're all reads. After one that worked or was refused, no other is tried for a minute. If a sign-in fails, the call isn't sent: exit
+  1, and a journal line for `POST /api/auth/login` with `status=error:SignInRefused`, `error:SignInFailed` or
+  `error:NoUserName`.
 - **URLs:** from `labgate.yaml` only, and every device URL must be https. A `*_URL` in the secrets file is ignored,
   and `setkey`/`delkey` refuse the name, so a URL changes only by editing `labgate.yaml`.
 - **Redirects** to another host, port or scheme are followed without the credential headers.

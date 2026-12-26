@@ -327,12 +327,90 @@ allow no pictures, add `downloads: none`. To allow one camera only, put its id i
 More: [how `downloads:` works](design.md#downloads-which-files-may-be-returned) and [what to think about
 first](threat-model.md#residual-risks).
 
-The snapshot is the only file in Ubiquiti's Protect API reference: it has no call for recordings.
+The snapshot is the only file in Ubiquiti's Protect API reference: it has no call for recordings. For those, and for past
+events, see [below](#9-past-pictures-video-and-events).
 
 **`downloads:` doesn't limit live video.** `GET /proxy/protect/integration/v1/cameras/<id>/rtsps-stream` answers with
 the addresses of a camera's live video, as text, if a stream has been set up. It's a read, so an agent with no `writes:`
 can already get them, and anything that can reach the console at such an address can watch. If you don't want that,
 don't set up streams for that camera.
+
+### 9. Past pictures, video and events
+
+Ask your agent: *"What did the driveway camera see at 2 this morning?"* or *"Save the video of the last doorbell ring."*
+
+This is optional. Protect refuses the API key for anything recorded, so it needs a user name and password as well.
+Without them, everything else works as it does now.
+
+**Know this first:**
+
+- **It opens all your recordings to the agent.** Whoever holds the agent's key can then look back as far as Protect keeps
+  video, on every camera the user can see. Nothing is posted to Slack, as these only look.
+- **The gateway then holds a password** that can also sign in to the console itself
+  ([more](threat-model.md#residual-risks)).
+- **It uses an API that Ubiquiti doesn't document**, the one Protect's own app uses. A Protect update can break it.
+- **It hasn't been tried on a real console yet,** only against a stand-in built from the source of the library that Home
+  Assistant uses. Please [say how it went](https://github.com/sethkor/labgate/discussions).
+
+**Make the user.** It must be a local one: a UI account (the kind you use at unifi.ui.com) won't do, nor one that asks for
+a code when signing in.
+
+1. Sign in to the console at its local address, such as `https://unifi.home.arpa`, with an administrator account.
+2. Go to **Admins & Users**, then **Admins**, select **+** and **Add Admin**.
+3. Select **Restrict to local access only**. Enter a user name, such as `labgate`, and a long password that you use nowhere
+   else.
+4. For Protect, choose the role that can only view. Give it nothing for the other apps.
+
+The steps are from [Home Assistant's page](https://www.home-assistant.io/integrations/unifiprotect/), which asks for Full
+Management. labgate only looks, so viewing should be enough, but nobody has tested that. If `check` says the user may not
+see events, change its role. A console that's managed through UID Enterprise can't add such a user (as of UniFi OS 6.1.7).
+
+**Save both and check them:**
+
+```sh
+ssh -t labgate-admin setkey UNIFI_PROTECT_USERNAME
+ssh -t labgate-admin setkey UNIFI_PROTECT_PASSWORD
+ssh labgate check
+```
+
+`check` should now print `unifi-protect local user ok` as well as `unifi-protect ok`.
+
+**By hand,** times are in milliseconds since 1970, so on Linux half past seven today is `$(date -d 'today 07:30' +%s)000`:
+
+```sh
+ssh labgate "unifi-protect GET /proxy/protect/api/events?limit=20&orderDirection=DESC --jq '.[]|{id,type,camera,start}'"
+ssh labgate "unifi-protect GET /proxy/protect/api/events/<event>/thumbnail --binary" > event.jpg
+ssh labgate "unifi-protect GET /proxy/protect/api/cameras/<id>/recording-snapshot?ts=<ms> --binary" > then.jpg
+ssh labgate "unifi-protect GET /proxy/protect/api/video/export?camera=<id>&start=<ms>&end=<ms> --binary" > clip.mp4
+```
+
+A picture can be a few seconds off. Keep videos short: a long one takes a while, and one over `gateway.max_download_mib`
+is cut off with an error.
+
+**That's the whole list,** with one more, `GET /proxy/protect/api/events/<event>`. labgate refuses every other call to that
+API, for every key and whatever `writes:` says, because some answers hold passwords and stream addresses. Changes still go
+through the API key and `writes:`.
+
+**To limit it:** `downloads:` decides about pictures and video. `downloads: none` stops them all. This allows past
+pictures from one camera and no video:
+
+```yaml
+  unifi-protect:
+    url: https://unifi.home.arpa
+    downloads:
+      rules:
+        - method: GET
+          path: /proxy/protect/api/cameras/0123456789abcdef01234567/recording-snapshot
+          query: [ts, w, h]
+```
+
+The list of events is text, so `downloads:` doesn't limit it. **To turn it all off,** run `delkey` for both names, and
+delete the user on the console.
+
+**If it's refused:** after a wrong password labgate waits a minute before it tries again, so that an eager agent can't lock
+the user out. A password you've just corrected is tried at once.
+
+What Home Assistant's integration can do that labgate can't yet: [the comparison](protect-comparison.md).
 
 ## UniFi Access
 

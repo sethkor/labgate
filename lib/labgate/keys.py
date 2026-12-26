@@ -374,7 +374,9 @@ def _probe(path, changed):
         t = gateway.CFG.targets.get(name)
         if t is None:   # a plugin's: its keys aren't known here
             continue
-        mine = {t.key(slot) for slot in config.TYPES[t.type]["slots"]} | {t.prefix + "_TLS_INSECURE"}
+        login = policy.TARGETS[name].login
+        both = set(login.keys()) if login else set()
+        mine = {t.key(slot) for slot in t.slots()} | both | {t.prefix + "_TLS_INSECURE"}
         used |= mine
         if not (mine & changed or gateway.TARGETS_KEY in changed):
             continue
@@ -384,6 +386,10 @@ def _probe(path, changed):
                 failed.append(f"{name}: HTTP {status}")
         except Exception as e:   # its credential unavailable, unreachable, a certificate it refused
             failed.append(f"{name}: {type(e).__name__}")
+        if both and all(k in env for k in both):   # one of the two alone: the other may come later
+            said = login.check(env)
+            if said != "ok":
+                failed.append(f"{name}: local user {policy._clean(said)[:200]}")
     return failed, sorted(changed - used - {gateway.TARGETS_KEY})
 
 

@@ -90,6 +90,26 @@ check("key slots from the name: upper-cased, - as _, one per slot", keyed == {
     "second-hass": ["SECOND_HASS_TOKEN"]}, keyed)
 k = parse("targets:\n  door: {type: unifi-access, keys: {token: OLD_DOOR_TOKEN}}\n").targets["door"]
 check("keys: overrides one slot's key name", (k.key("token"), k.prefix) == ("OLD_DOOR_TOKEN", "DOOR"))
+k = parse("targets:\n  unvr: {type: unifi-protect}\n").targets["unvr"]
+check("optional slots: named as the others, but not among the ones a target must have",
+      (k.key("username"), k.key("password"), k.slots()) == ("UNVR_USERNAME", "UNVR_PASSWORD", ["api_key"]))
+k = parse("targets:\n  unvr: {type: unifi-protect, keys: {password: CAMS_PW}}\n").targets["unvr"]
+check("... keys: names one", (k.key("password"), k.slots()) == ("CAMS_PW", ["api_key", "password"]))
+# files from before the slots existed: a name that's something else's already isn't sent to Protect, and the file loads
+for label, text in (
+        ("another target's key", "targets:\n  unvr: {type: unifi-protect}\n"
+                                 "  cams: {type: frigate, keys: {password: UNVR_PASSWORD}}\n"),
+        ("its own API key's", "targets:\n  unvr: {type: unifi-protect, keys: {api_key: UNVR_PASSWORD}}\n"),
+        ("a secret source's token", "secret_sources:\n  v: {command: [/usr/bin/v, '{ref}'], token: UNVR_PASSWORD}\n"
+                                    "targets:\n  unvr: {type: unifi-protect}\n")):
+    k = parse(text).targets["unvr"]
+    check(f"an optional slot whose name is {label}: no key, and no error",
+          (k.key("password"), k.key("username")) == (None, "UNVR_USERNAME"))
+k = parse("targets:\n  slack-cam: {type: unifi-protect, keys: {api_key: CAM_KEY}}\n").targets["slack-cam"]
+check("... nor one with SLACK in it", (k.key("username"), k.key("password")) == (None, None))
+refused("an optional slot named by keys: is checked as any other",
+        "targets:\n  hass: {type: home-assistant}\n  unvr: {type: unifi-protect, keys: {password: HASS_TOKEN}}\n",
+        "f.yaml:3: targets.unvr: its password would be HASS_TOKEN, targets.hass's already")
 check("a target with nothing under it: on by name, no url (off)", parse("targets:\n  proxmox-backup:\n").targets["proxmox-backup"].urls == [])
 check("an IANA zone", parse("gateway: {timezone: Asia/Tokyo}\n").tz.utcoffset(datetime(2026, 1, 1)) == timedelta(hours=9))
 check("plugins: registered keys, checked", parse("plugins:\n  monitor: {clients: [192.0.2.1, 192.0.2.2]}\n").plugins["monitor"]

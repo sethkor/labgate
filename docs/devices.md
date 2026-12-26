@@ -382,12 +382,15 @@ To play it with `ffplay`, which comes with FFmpeg, save the certificate of the c
 That port has a certificate the console made itself, for the name `unifi.local`, so `ffplay` may refuse it otherwise:
 
 ```sh
-openssl s_client -connect unifi.home.arpa:7441 </dev/null 2>/dev/null | openssl x509 > protect-stream.pem
-ffplay -rtsp_transport tcp -tls_verify 1 -ca_file protect-stream.pem -verifyhost unifi.local '<address>'
+mkdir -p ~/.config/labgate
+openssl s_client -connect unifi.home.arpa:7441 </dev/null 2>/dev/null |
+  openssl x509 > ~/.config/labgate/protect-stream-unifi.home.arpa.pem
+ffplay -rtsp_transport tcp -tls_verify 1 -verifyhost unifi.local \
+  -ca_file ~/.config/labgate/protect-stream-unifi.home.arpa.pem '<address>'
 ```
 
 Save it from a network you trust: whatever answers that first time is what `ffplay` accepts from then on. If
-`protect-stream.pem` is empty, your computer couldn't reach that port. Keep `-tls_verify 1`: older versions of FFmpeg
+that file is empty, your computer couldn't reach that port. Keep `-tls_verify 1`: older versions of FFmpeg
 don't check the certificate without it. Tried only with FFmpeg 9.1, and Protect 7.4.119 on a UniFi NVR.
 
 ## UniFi Access

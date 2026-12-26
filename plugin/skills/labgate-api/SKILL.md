@@ -110,9 +110,11 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
   2. All null: offer to set one up, `POST /cameras/{id}/rtsps-stream` with `{"qualities": ["medium"]}`. It's a write, so get
      the user's OK, and say the stream stays until it's removed. Refused, or the user says no: offer a picture instead.
   3. If you can run programs on the user's computer and it has `ffplay`, play it. The stream port has a certificate the
-     recorder made itself, so save that once, taking `<host>` from the address:
-     `openssl s_client -connect <host>:7441 </dev/null 2>/dev/null | openssl x509 > protect-stream.pem`, then
-     `ffplay -rtsp_transport tcp -tls_verify 1 -ca_file protect-stream.pem -verifyhost unifi.local '<address>'`.
+     recorder made itself, kept in `~/.config/labgate/protect-stream-<host>.pem` (`<host>` is the one in the address).
+     If that file is missing or empty, ask the user before you save it, as whatever answers then is trusted from then on:
+     `mkdir -p ~/.config/labgate`, then `openssl s_client -connect <host>:7441 </dev/null 2>/dev/null |
+     openssl x509 > ~/.config/labgate/protect-stream-<host>.pem`. Play it with `ffplay -rtsp_transport tcp
+     -tls_verify 1 -ca_file ~/.config/labgate/protect-stream-<host>.pem -verifyhost unifi.local '<address>'`.
      Use the same file next time. If it stops matching, tell the user; don't save a new one or turn the check off.
      If you can't run a player, give the user the address to open in one of theirs.
   4. Offer to remove a stream you set up: `DELETE /cameras/{id}/rtsps-stream?qualities=medium`. Never remove one that was

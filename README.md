@@ -371,7 +371,10 @@ claude plugin marketplace add sethkor/labgate
 claude plugin install labgate@labgate --config gateway_host=gw
 ```
 
-Updates, pinning a release, permissions, Claude Desktop and other clients: [mcp/README.md](mcp/README.md).
+For Claude Desktop's ordinary chats, releases after 0.13.0 have an [extension](mcp/README.md#claude-desktop): download it,
+open it and enter your `Host` alias.
+
+Updates, pinning a release, permissions and other clients: [mcp/README.md](mcp/README.md).
 
 ### MCP or SSH?
 
@@ -604,7 +607,8 @@ says an answer was cut short is on stderr too, not at the end of the answer.
 
 **Checking a release** (optional): its tarball's provenance attestation, pinned to the release workflow on `main`
 (why the pins matter, and checking the signed tag: [docs/verify-release.md](docs/verify-release.md)). For the guided
-installer, put `labgate-install.sh` in place of the tarball's name as the file to check; the bundle is the same.
+installer or the Claude Desktop extension, put its name in place of the tarball's as the file to check; the bundle is the
+same.
 
 ```sh
 v=X.Y.Z

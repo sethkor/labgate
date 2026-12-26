@@ -76,7 +76,8 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
    must be loaded in `ssh-agent`.
 2. Get `labgate_mcp.py`: it's one file, in `mcp/` of a checkout or an unpacked
    [release](https://github.com/sethkor/labgate/releases/latest). Copy it anywhere. For Claude Code, skip to the
-   [plugin](#claude-code) below, which ships it.
+   [plugin](#claude-code) below, which ships it,
+   and for Claude Desktop to the [extension](#claude-desktop).
 3. Check it on its own: `python3 labgate_mcp.py --host gw </dev/null` prints how many tools it found, the gateway's
    name and your role, then exits. If ssh failed, it says why.
 4. Add it to your client, below.
@@ -182,7 +183,26 @@ Name each tool: never allow the whole server (`mcp__labgate`), which would allow
 
 ## Claude Desktop
 
-Settings → Developer → Edit Config (`claude_desktop_config.json`):
+These are for Claude Desktop's ordinary chats. In its Claude Code sessions, use the [plugin](#claude-code).
+
+**As an extension** (macOS and Linux, in releases after 0.13.0), with no Python to install and no file to edit:
+
+1. Do step 1 of [Install](#install), and check that `ssh -o BatchMode=yes gw help` works.
+2. Download `labgate-vX.Y.Z.mcpb` from the [latest release](https://github.com/sethkor/labgate/releases/latest).
+3. Open it with Claude Desktop, or choose it in Settings → Extensions → Advanced settings → Install Extension.
+4. Enter your `Host` alias as the gateway, and turn the extension on. The timeout and
+   [read-only](#read-only) settings are there too.
+
+- **It downloads Python if it needs to.** Claude Desktop runs the server with [uv](https://docs.astral.sh/uv/). The
+  first start fetches uv and a Python where they're missing, so it needs the internet and can take a few minutes.
+- **It isn't signed**, so Claude Desktop can't tell you who made it. Get it only from this repository's releases, and
+  [check it](../docs/verify-release.md#the-claude-desktop-extension) if you like.
+- **It doesn't update itself.** For a new release, download and install its file the same way.
+- **ssh can't ask you anything.** If the terminal works but the extension says `Permission denied`, your key may be only
+  in `ssh-agent`, which Claude Desktop may not pass on. Name the agent's socket with `IdentityAgent` in that `Host`'s
+  entry in `~/.ssh/config`, or use a key file without a passphrase, limited to this gateway.
+
+**Or by hand**, on any system: Settings → Developer → Edit Config (`claude_desktop_config.json`):
 
 ```json
 {

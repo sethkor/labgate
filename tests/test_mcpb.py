@@ -1,0 +1,95 @@
+"""The Claude Desktop extension (tools/build-mcpb.py): what's in it, and that it starts the server with the plugin's
+settings."""
+
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BUILDER = ROOT / "tools" / "build-mcpb.py"
+
+
+def load_builder():
+    spec = importlib.util.spec_from_file_location("build_mcpb", BUILDER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Extension(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.path = Path(cls.tmp.name) / "labgate.mcpb"
+        subprocess.run([sys.executable, str(BUILDER), str(cls.path)], check=True)
+        with zipfile.ZipFile(cls.path) as z:
+            cls.files = {n: z.read(n) for n in z.namelist()}
+        cls.manifest = json.loads(cls.files["manifest.json"])
+        cls.plugin = json.loads((ROOT / "plugin" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+
+    def test_holds_the_server_and_nothing_unexpected(self):
+        self.assertEqual(set(self.files),
+                         {"manifest.json", "pyproject.toml", "server/labgate_mcp.py", "icon.png", "LICENSE"})
+        self.assertEqual(self.files["server/labgate_mcp.py"], (ROOT / "mcp" / "labgate_mcp.py").read_bytes())
+        self.assertIn(self.manifest["server"]["entry_point"], self.files)
+        self.assertIn(self.manifest["icon"], self.files)
+
+    def test_version_and_python(self):
+        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        project = tomllib.loads(self.files["pyproject.toml"].decode())["project"]
+        self.assertEqual(self.manifest["version"], version)
+        self.assertEqual(project["version"], version)
+        self.assertEqual(project["dependencies"], [])
+        self.assertEqual(project["requires-python"], self.manifest["compatibility"]["runtimes"]["python"])
+
+    def test_settings_are_the_plugins(self):
+        def shared(config):
+            return {k: {f: v for f, v in s.items() if f != "required"} | {"required": s.get("required", False)}
+                    for k, s in config.items()}
+        self.assertEqual(shared(self.manifest["user_config"]), shared(self.plugin["userConfig"]))
+        mine = self.manifest["server"]["mcp_config"]["args"]
+        plugins = self.plugin["mcpServers"]["labgate"]["args"]
+        self.assertEqual(mine[mine.index("server/labgate_mcp.py") + 1:], plugins[1:])
+
+    def test_the_server_takes_the_arguments_with_the_defaults_filled_in(self):
+        def fill(m):
+            value = self.manifest["user_config"][m[1]]["default"]
+            return str(value).lower() if isinstance(value, bool) else str(value)
+        args = self.manifest["server"]["mcp_config"]["args"]
+        args = [re.sub(r"\$\{user_config\.(\w+)\}", fill, a) for a in args[args.index("server/labgate_mcp.py"):]]
+        with tempfile.TemporaryDirectory() as d:
+            with zipfile.ZipFile(self.path) as z:
+                z.extractall(d)
+            # No ssh on PATH, so nothing connects: a bad argument would exit 2 with argparse's usage
+            p = subprocess.run([sys.executable, *args], cwd=d, input="", capture_output=True, text=True, timeout=60,
+                               env={**os.environ, "PATH": d})
+        self.assertNotIn("usage:", p.stderr)
+        self.assertIn("can't run ssh", p.stderr)
+
+    def test_same_files_same_bytes(self):
+        again = Path(self.tmp.name) / "again.mcpb"
+        subprocess.run([sys.executable, str(BUILDER), str(again)], check=True)
+        self.assertEqual(again.read_bytes(), self.path.read_bytes())
+
+    def test_a_version_in_the_source_manifest_is_refused(self):
+        builder = load_builder()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "desktop").mkdir()
+            (root / "VERSION").write_text("1.2.3\n", encoding="utf-8")
+            (root / "desktop" / "manifest.json").write_text('{"version": "1.2.2"}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "comes from VERSION"):
+                builder.contents(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

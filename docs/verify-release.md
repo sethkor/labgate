@@ -11,6 +11,11 @@ checking a release"](../README.md#upgrading-and-checking-a-release). It pins the
 `--signer-workflow` and `--source-ref`, `gh` accepts provenance made by any workflow in the repository, a branch's
 too.
 
+## The Claude Desktop extension
+
+`labgate-vX.Y.Z.mcpb` is covered by the same bundle, in releases after 0.13.0. Use the same command with its name as the
+file to check. The file itself isn't signed, so this check is the way to know where it came from.
+
 ## The signed tag
 
 The release's tag is signed with the maintainer's SSH key. Check it against a copy of the key you got earlier and keep

@@ -123,6 +123,11 @@ first](docs/threat-model.md#residual-risks)):
 - Proxmox VE: *"Get this file out of last night's backup of the web server."*
   ([how](docs/devices.md#8-files-from-a-backup))
 
+**Live video** plays in a player on your computer, not in the chat. The camera needs a stream, which the agent can set up
+if `writes:` allows it:
+
+- UniFi Protect: *"Show me a live stream of the front door."* ([how](docs/devices.md#9-live-video))
+
 **These wait for something to happen,** for up to 5 minutes unless you change `max_listen_seconds`, and need no
 `writes:` ([how listening works](docs/design.md#listen-a-devices-events-for-a-while)):
 

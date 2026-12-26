@@ -332,7 +332,59 @@ The snapshot is the only file in Ubiquiti's Protect API reference: it has no cal
 **`downloads:` doesn't limit live video.** `GET /proxy/protect/integration/v1/cameras/<id>/rtsps-stream` answers with
 the addresses of a camera's live video, as text, if a stream has been set up. It's a read, so an agent with no `writes:`
 can already get them, and anything that can reach the console at such an address can watch. If you don't want that,
-don't set up streams for that camera.
+don't set up streams for that camera. How to watch one: [live video](#9-live-video).
+
+### 9. Live video
+
+Ask your agent: *"Show me a live stream of the front door."* A chat can't play video, so the agent gets the stream's
+address from labgate and opens it in a player on your computer, if it can run programs there. If not, it can give you the
+address to open yourself. The video goes straight from the console to the player, not through labgate, so your computer
+must be able to reach the console on port 7441.
+
+The camera needs a stream first. This shows which ones it has:
+
+```sh
+ssh labgate "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/rtsps-stream"
+```
+
+If they're all `null`, set one up in Protect, or let the agent do it. That's a write, so it needs `writes:`. This allows
+setting up and removing streams on one camera (put its id in place of `<id>`):
+
+```yaml
+  unifi-protect:
+    url: https://unifi.home.arpa
+    writes:
+      rules:
+        - method: POST
+          path: /proxy/protect/integration/v1/cameras/<id>/rtsps-stream
+          body: [qualities]
+        - method: DELETE
+          path: /proxy/protect/integration/v1/cameras/<id>/rtsps-stream
+          query: [qualities]
+```
+
+By hand, setting up a medium-quality stream and removing it again are:
+
+```sh
+echo '{"qualities": ["medium"]}' |
+  ssh labgate "unifi-protect POST /proxy/protect/integration/v1/cameras/<id>/rtsps-stream @-"
+ssh labgate "unifi-protect DELETE /proxy/protect/integration/v1/cameras/<id>/rtsps-stream?qualities=medium"
+```
+
+**A stream stays until it's removed**, and its address works like a password: anyone who has it and can reach the console
+can watch. Before you remove one, check that nothing else uses it, such as Home Assistant.
+
+To play it with `ffplay`, which comes with FFmpeg, save the certificate of the console's stream port once, then use it.
+That port has a certificate the console made itself, for the name `unifi.local`, so `ffplay` may refuse it otherwise:
+
+```sh
+openssl s_client -connect unifi.home.arpa:7441 </dev/null 2>/dev/null | openssl x509 > protect-stream.pem
+ffplay -rtsp_transport tcp -tls_verify 1 -ca_file protect-stream.pem -verifyhost unifi.local '<address>'
+```
+
+Save it from a network you trust: whatever answers that first time is what `ffplay` accepts from then on. If
+`protect-stream.pem` is empty, your computer couldn't reach that port. Keep `-tls_verify 1`: older versions of FFmpeg
+don't check the certificate without it. Tried only with FFmpeg 9.1, and Protect 7.4.119 on a UniFi NVR.
 
 ## UniFi Access
 

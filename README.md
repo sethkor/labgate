@@ -362,7 +362,7 @@ Server](https://www.home-assistant.io/integrations/mcp_server/). Both are good a
 |---|---|---|
 | Covers | Home Assistant, and what you've connected to it | Home Assistant, UniFi, Proxmox [and more](#supported-devices), each directly |
 | Changes | [Allowed by default](https://www.home-assistant.io/integrations/mcp_server/#configuration-options). You can make its main address read-only, or limit it to sets of tools you choose; its other addresses ignore those settings | Refused on every device until you [allow them](docs/design.md#writes-the-write-allowlist), down to single calls |
-| Claude Desktop | Home Assistant [must be reachable from the internet](https://www.home-assistant.io/integrations/mcp_server/#example-claude) | Works over SSH from your computer |
+| Claude Desktop | Home Assistant [must be reachable from the internet](https://www.home-assistant.io/integrations/mcp_server/#example-claude) | Works from your computer over your home network when you're at home, or your VPN when you're away. **No need to expose your Home Assistant to the internet** |
 | AI apps that run only in the cloud, such as a chat website | [Work, if Home Assistant is reachable from the internet](https://www.home-assistant.io/integrations/mcp_server/#prerequisites) | Don't work: the app has to run on a computer that can reach labgate |
 | Setup | An integration in Home Assistant | A small container or virtual machine of its own |
 

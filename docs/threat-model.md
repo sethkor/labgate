@@ -274,10 +274,11 @@ credentials. The second is up to the agent platform, not the gateway.
   authenticated. Each run that uses it warns the caller on stderr, `check` prints a warning, and the daily
   certificate check keeps reporting the certificate.
 - **`--jq` runs jq on the gateway, as the gateway user, sandboxed.** A filter naming `import`, `include`,
-  `modulemeta`, `get_search_list`, `env`, `input_filename`, `$ENV`, `$__loc__` or `$__prog_args` is refused `bad-jq`
-  before anything is read or sent: exit 2, and posted as a security refusal (a word inside a string counts too, and
-  so does a gap after the `$`, such as `$ ENV`, which jq 1.6 and older accept; once a comment follows a `$`, `ENV`,
-  `__loc__` or `__prog_args` anywhere after it counts).
+  `modulemeta`, `get_search_list`, `get_jq_origin`, `get_prog_origin`, `env`, `input_filename`, `$ENV`, `$__loc__` or
+  `$__prog_args` is refused `bad-jq` before anything is read or sent: exit 2, and posted as a security refusal (a word
+  inside a string counts too, and so does a gap after the `$`, such as `$ ENV`, which jq 1.6 and older accept; once
+  a comment follows a `$`, `ENV`, `__loc__` or `__prog_args` anywhere after it counts). A filter that starts with `-`
+  gets a space before it, so jq reads it as a filter and never as one of its own options, such as `-f` or `-L`.
   jq then runs with only `HOME` in its environment, an empty temporary directory that is also its working directory
   and its only `-L`, for at most 10 seconds, 128 MB of address space (`RLIMIT_AS`) and 32 MB of output
   (`RLIMIT_FSIZE`); past a limit it's killed and stderr says which (exit 5, as for any

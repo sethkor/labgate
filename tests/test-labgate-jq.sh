@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # --jq sandboxed and device answers capped: every refused word is bad-jq (exit 2, posted, nothing sent) and
-# near-misses aren't; jq runs with an empty environment, an empty cwd and -L, killed past its time and memory limits
-# with stderr saying which (a failed filter is exit 5); the "truncated" line is on stderr; an answer over
-# gateway.max_response_mib is refused (REST, an error answer, hass ws), one under it isn't; the setting's bounds.
+# near-misses aren't; one starting with - is a filter, never a jq option; jq runs with an empty environment, an empty
+# cwd and -L, killed past its time and memory limits with stderr saying which (a failed filter is exit 5); the
+# "truncated" line is on stderr; an answer over gateway.max_response_mib is refused (REST, an error answer, hass ws),
+# one under it isn't; the setting's bounds.
 # hl from an install of its own (tests/stubhttp.py) against a local HTTPS stub. Needs jq, python3-yaml, openssl, Linux
 # (RLIMIT_AS). Run: tests/test-labgate-jq.sh
 set -uo pipefail
@@ -36,14 +37,24 @@ def pve_yaml(url, extra=""):
 with stubhttp.Stub() as p:
     p.answer("GET", r"/api2/json/version", body={"data": {"version": "9.1", "environment": "x", "included": 1}})
     gw = gateway(pve_yaml(p.url), PVE)
-    refused = ['import "x" as $s; $s', 'include "x"; .', "modulemeta", "get_search_list", "env", "$ENV.HOME",
-               ".a | env.PATH", "input_filename", "$__loc__", "$__prog_args", '"\\(env)"', ". # env"]
+    refused = ['import "x" as $s; $s', 'include "x"; .', "modulemeta", "get_search_list", "get_jq_origin",
+               "get_prog_origin", ". | get_jq_origin", "env", "$ENV.HOME",
+               ".a | env.PATH", "-env", "input_filename", "$__loc__", "$__prog_args", '"\\(env)"', ". # env"]
     for f in refused:
         before = len(p.requests)
         rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", f, stub=p)
         check(f"bad-jq: {f!r}: exit 2, nothing sent, one refused line",
               rc == 2 and len(p.requests) == before and "reason=bad-jq" in log and log.count("event=") == 1
               and "--jq may not use" in err and out == "", (rc, out, err, log))
+    # a first character of -: always a filter, never one of jq's options (alone, joined or long)
+    for f in ("-", "--", "-n", "-f", "-L/", "-nr", "-h", "-V", "--run-tests", "--args"):
+        rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", f, stub=p)
+        check(f"starting with -: {f!r} is a filter that doesn't compile, not an option: exit 5, nothing on stdout",
+              rc == 5 and out == "" and "compile error" in err and "Usage" not in err and "bad-jq" not in log,
+              (rc, out, err, log))
+    for f, want in (("-1", "-1"), ("-(.version|length)", "-3"), ("-.included", "-1")):
+        rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", f, stub=p)
+        check(f"starting with -: {f!r} works", rc == 0 and out.strip() == want, (rc, out, err, log))
     # jq 1.6 (Debian 12's) also takes spaces, newlines and comments between $ and the name; 1.7 and later don't
     gaps = {"$ENV": ["$ ENV.HOME", "$   ENV", "$\tENV", "$\nENV", "$#\nENV", "$# c\nENV.HOME", "$# c \\\nENV",
                      "$ # a\n\n # b\n\t ENV.HOME", ". as $x | $ ENV", "{$ ENV}", '"\\($ ENV.HOME)"', '"$#" | $ ENV',
@@ -78,7 +89,12 @@ with stubhttp.Stub() as p:
         return r.returncode, r.stdout, r.stderr, open(gw.audit_file).read()
     rc, out, err, log = ssh("pve GET /version --jq .version")
     check("through labgate-ssh, an ordinary filter answers", rc == 0 and out.strip() == '"9.1"', (rc, out, err, log))
-    for f in ("$ ENV.HOME", "$\nENV.HOME", "$ # c\nENV.HOME"):
+    rc, out, err, log = ssh("pve GET /version --jq -1")
+    check("through labgate-ssh, a filter starting with - works", rc == 0 and out.strip() == "-1", (rc, out, err, log))
+    rc, out, err, log = ssh("pve GET /version --jq -n")
+    check("through labgate-ssh, -n is a filter, not jq's option", rc == 5 and out == "" and "compile error" in err,
+          (rc, out, err, log))
+    for f in ("$ ENV.HOME", "$\nENV.HOME", "$ # c\nENV.HOME", "get_jq_origin"):
         before = len(p.requests)
         rc, out, err, log = ssh("pve GET /version --jq " + shlex.quote(f))
         check(f"through labgate-ssh, {f!r}: bad-jq, nothing sent", rc == 2 and len(p.requests) == before
@@ -94,7 +110,8 @@ with stubhttp.Stub() as p:
     for f in (".version", ".environment", ".included", "{environment, version}", '.version | ascii_downcase',
               "[paths] | length", ".version as $v | $v", ".version as $ENVIRON | $ENVIRON", '"costs $ 5"', '"$#"',
               '"$ # " + .version', "[.ENV, .version]", ".version # ENV", ".version as $v # c\n| $v",
-              "{version: .version, ENV: 1}"):
+              "{version: .version, ENV: 1}", " -1", " -(.version|length)", "\n-1", ".included - 1", ".included|-.",
+              ".get_jq_origins, .version"):
         rc, out, err, log = gw.run("pve", "GET", "/version", "--jq", f, stub=p)
         check(f"near-miss {f!r} runs", rc == 0 and "bad-jq" not in log and out.strip() and "may not use" not in err,
               (rc, out, err))

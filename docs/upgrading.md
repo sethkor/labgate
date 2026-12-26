@@ -23,9 +23,9 @@ how to turn it off.
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`, and your agent can do nothing it couldn't
 before.
 
-- **A few more `--jq` filters are refused:** one that starts with `-`, since jq can take that as one of its own options,
-  and one with the word `get_jq_origin` or `get_prog_origin`. If a filter of yours starts with a minus sign (`-(.x)`),
-  put a space before it (` -(.x)`).
+- **`--jq` can't pass jq an option any more:** text that starts with `-`, such as `-n` or `-f`, is always read as a
+  filter. A filter that starts with a minus sign, such as `-1` or `-(.x)`, works as before.
+- **Two more words are refused in a `--jq` filter:** `get_jq_origin` and `get_prog_origin`.
 
 **Going back to 0.13.0:** nothing to take out.
 

@@ -63,8 +63,8 @@ from labgate.targets import typemap
 
 # --jq is the client's text, run by jq on the gateway. jq has no eval: a module, a file or the
 # environment is reached only through these words, so a filter naming one is refused before the call (bad-jq: exit 2,
-# posted through labgate-ssh). So is one that starts with -, which jq can take as an option of its own (-f, -L, -n):
-# any -, though jq takes -1 or -(.x) as a filter, so it doesn't rest on how a jq version tells them apart. jq
+# posted through labgate-ssh). One that starts with - gets a space before it (run_jq), so jq never takes it as an
+# option of its own (-f, -L, -n) and -1 or -(.x) still works, however a jq version tells the two apart. jq
 # then runs with an environment of only HOME, the empty directory (unset, jq would read
 # the user's ~/.jq through getpwuid), which is also its cwd
 # and its only -L, a time limit, an address-space limit and an output limit (its stdout and stderr go to unnamed
@@ -98,15 +98,11 @@ def jq_refusal(jq):
 
 
 def refuse_bad_jq(jq):
-    """bad-jq for a filter that starts with - or that jq_refusal names, else nothing: exit 2 (a usage reason) but
-    posted through labgate-ssh (a security refusal), because it's checked once, right after the options are parsed,
-    before the refusals that depend on what the call is (the role checks and a first-word --fetch-secrets come
-    earlier): a journal-only bad-jq there would let a caller add `--jq env` to silence the post of whatever it would
-    otherwise have been refused.
+    """bad-jq for a filter jq_refusal names, else nothing: exit 2 (a usage reason) but posted through labgate-ssh (a
+    security refusal), because it's checked once, right after the options are parsed, before the refusals that
+    depend on what the call is (the role checks and a first-word --fetch-secrets come earlier): a journal-only bad-jq
+    there would let a caller add `--jq env` to silence the post of whatever it would otherwise have been refused.
     Before anything is read or sent."""
-    if (jq or "").startswith("-"):
-        policy.refuse("bad-jq", f"{gateway.PROG}: a --jq filter may not start with -, which jq can take as an option; "
-                                "put a space before the - (refused, nothing sent)")
     bad = jq_refusal(jq)
     if bad:
         policy.refuse("bad-jq", f"{gateway.PROG}: --jq may not use {bad} here (no modules, files or environment; "
@@ -118,6 +114,8 @@ def run_jq(jq, text):
     failed, why): jq's own error, or a line saying which limit stopped it (nothing printed then). Never raises for
     jq's sake; jq not installed reads as jq's own error would."""
     exe = shutil.which("jq") or "/usr/bin/jq"
+    if jq.startswith("-"):   # a filter, never one of jq's own options
+        jq = " " + jq
     def limits():
         resource.setrlimit(resource.RLIMIT_AS, (JQ_MEMORY, JQ_MEMORY))
         resource.setrlimit(resource.RLIMIT_FSIZE, (JQ_OUTPUT, JQ_OUTPUT))
@@ -125,7 +123,7 @@ def run_jq(jq, text):
     with tempfile.TemporaryDirectory(prefix="hl-jq-") as empty, tempfile.TemporaryFile() as out, \
             tempfile.TemporaryFile() as errf:
         try:
-            # The jq binary, the filter as one argument (refuse_bad_jq checked it), no shell
+            # The jq binary, the filter as one argument (jq_refusal checked it), no shell
             p = subprocess.run([exe, "-L", empty, "-c", jq], input=text.encode(), stdout=out, stderr=errf,  # noqa: S603
                                env={"HOME": empty},
                                cwd=empty, timeout=JQ_TIMEOUT, preexec_fn=limits)
@@ -520,6 +518,7 @@ def _main(argv):
             return done
     # Through labgate-ssh refused wherever it is, after -- too (the safe direction); on the gateway itself only as an
     # option, before --: `labgate-api pve GET -- --slack-flush` sends that path
+    # (`--jq -- --slack-flush`: that -- is --jq's value, so the flush, as before)
     if "--slack-flush" in (argv if gateway.restricted() else argv[:ended]):
         if gateway.restricted():   # only labgate-slack.timer, never a client
             policy.refuse("slack-flush-restricted", f"{gateway.PROG}: --slack-flush is for the gateway's timer only")

@@ -13,7 +13,7 @@ from labgate import listen as listening   # Target's own word is listen
 
 
 class SignInFailed(Exception):
-    """A target whose API has no key of its own to send (Frigate) couldn't be signed in to, so its call isn't sent. Raised
+    """A target whose API has no key of its own to send (Frigate, Protect's private API) couldn't be signed in to, so its call isn't sent. Raised
     by its auth; the text is shown to the caller, so it never holds a credential or the device's own words."""
 
 
@@ -178,8 +178,8 @@ class Connections(Mapping):
 
 
 def connect(ts, name, login=None):
-    """ts[name] (login: the target's Target.login, for a call it takes, and its session instead), or the call refused before anything is sent when a credential the boot fetch should have given
-    isn't there (fail closed; posted as a security refusal, secret-unavailable), or when it can't be signed in to (an
+    """ts[name] (login: the target's Target.login, for a call it takes, and its session instead), or the call refused
+    before anything is sent when a credential the boot fetch should have given isn't there (fail closed; posted as a security refusal, secret-unavailable), or when it can't be signed in to (an
     error, exit 1, in the journal as the sign-in it was)."""
     try:
         return ts[name] if login is None else login.connect(ts.env)

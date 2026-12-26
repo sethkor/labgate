@@ -363,14 +363,14 @@ credentials. The second is up to the agent platform, not the gateway.
   - **The password signs in to the console too,** not only through labgate. So use a local user of its own, with the
     smallest Protect role that works and nothing in the other apps. Which role is enough hasn't been tested.
   - **The session is kept in a file,** in the state directory, readable by the gateway user only, who can read the password
-    anyway. It's used for a day at most. `delkey` stops labgate using it but doesn't end it on the console: to be sure,
-    delete the user there.
+    anyway. It's used for a day at most. `delkey` of the name or password removes the file but doesn't end the session on
+    the console: to be sure, delete the user there.
   - **The session goes only with a fixed list of reads,** each checked in full, and never with a write. The API behind it
     also gives out stream addresses, the Wi-Fi password and access keys, and labgate refuses those calls for every role.
     The list was made from the source of uiprotect, the library that Home Assistant uses, not from Ubiquiti: a later
     Protect could put a secret in an answer that has none now.
-  - **An agent can't use up the console's sign-ins:** after one that worked or was refused, labgate waits a minute
-    before the next, whatever the calls answer. If the state directory can't be used, each call signs in.
+  - **An agent can cause at most about one sign-in a minute:** labgate waits that long after any the console answered. With
+    a wrong password saved, that could still be enough for the console to lock the user. If the state directory can't be used, each call signs in.
 - **No rate limits on reads.** Apart from the write budget, nothing limits how many calls a key makes. A busy or
   hostile agent can load the gateway. It can't use up a secrets manager's request budget: calls read the boot
   fetch's copy, never the manager.

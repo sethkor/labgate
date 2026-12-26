@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 timeout 900 python3 -I - "$PWD/tests" "$T" <<'PY'
-import base64, json, os, stat, sys, threading
+import base64, json, os, pty, stat, subprocess, sys, threading
 sys.dont_write_bytecode = True
 TESTS, T = sys.argv[1:3]
 sys.path[:0] = [TESTS, os.path.join(os.path.dirname(TESTS), "mcp")]
@@ -175,6 +175,13 @@ with stubhttp.Stub() as s:
     check("another password: the old session isn't used", rc == 0 and got[:1] == [LOGIN]
           and json.loads(s.requests[0]["body"])["password"] == "pw-new", (rc, err, got))
 
+    older(gw, 120); console.live.clear(); console.fail = (401, {}, {})
+    rc, out, err, log, got = run(gw, s, "unvr", "GET", f"{P}/events")
+    check("a session that ended, and a sign-in then refused: says so, the call not repeated", rc == 1
+          and got == [("GET", f"{P}/events"), LOGIN] and "refused the user name" in err and "Traceback" not in err
+          and "error:SignInRefused" in log, (rc, err, got, log))
+    console.fail = None
+
     # --- Calls made together share one sign-in ---
     many, before, results = gateway(s.url), console.made, []
     def one(i):
@@ -194,13 +201,13 @@ with stubhttp.Stub() as s:
     console.name = "TOKEN"
 
     # --- A sign-in that fails: the call isn't sent, and a refused one isn't repeated at once ---
-    for label, fail, want, again in (
-            ("wrong password", (401, {"m": "stub words"}, {}), "refused the user name or password", False),
-            ("too many", (429, {}, {"Retry-After": "1"}), "too many sign-ins", False),
-            ("a second step asked for", (499, {}, {}), "without a second sign-in step", False),
-            ("a server error", (500, {}, {}), "HTTP 500", True),
-            ("no cookie", (200, {}, {}), "had no session", True),
-            ("a cookie that isn't a session", (200, {}, {"Set-Cookie": "TOKEN=x; path=/"}), "had no session", True)):
+    for label, fail, want in (
+            ("wrong password", (401, {"m": "stub words"}, {}), "refused the user name or password"),
+            ("too many", (429, {}, {"Retry-After": "1"}), "too many sign-ins"),
+            ("a second step asked for", (499, {}, {}), "without a second sign-in step"),
+            ("a server error", (500, {}, {}), "a problem of its own"),
+            ("no cookie", (200, {}, {}), "had no session"),
+            ("a cookie that isn't a session", (200, {}, {"Set-Cookie": "TOKEN=x; path=/"}), "had no session")):
         console.fail = fail
         g = gateway(s.url)
         rc, out, err, log, got = run(g, s, "unvr", "GET", f"{P}/events")
@@ -209,14 +216,12 @@ with stubhttp.Stub() as s:
         check("... in the journal, with no password or answer in it", "path=/api/auth/login" in log and "status=error:SignIn" in log
               and "pw-secret" not in log + err and "stub words" not in log + err, (log, err))
         rc, out, err, log, got = run(g, s, "unvr", "GET", f"{P}/events")
-        check("... the next call " + ("tries again" if again else "doesn't, for a minute"), rc == 1 and want in err
-              and got == ([LOGIN] if again else []), (rc, err, got))
+        check("... the next call doesn't try again, for a minute", rc == 1 and want in err and not got, (rc, err, got))
         rc, out, err, log, got = run(g, s, "check")
         check("... check says why, and that the API key works", rc == 0 and ["unvr", "ok"] in [l.split() for l in out.splitlines()]
               and "local user error: " in out and want in out, out)
         console.fail = None
-        if not again:
-            older(g, 61)
+        older(g, 61)
         rc, out, err, log, got = run(g, s, "unvr", "GET", f"{P}/events")
         check("... and once it works again, so does the call", rc == 0, (rc, err, got))
     console.fail = (401, {}, {})
@@ -289,12 +294,52 @@ with stubhttp.Stub() as s:
                 check(f"{what}: {m} {p}: refused, nothing sent", rc == 3 and not got, (rc, err, got))
         rc, out, err, log, got = run(g, s, "unvr", "GET", f"{P}/events", '{"a": 1}', role=role)
         check(f"{what}: a body: refused", rc == 3 and not got, (rc, err, got))
-    # another spelling of a private path isn't one of the list's, so it never gets the session
+        if g is ruled:
+            listed = [r.path.pattern for r in access.allow]
+            check("help --json: a rule for a private path isn't listed, the other is", len(listed) == 1
+                  and "porch" in listed[0], listed)
+    # another spelling of a private path
     for p in ("/proxy/protect/%61pi/events", "//proxy/protect/api/events", "/proxy/protect/./api/bootstrap",
-              "/proxy/protect/integration/../api/bootstrap", "/PROXY/protect/api/bootstrap"):
-        run(opened, s, "unvr", "GET", p)
-        check(f"{p}: never the session or a sign-in", all("cookie" not in r["headers"] and r["method"] == "GET"
-                                                         for r in s.requests), s.requests)
+              "/proxy/protect/integration/../api/bootstrap", "/PROXY/protect/api/bootstrap", f"{P}#/x",
+              "/proxy/protect/x%252f..%252fapi/events", "/proxy\\protect\\api/events"):
+        rc, out, err, log, got = run(opened, s, "unvr", "GET", p)
+        check(f"{p}: refused, nothing sent", rc == 3 and not got, (rc, err, got))
+
+    # --- delkey, a delivered key, and a target whose names for the two are a plugin's ---
+    g = gateway(s.url)
+    run(g, s, "unvr", "GET", f"{P}/events")
+    had = session_file(g)
+    ours, theirs = pty.openpty()
+    proc = subprocess.Popen([sys.executable, "-I", os.path.join(g.dir, "labgate-api"), "delkey", "UNVR_PASSWORD"],
+                            stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={
+                                "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": g.home, "HL_RESTRICTED": "1",
+                                "HL_ROLE": "admin", "HL_AUDIT_FILE": g.audit_file, "LANG": "C.UTF-8",
+                                "SSH_CONNECTION": "192.0.2.1 5 192.0.2.2 22"})
+    os.close(theirs)
+    os.write(ours, b"UNVR_PASSWORD\n")
+    out = proc.communicate(timeout=60)[0]
+    os.close(ours)
+    check("delkey of the password: the kept session goes too", proc.returncode == 0 and had and not session_file(g), (had, out))
+    if os.geteuid() != 0:   # as root it wants a gateway user of its own (its own suite covers that)
+        g, src = gateway(s.url), os.path.join(T, "delivered")
+        console.fail = (401, {}, {})
+        for name, want in (("UNVR_API_KEY", 0), ("UNVR_PASSWORD", 1)):
+            os.makedirs(src, mode=0o700, exist_ok=True)
+            with open(os.open(os.path.join(src, name), os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+                f.write("new-value")
+            rc, out, err, log, got = run(g, s, "--import-keys", src, role=None,
+                                         env={"HL_RESTRICTED": None, "SSH_CONNECTION": None})
+            check(f"--import-keys {name}: a refused local user " + ("stops it" if want else "doesn't stop it"),
+                  rc == want and (LOGIN in got) == bool(want), (rc, out, err, got))
+        console.fail = None
+    d = os.path.join(T, "plugins-name"); os.mkdir(d)
+    g = stubhttp.Gateway(d, f"targets:\n  mail-cam:\n    type: unifi-protect\n    url: '{s.url}'\n    keys: {{api_key: CAM_KEY}}\n",
+                         {"CAM_KEY": "k", "MAIL_CAM_USERNAME": "u", "MAIL_CAM_PASSWORD": "p"})
+    rc, out, err, log, got = run(g, s, "check")
+    check("names that would be a plugin's: the file loads, and they're never sent", rc == 0
+          and "mail-cam ok" in " ".join(out.split()) and "local user" not in out and LOGIN not in got, (rc, out, err, got))
+    rc, out, err, log, got = run(g, s, "mail-cam", "GET", f"{P}/events")
+    check("... and a past event says to name others", rc == 1 and not got and "targets.mail-cam.keys" in err, (rc, err, got))
 
     # --- A redirect to another host goes without the session ---
     with stubhttp.Stub() as other:

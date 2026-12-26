@@ -221,6 +221,9 @@ def delkey(name):
             _write_secrets(kept)
         except BaseException as e:
             _key_end("delkey", name, f"failed:{type(e).__name__}"); raise
+        for t in policy.TARGETS.values():   # a session made with it goes too
+            if t.login and name in t.login.key_names():
+                t.login.forget()
         _key_end("delkey", name, "removed")
     print(f"{name} removed")
     return 0
@@ -375,7 +378,7 @@ def _probe(path, changed):
         if t is None:   # a plugin's: its keys aren't known here
             continue
         login = policy.TARGETS[name].login
-        both = set(login.keys()) if login else set()
+        both = set(login.key_names()) if login else set()
         mine = {t.key(slot) for slot in t.slots()} | both | {t.prefix + "_TLS_INSECURE"}
         used |= mine
         if not (mine & changed or gateway.TARGETS_KEY in changed):
@@ -386,7 +389,9 @@ def _probe(path, changed):
                 failed.append(f"{name}: HTTP {status}")
         except Exception as e:   # its credential unavailable, unreachable, a certificate it refused
             failed.append(f"{name}: {type(e).__name__}")
-        if both and all(k in env for k in both):   # one of the two alone: the other may come later
+        # not for a new API key alone: the local user's trouble isn't its. One of the two alone: the other may come later
+        theirs = both | {t.prefix + "_TLS_INSECURE", gateway.TARGETS_KEY}
+        if both and theirs & changed and all(k in env for k in both):
             said = login.check(env)
             if said != "ok":
                 failed.append(f"{name}: local user {policy._clean(said)[:200]}")

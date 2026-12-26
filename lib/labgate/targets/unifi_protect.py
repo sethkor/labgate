@@ -4,7 +4,8 @@ with a local user, past pictures, video and events from the API that Protect's o
 A name's patch point (tests) is this module's attribute, read at each
 call. Every import at the top: install.sh swaps lib/ under running calls.
 """
-import re
+import posixpath, re
+from urllib.parse import unquote
 
 from labgate import help as helpdoc   # not the builtin help
 from labgate import http, listen, policy, session, targets, writes
@@ -35,7 +36,12 @@ PRIVATE_READS = {
 
 
 def is_private(path):
-    p = path.split("?", 1)[0]
+    """Whether a path is under PRIVATE, also when it's spelled another way (encoded, with .., // or capitals) that the
+    console may read as the same."""
+    p = path.split("?", 1)[0].split("#", 1)[0]
+    for _ in range(3):
+        p = unquote(p)
+    p = posixpath.normpath("/" + p.replace("\\", "/").lower().lstrip("/"))
     return p == PRIVATE or p.startswith(PRIVATE + "/")
 
 
@@ -59,9 +65,17 @@ def protect_allowed(method, path, body):
 
 
 def takes_session(method, path):
-    """Whether a call goes with the local user's session. The one place that decides it: any path that isn't exactly one of
-    PRIVATE_READS goes with the API key, however it's written."""
+    """Whether a call goes with the local user's session: only one whose path is exactly one of PRIVATE_READS."""
     return is_private(path) and protect_allowed(method, path, None) is None
+
+
+def without_private(w):
+    """w (a labgate.writes.Writes) without its rules for PRIVATE, which protect_allowed refuses anyway, so that help --json
+    doesn't list them."""
+    rules = [r for r in w.rules if r.segs[:3] != ("proxy", "protect", "api")]
+    if len(rules) == len(w.rules):
+        return w
+    return writes.Writes(open=w.open, rules=rules, ws=w.ws, empty=w.empty or not rules)
 
 
 def feed_problem(msg):
@@ -112,6 +126,6 @@ def make(t):
         login=session.LocalUser(t, ctx, takes_session, f"{PRIVATE}/events?limit=1"),
         allowed=protect_allowed,
         probe=("GET", "/proxy/protect/integration/v1/meta/info"),
-        writes=targets.writes_for(t, PRESETS),
+        writes=without_private(targets.writes_for(t, PRESETS)),
         title="UniFi Protect", help={"call": CALL, "access": lambda role: protect_doc(target, role)})
     return target

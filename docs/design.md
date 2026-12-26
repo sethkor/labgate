@@ -460,8 +460,8 @@ with a worked example, in [extending.md](extending.md).
   signs in (`POST /api/auth/login`) and keeps the session in `session-<target>.json` in the state directory, mode 600, so
   that calls after it, and calls made together, share it. It's tied to the URL, user name and password it was made with. A
   new one is made when it's about to run out, or once when the console answers 401, after which the call is sent again:
-  they're all reads. After one that worked or was refused, no other is tried for a minute. If a sign-in fails, the call isn't sent: exit
-  1, and a journal line for `POST /api/auth/login` with `status=error:SignInRefused`, `error:SignInFailed` or
+  they're all reads. After any that the console answered, no other is tried for a minute. If a sign-in fails, the call isn't sent: exit
+  1, and a journal line for `POST /api/auth/login` (for a sign-in after a 401, the call's own line) with `status=error:SignInRefused`, `error:SignInFailed` or
   `error:NoUserName`.
 - **URLs:** from `labgate.yaml` only, and every device URL must be https. A `*_URL` in the secrets file is ignored,
   and `setkey`/`delkey` refuse the name, so a URL changes only by editing `labgate.yaml`.

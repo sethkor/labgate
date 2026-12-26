@@ -407,8 +407,8 @@ pictures from one camera and no video:
 The list of events is text, so `downloads:` doesn't limit it. **To turn it all off,** run `delkey` for both names, and
 delete the user on the console.
 
-**If it's refused:** after a wrong password labgate waits a minute before it tries again, so that an eager agent can't lock
-the user out. A password you've just corrected is tried at once.
+**If it's refused:** after a failed sign-in labgate waits a minute before it tries again, however often the agent asks. The
+console may still lock the user for a while after several. A password you've just corrected is tried at once.
 
 What Home Assistant's integration can do that labgate can't yet: [the comparison](protect-comparison.md).
 

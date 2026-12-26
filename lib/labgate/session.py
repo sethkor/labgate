@@ -22,7 +22,7 @@ LOCK_WAIT = 45      # s to wait for another call's sign-in
 
 
 class SignInRefused(SignInFailed):
-    """The console answered the sign-in, and said no: not tried again for AGAIN seconds."""
+    """The console answered the sign-in, but not with a session: not tried again for AGAIN seconds."""
 
 
 def lifetime(payload):
@@ -50,11 +50,12 @@ def sign_in(base, ctx, user, password):
         why = {401: "it refused the user name or password",
                403: "it refused the user name or password",
                429: "too many sign-ins: wait a few minutes"}.get(
-                   status, "it refused the sign-in. The user must be a local one, without a second sign-in step")
-        raise (SignInRefused if status < 500 else SignInFailed)(f"couldn't sign in (HTTP {status}): {why}")
+                   status, "the console has a problem of its own" if status >= 500 else
+                   "it refused the sign-in. The user must be a local one, without a second sign-in step")
+        raise SignInRefused(f"couldn't sign in (HTTP {status}): {why}")
     found = next((m for m in map(COOKIE.fullmatch, got[0]) if m), None)
     if not found:
-        raise SignInFailed("couldn't sign in: the answer had no session. Is url: a UniFi OS console?")
+        raise SignInRefused("couldn't sign in: the answer had no session. Is url: a UniFi OS console?")
     csrf = got[1] if got[1] and CSRF.fullmatch(got[1]) else ""
     return {"cookie": f"{found[1]}={found[2]}", "csrf": csrf, "life": lifetime(found[3])}
 
@@ -68,17 +69,17 @@ class LocalUser:
     def __init__(self, t, ctx, takes, probe):
         self.t, self.ctx, self.takes, self.probe = t, ctx, takes, probe
 
-    def keys(self):
+    def key_names(self):
         """Its two secrets.env keys' names, user name first; [] when a name is taken by something else."""
         names = [self.t.key("username"), self.t.key("password")]
         return [] if None in names else names
 
     def set_up(self, env):
         """Whether an admin has saved either."""
-        return any(k in env for k in self.keys())
+        return any(k in env for k in self.key_names())
 
     def credentials(self, env):
-        names = self.keys()
+        names = self.key_names()
         if not names:
             raise NoUserName(f"this needs a local user, and the usual names for its keys are taken: name two others in "
                              f"targets.{self.t.name}.keys (username, password)")
@@ -107,7 +108,7 @@ class LocalUser:
                 if recent:
                     return None
                 s = None
-            if s and not 0 <= now - s["at"] < s["life"] - EARLY:
+            if s and not 0 <= now - s["at"] < max(s["life"] - EARLY, s["life"] / 2):
                 s = None
             if s is None:
                 try:
@@ -150,6 +151,11 @@ class LocalUser:
             return f"error: {type(e).__name__}: {e}"
         why = self.explain(status)
         return "ok" if status < 400 else f"HTTP {status}" + (f": {why}" if why else "")
+
+    def forget(self):
+        """Remove the kept session, once its user name or password is (delkey)."""
+        with contextlib.suppress(OSError):
+            os.unlink(self._path("json"))
 
     # --- the kept session: one file per target in the state directory, 0600, replaced whole, changed under a lock ---
 
@@ -214,7 +220,7 @@ class LocalUser:
             with os.fdopen(fd, "w") as f:
                 json.dump(dict(s, salt=salt.hex(), tag=self._tag(who, salt)), f)
             os.replace(tmp, self._path("json"))
-        except OSError:
+        except (OSError, ValueError):   # ValueError: an OpenSSL that won't do scrypt
             if tmp:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp)

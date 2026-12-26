@@ -100,9 +100,9 @@ claude plugin install labgate@labgate --config gateway_host=labgate
 ```
 
 Restart Claude Code, and `/mcp` lists the server. It runs `python3` from your `PATH`, which must be 3.11 or later.
-Without `--config` the alias is `labgate`, the name the installer prints; `--config timeout=120` sets the call timeout
-too. To change either later, run `/plugin configure labgate@labgate` in Claude Code.
-`claude plugin marketplace remove labgate` removes it all: the marketplace, the plugin and its settings.
+Without `--config` the alias is `labgate`, the name the installer prints (up to 0.13.0, both are `gw`);
+`--config timeout=120` sets the call timeout too. To change either later, run `/plugin configure labgate@labgate`
+in Claude Code. `claude plugin marketplace remove labgate` removes it all: the marketplace, the plugin and its settings.
 
 **What you get, and updates.** The marketplace file on `main` (`.claude-plugin/marketplace.json`) names a release tag,
 and Claude Code installs the plugin from that tag, so changes merged but not yet released never reach you. Claude Code

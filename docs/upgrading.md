@@ -26,8 +26,9 @@ before. If you use the Claude Code plugin and never gave it your gateway's name,
 - **The usual SSH alias is now `labgate`, not `gw`** (and `labgate-admin`, not `gw-admin`): the installer prints it, and
   it's the plugin's default. Nothing on the gateway changes, and a `Host gw` entry you already have keeps working.
   Only if you installed the plugin without giving a gateway name, so it used `gw`, do you need to act: after you
-  update the plugin, run `/plugin configure labgate@labgate` in Claude Code and enter `gw`. Or rename your entry in
-  `~/.ssh/config` to `Host labgate`.
+  update the plugin, run `/plugin configure labgate@labgate` in Claude Code and enter `gw`. Or change the entry's first
+  line in `~/.ssh/config` to `Host labgate gw`: both names then work, so your scripts and other settings can stay as
+  they are. For the admin entry that's `Host labgate-admin gw-admin`.
 - **`--jq` can't pass jq an option any more:** text that starts with `-`, such as `-n` or `-f`, is always read as a
   filter. A filter that starts with a minus sign, such as `-1` or `-(.x)`, works as before.
 - **Two more words are refused in a `--jq` filter:** `get_jq_origin` and `get_prog_origin`.
@@ -35,7 +36,8 @@ before. If you use the Claude Code plugin and never gave it your gateway's name,
   change for it. If you added the server to `claude_desktop_config.json` by hand, take that out when you install the
   extension, or its tools are there twice.
 
-**Going back to 0.13.0:** nothing to take out.
+**Going back to 0.13.0:** nothing to take out. The older plugin's default is `gw` again, which is fine if your `Host`
+line has that name. If it has only `labgate`, run `/plugin configure labgate@labgate` and enter `labgate`.
 
 ## From 0.12.0 or 0.12.1 to 0.13.0
 

@@ -5,8 +5,8 @@
 # stands in for install.sh (copies the code, the config and the webhook into place). Checked: the authorized_keys
 # written (restrict, forced command, pty only for admin, from= addresses only, a DNS name looked up), the container
 # create-lxc.sh makes, the labgate.yaml init's render writes, the device key stored as setkey stores it (and never on
-# a command line), the finish (ssh command, Host gw block, first read), a generated agent key shown once and not kept,
-# unifi-access's port and pin, the certificate override, the interactive questions on a pty (each answer read, a
+# a command line), the finish (ssh command, Host labgate block, first read), a generated agent key shown once and not
+# kept, unifi-access's port and pin, the certificate override, the interactive questions on a pty (each answer read, a
 # bad one asked again, the key typed hidden), the dry run (nothing made), the release pin
 # (tools/pin-installer.sh), and refusals of bad answers before anything is made: a pattern or an unknown name as an
 # address, a too-wide network, a wrong sha256, a release from before the installer, a private key, the admin key the

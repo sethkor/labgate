@@ -364,7 +364,8 @@ flowchart LR
 
 For Claude Code there's also a [plugin](plugin/), which adds a skill that teaches Claude how to use the gateway.
 Once your gateway is [installed](#install), and `ssh labgate help` works from your machine, two commands install the
-plugin (use your own `Host` alias from `~/.ssh/config` in place of `labgate`, if you chose another):
+plugin (use your own `Host` alias from `~/.ssh/config` in place of `labgate`, if you chose another). Up to
+0.13.0 the installer prints `Host gw`: put `gw` there, or change that line to `Host labgate gw`, which keeps both names.
 
 ```sh
 claude plugin marketplace add sethkor/labgate
@@ -449,7 +450,8 @@ installer numbers them:
 At the end it checks that the device answers, then prints a `Host labgate` block to add to the agent machine's
 `~/.ssh/config` (and a `Host labgate-admin` block for your own computer, if you added an admin key) and a first call to
 try, so `ssh labgate …` works as this README shows it. If the device didn't answer, it says the common causes and how to
-check again.
+check again. Up to 0.13.0 it prints `Host gw` and `Host gw-admin`: change them to `Host labgate gw` and
+`Host labgate-admin gw-admin`, and both names work.
 
 **Scripted installs.** `--non-interactive` asks nothing and takes every answer from a flag
 (`bash labgate-install.sh --help` lists them all); the container settings keep their suggested values unless you

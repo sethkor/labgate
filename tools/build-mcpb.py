@@ -4,8 +4,8 @@
 An .mcpb is a zip with a manifest.json (https://github.com/modelcontextprotocol/mcpb). This one holds the MCP server
 (mcp/labgate_mcp.py, as it is), desktop/manifest.json with VERSION added, the icon, the licence, and a pyproject.toml
 that asks for Python 3.11 or later and no packages: Claude Desktop runs it with uv, which fetches a Python if it needs
-one. Standard library only, and the same files always give the same bytes. It isn't signed: `mcpb sign` 2.1.2 makes
-files Claude Desktop refuses (https://github.com/modelcontextprotocol/mcpb/issues/278).
+one. Standard library only, and the same files give the same bytes with the same zlib. It isn't signed: `mcpb sign`
+2.1.2 makes files Claude Desktop refuses (https://github.com/modelcontextprotocol/mcpb/issues/278).
 """
 
 import json

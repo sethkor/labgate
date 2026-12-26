@@ -57,8 +57,8 @@ The MCP server holds no credentials of its own: `ssh` uses your key as it does f
 
 ## Removing your data
 
-Uninstall the plugin or the extension and delete any files it downloaded. Then delete the gateway's whole guest, which takes its keys, log
-and state with it, and any backups you made of it. Revoke the device keys on the devices, and the Slack webhook if there
+Uninstall the plugin or the extension and delete any files it downloaded. Then delete the gateway's
+whole guest, which takes its keys, log and state with it, and any backups you made of it. Revoke the device keys on the devices, and the Slack webhook if there
 is one. Posts in Slack and your AI client's history are deleted there. The project holds nothing to delete.
 
 ## Downloads and GitHub

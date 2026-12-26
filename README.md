@@ -710,8 +710,8 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Design](docs/design.md): roles, the forced command, audit and Slack, secrets backends, plugins
 - [Setting up each device](docs/devices.md): a least-privilege key, the settings and the first calls for UniFi
   Protect, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server and Frigate
-- [MCP server and Claude Code plugin](mcp/README.md): labgate's tools in Claude Desktop, Claude Code and other MCP
-  clients, with reads and writes as separate tools
+- [MCP server, Claude Code plugin and Claude Desktop extension](mcp/README.md): labgate's
+  tools in Claude Desktop, Claude Code and other MCP clients, with reads and writes as separate tools
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't
 - [Names and certificates](docs/names-and-certificates.md): internal names, a private CA, and publicly-trusted device
   certificates from a registered domain without publishing addresses or making devices reachable

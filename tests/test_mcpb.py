@@ -53,12 +53,17 @@ class Extension(unittest.TestCase):
 
     def test_settings_are_the_plugins(self):
         def shared(config):
-            return {k: {f: v for f, v in s.items() if f != "required"} | {"required": s.get("required", False)}
-                    for k, s in config.items()}
+            return {k: {f: v for f, v in s.items() if f != "required"} for k, s in config.items()}
         self.assertEqual(shared(self.manifest["user_config"]), shared(self.plugin["userConfig"]))
         mine = self.manifest["server"]["mcp_config"]["args"]
         plugins = self.plugin["mcpServers"]["labgate"]["args"]
         self.assertEqual(mine[mine.index("server/labgate_mcp.py") + 1:], plugins[1:])
+
+    def test_a_text_or_number_setting_cannot_be_left_empty(self):
+        # Desktop would pass an empty one on as the literal ${user_config.…}, and the server would exit
+        for name, setting in self.manifest["user_config"].items():
+            if setting["type"] != "boolean":
+                self.assertIs(setting["required"], True, name)
 
     def test_the_server_takes_the_arguments_with_the_defaults_filled_in(self):
         def fill(m):
@@ -71,7 +76,7 @@ class Extension(unittest.TestCase):
                 z.extractall(d)
             # No ssh on PATH, so nothing connects: a bad argument would exit 2 with argparse's usage
             p = subprocess.run([sys.executable, *args], cwd=d, input="", capture_output=True, text=True, timeout=60,
-                               env={**os.environ, "PATH": d})
+                               env={**os.environ, "PATH": d}, check=False)
         self.assertNotIn("usage:", p.stderr)
         self.assertIn("can't run ssh", p.stderr)
 
@@ -79,6 +84,8 @@ class Extension(unittest.TestCase):
         again = Path(self.tmp.name) / "again.mcpb"
         subprocess.run([sys.executable, str(BUILDER), str(again)], check=True)
         self.assertEqual(again.read_bytes(), self.path.read_bytes())
+        with zipfile.ZipFile(again) as z:   # the build's own time would make every build differ
+            self.assertEqual({i.date_time for i in z.infolist()}, {(1980, 1, 1, 0, 0, 0)})
 
     def test_a_version_in_the_source_manifest_is_refused(self):
         builder = load_builder()

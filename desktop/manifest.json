@@ -72,7 +72,7 @@
       "default": 60,
       "min": 5,
       "max": 3600,
-      "required": false
+      "required": true
     },
     "read_only": {
       "type": "boolean",

@@ -143,8 +143,8 @@ rest. A tag push on its own releases nothing.
    `labgate-install.sh` with the version and the tarball's sha256 built in (`tools/pin-installer.sh`), the
    Claude Desktop extension `labgate-vX.Y.Z.mcpb` (`tools/build-mcpb.py`, which takes its version from `VERSION`),
    `SHA256SUMS` of all three, and a build provenance attestation of all three, attached as
-   `labgate-vX.Y.Z.tar.gz.sigstore.json` (README.md, "Install", says how to check the tarball, and the release notes how to fetch and check the installer), with release
-   notes that start with the tag's summary. If `main` moved between the tag and the run, it refuses: tag the new head
+   `labgate-vX.Y.Z.tar.gz.sigstore.json` (README.md, "Install", says how to check the tarball, and the release
+   notes how to fetch and check the installer), with release notes that start with the tag's summary. If `main` moved between the tag and the run, it refuses: tag the new head
    with a new version.
 4. Run the end-to-end install test on the published release. It runs outside this repository (CI can only stand in
    for Proxmox VE): the release's own `labgate-install.sh`, with `--non-interactive`, installs it on a freshly built

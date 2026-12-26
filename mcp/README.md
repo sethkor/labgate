@@ -187,6 +187,10 @@ Name each tool: never allow the whole server (`mcp__labgate`), which would allow
 
 These are for Claude Desktop's ordinary chats. In its Claude Code sessions, use the [plugin](#claude-code).
 
+Both ways below run the server on your own computer, and it reaches the gateway over SSH, so nothing at home has to be
+reachable from the internet. That's different from adding a connector by its web address, which Claude connects to from
+the cloud ([labgate or Home Assistant's MCP server?](../README.md#labgate-or-home-assistants-mcp-server)).
+
 **As an extension** (in releases after 0.13.0), with no Python to install and no file to edit. It's been tested on macOS
 only; Linux may work, but nobody has tried it:
 

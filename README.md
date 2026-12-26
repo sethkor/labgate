@@ -18,6 +18,10 @@ role, announces writes in Slack (the first of each 5-minute window before it's m
 the window ends), makes the call with a key only it holds, and returns the answer (narrowed with `--jq`, so the agent's
 context stays small). No shell, no forwarding, no free-form access: every SSH key has a forced command and a role.
 
+**Nothing to open to the internet.** Your AI app reaches labgate from your own computer over SSH, so your home needs no
+way in from outside. (Away from home, use your VPN.) [How that compares with Home Assistant's own MCP
+server](#labgate-or-home-assistants-mcp-server).
+
 ## Supported devices
 
 | Device | Target type | Agent writes | Docs |
@@ -348,6 +352,38 @@ flowchart LR
 A compromised agent can still make the calls its role allows (that's the point), but can't take the keys away,
 can't make calls outside its role, and can't write without you seeing it. The details, and what labgate does
 *not* protect against: [docs/threat-model.md](docs/threat-model.md).
+
+## labgate or Home Assistant's MCP server?
+
+Home Assistant has an official way to let an AI app in: its [Model Context Protocol (MCP)
+Server](https://www.home-assistant.io/integrations/mcp_server/). Both are good at different things:
+
+| | Home Assistant's MCP Server | labgate |
+|---|---|---|
+| Covers | Home Assistant, and what you've connected to it | Home Assistant, UniFi, Proxmox [and more](#supported-devices), each directly |
+| Changes | [Allowed by default](https://www.home-assistant.io/integrations/mcp_server/#configuration-options). You can make its main address read-only, or limit it to sets of tools you choose; its other addresses ignore those settings | Refused on every device until you [allow them](docs/design.md#writes-the-write-allowlist), down to single calls |
+| Claude Desktop | Home Assistant [must be reachable from the internet](https://www.home-assistant.io/integrations/mcp_server/#example-claude) | Works over SSH from your computer |
+| AI apps that run only in the cloud, such as a chat website | [Work, if Home Assistant is reachable from the internet](https://www.home-assistant.io/integrations/mcp_server/#prerequisites) | Don't work: the app has to run on a computer that can reach labgate |
+| Setup | An integration in Home Assistant | A small container or virtual machine of its own |
+
+**Why Claude Desktop differs:** Home Assistant's guide has you add it as a connector, and says "Claude connects to your
+MCP server from the cloud, also when you use Claude Desktop." labgate's MCP server is a small program that Claude
+Desktop starts on your own computer, so the connection to your home starts there too.
+
+Reachable from the internet doesn't mean open to anyone: you still log in to Home Assistant to connect an app, and its
+guide offers [Home Assistant Link](https://www.home-assistant.io/integrations/cloud/) for remote access. Not every app
+needs remote access either: the guide's [example for
+Codex](https://www.home-assistant.io/integrations/mcp_server/#example-codex) uses an address inside your home. [For
+Claude Code](https://www.home-assistant.io/integrations/mcp_server/#example-claude-code), it asks for an HTTPS address
+and uses your remote one.
+
+- **Home Assistant's is simpler** if you only want to ask about Home Assistant or control it, and your AI app can
+  already reach it.
+- **labgate suits you better** if you want to look across several systems at once, or want finer control over what the
+  agent may change.
+
+With either one, what the agent reads goes to the AI model you use ([labgate's privacy page](PRIVACY.md)). This
+describes Home Assistant's guide as it was on 26 December 2026, so check there for changes.
 
 ## Use it from Claude Desktop, Claude Code or another MCP client
 

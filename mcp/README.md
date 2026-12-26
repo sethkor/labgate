@@ -185,7 +185,8 @@ Name each tool: never allow the whole server (`mcp__labgate`), which would allow
 
 These are for Claude Desktop's ordinary chats. In its Claude Code sessions, use the [plugin](#claude-code).
 
-**As an extension** (macOS and Linux, in releases after 0.13.0), with no Python to install and no file to edit:
+**As an extension** (in releases after 0.13.0), with no Python to install and no file to edit. It's been tested on macOS
+only; Linux may work, but nobody has tried it:
 
 1. Do step 1 of [Install](#install), and check that `ssh -o BatchMode=yes gw help` works.
 2. Download `labgate-vX.Y.Z.mcpb` from the [latest release](https://github.com/sethkor/labgate/releases/latest).
@@ -274,7 +275,8 @@ gateway adds its own tool definitions to what your client loads.
 `--read-only` leaves out every tool that isn't a read: the `_write` tools, a backup, and any call the gateway doesn't
 publish read rules for. It's for trying labgate out, or for a session that should only look, whatever your key's role
 may do. In the plugin it's the "Read-only" setting, off by default (`--config read_only=true` when you install it, or
-`/plugin configure labgate@labgate` later), and the Claude Desktop extension has the same one. `--read-only false` is the same as leaving it out.
+`/plugin configure labgate@labgate` later), and the Claude Desktop extension has the same one. `--read-only false` is
+the same as leaving it out.
 
 That covers every gateway. **For one of [several](#several-gateways)**, put `=read-only` after its host instead, with no
 spaces (since v0.6.0): `--host gw --host gw2=read-only`, or `gateway_host=gw,gw2=read-only` in the plugin. `gw` keeps

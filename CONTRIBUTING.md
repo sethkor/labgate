@@ -136,16 +136,16 @@ rest. A tag push on its own releases nothing.
    comments), and leave a blank line after the first: git reads every line before the first blank one as the subject.
    Keep that key off GitHub, protected by a passphrase, and out of any ssh-agent an automated session (CI, a coding
    agent) can reach: a signature is the one thing a consumer checks that a stolen GitHub login alone can't make.
-3. **Actions → Release → Run workflow**, branch `main`, version `vX.Y.Z`. The workflow refuses unless you started
-   it, on `main`, and `tools/verify-release-tag.sh` passes (vX.Y.Z, matching `VERSION`, signed by an allowed key,
-   with a summary, on `main`'s first-parent history) with the tag on the commit the run is for. Then it runs the CI
-   checks again on that commit and publishes the tarball (without CI, tests or the dev tooling), the guided installer
-   `labgate-install.sh` with the version and the tarball's sha256 built in (`tools/pin-installer.sh`), the
-   Claude Desktop extension `labgate-vX.Y.Z.mcpb` (`tools/build-mcpb.py`, which takes its version from `VERSION`),
-   `SHA256SUMS` of all three, and a build provenance attestation of all three, attached as
-   `labgate-vX.Y.Z.tar.gz.sigstore.json` (README.md, "Install", says how to check the tarball, and the release
-   notes how to fetch and check the installer), with release notes that start with the tag's summary. If `main` moved between the tag and the run, it refuses: tag the new head
-   with a new version.
+3. **Actions → Release → Run workflow**, branch `main`, version `vX.Y.Z`. The workflow refuses unless you started it, on
+   `main`, and `tools/verify-release-tag.sh` passes (vX.Y.Z, matching `VERSION`, signed by an allowed key, with a
+   summary, on `main`'s first-parent history) with the tag on the commit the run is for. Then it runs the CI checks
+   again on that commit and publishes the tarball (without CI, tests or the dev tooling), the guided installer
+   `labgate-install.sh` with the version and the tarball's sha256 built in (`tools/pin-installer.sh`), the Claude
+   Desktop extension `labgate-vX.Y.Z.mcpb` (`tools/build-mcpb.py`, which takes its version from `VERSION`), `SHA256SUMS`
+   of all three, and a build provenance attestation of all three, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json`
+   (README.md, "Install", says how to check the tarball, and the release notes how to fetch and check the installer),
+   with release notes that start with the tag's summary. If `main` moved between the tag and the run, it refuses: tag
+   the new head with a new version.
 4. Run the end-to-end install test on the published release. It runs outside this repository (CI can only stand in
    for Proxmox VE): the release's own `labgate-install.sh`, with `--non-interactive`, installs it on a freshly built
    Proxmox VE node, then the test calls the gateway as an agent would. A read must answer; a write, a key change

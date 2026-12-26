@@ -18,6 +18,17 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.13.0 to 0.14.0
+
+Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`, and your agent can do nothing it couldn't
+before.
+
+- **`--jq` can't pass jq an option any more:** text that starts with `-`, such as `-n` or `-f`, is always read as a
+  filter. A filter that starts with a minus sign, such as `-1` or `-(.x)`, works as before.
+- **Two more words are refused in a `--jq` filter:** `get_jq_origin` and `get_prog_origin`.
+
+**Going back to 0.13.0:** nothing to take out.
+
 ## From 0.12.0 or 0.12.1 to 0.13.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`, and your agent can do nothing it couldn't

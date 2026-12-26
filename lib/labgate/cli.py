@@ -63,7 +63,9 @@ from labgate.targets import typemap
 
 # --jq is the client's text, run by jq on the gateway. jq has no eval: a module, a file or the
 # environment is reached only through these words, so a filter naming one is refused before the call (bad-jq: exit 2,
-# posted through labgate-ssh). jq then runs with an environment of only HOME, the empty directory (unset, jq would read
+# posted through labgate-ssh). One that starts with - gets a space before it (run_jq), so jq never takes it as an
+# option of its own (-f, -L, -n) and -1 or -(.x) still works, however a jq version tells the two apart. jq
+# then runs with an environment of only HOME, the empty directory (unset, jq would read
 # the user's ~/.jq through getpwuid), which is also its cwd
 # and its only -L, a time limit, an address-space limit and an output limit (its stdout and stderr go to unnamed
 # temporary files under RLIMIT_FSIZE, so labgate-api never holds more than that of jq's output); past any of them it's killed
@@ -72,7 +74,8 @@ from labgate.targets import typemap
 # don't. Two steps, not one pattern that follows the comments: that one took a minute on a long hostile filter.
 JQ_VARS = r"(ENV|__loc__|__prog_args)\b"
 JQ_WORDS = re.compile(r"\$\s*" + JQ_VARS
-                      + r"|\b(?:import|include|modulemeta|get_search_list|env|input_filename)\b")
+                      + r"|\b(?:import|include|modulemeta|get_search_list|get_jq_origin|get_prog_origin|env"
+                      + r"|input_filename)\b")
 JQ_GAP_COMMENT = re.compile(r"\$\s*#")   # $ then a comment: after it, any of JQ_VARS' names counts, $ or not
 JQ_VAR_NAME = re.compile(r"\b" + JQ_VARS)
 EXIT_JQ = 5                          # jq's own code for a filter that failed on its input
@@ -111,6 +114,8 @@ def run_jq(jq, text):
     failed, why): jq's own error, or a line saying which limit stopped it (nothing printed then). Never raises for
     jq's sake; jq not installed reads as jq's own error would."""
     exe = shutil.which("jq") or "/usr/bin/jq"
+    if jq.startswith("-"):   # a filter, never one of jq's own options
+        jq = " " + jq
     def limits():
         resource.setrlimit(resource.RLIMIT_AS, (JQ_MEMORY, JQ_MEMORY))
         resource.setrlimit(resource.RLIMIT_FSIZE, (JQ_OUTPUT, JQ_OUTPUT))

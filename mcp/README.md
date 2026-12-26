@@ -203,9 +203,10 @@ only; Linux may work, but nobody has tried it:
   [check it](../docs/verify-release.md#the-claude-desktop-extension) if you like.
 - **It doesn't update itself.** For a new release, download and install its file the same way.
 - **ssh can't ask you anything.** If the terminal works but the extension says `Permission denied`, your key may be only
-  in `ssh-agent`, which Claude Desktop may not pass on. If your agent's socket has a fixed path, as 1Password's does,
-  name it with `IdentityAgent` in that `Host`'s entry in `~/.ssh/config`. macOS's own agent gets a new path at each
-  login, so with that one use a key file without a passphrase, only for this gateway.
+  in `ssh-agent`, which Claude Desktop may not pass on. On macOS, add `UseKeychain yes` to that `Host`'s entry in
+  `~/.ssh/config`, connect once from the terminal and type the key's passphrase: macOS's own ssh then keeps it in your
+  Keychain. If your agent's socket has a fixed path, as 1Password's does, name it with `IdentityAgent` there instead.
+  Failing both, use a key file without a passphrase, only for this gateway.
 
 **Or by hand**, on any system: Settings → Developer → Edit Config (`claude_desktop_config.json`):
 

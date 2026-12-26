@@ -25,9 +25,9 @@
     "gateway_host": {
       "type": "string",
       "title": "Gateway SSH host (or several)",
-      "description": "The Host alias in ~/.ssh/config for your labgate gateway (its key, user and address live there), e.g. gw. For several gateways, separate them with commas; =read-only after one offers only its read tools: gw,gw2=read-only",
+      "description": "The Host alias in ~/.ssh/config for your labgate gateway (its key, user and address live there): labgate if you pasted the entry the installer printed, otherwise your own Host alias. For several gateways, separate them with commas; =read-only after one offers only its read tools: labgate,labgate2=read-only",
       "required": true,
-      "default": "gw"
+      "default": "labgate"
     },
     "timeout": {
       "type": "number",

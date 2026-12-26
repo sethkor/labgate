@@ -3,7 +3,7 @@
   "name": "labgate",
   "display_name": "labgate",
   "description": "Let Claude read and change your homelab devices (UniFi, Home Assistant, Proxmox and more) through your own labgate gateway, without giving it their API keys",
-  "long_description": "You need your own labgate gateway first, and `ssh -o BatchMode=yes gw help` must work from this computer with your own Host alias in place of gw. The extension runs beside Claude, holds no device keys, and turns each tool call into one ssh command to your gateway, which checks and logs it.\n\nSet-up: https://github.com/sethkor/labgate/blob/main/mcp/README.md#claude-desktop",
+  "long_description": "You need your own labgate gateway first, and `ssh -o BatchMode=yes labgate help` must work from this computer. That name is the Host entry the installer prints; if yours has another, use that. The extension runs beside Claude, holds no device keys, and turns each tool call into one ssh command to your gateway, which checks and logs it.\n\nSet-up: https://github.com/sethkor/labgate/blob/main/mcp/README.md#claude-desktop",
   "author": {
     "name": "labgate contributors",
     "url": "https://github.com/sethkor/labgate"
@@ -61,8 +61,9 @@
     "gateway_host": {
       "type": "string",
       "title": "Gateway SSH host (or several)",
-      "description": "The Host alias in ~/.ssh/config for your labgate gateway (its key, user and address live there), e.g. gw. For several gateways, separate them with commas; =read-only after one offers only its read tools: gw,gw2=read-only",
-      "required": true
+      "description": "The Host alias in ~/.ssh/config for your labgate gateway (its key, user and address live there): labgate if you pasted the entry the installer printed, otherwise your own Host alias. For several gateways, separate them with commas; =read-only after one offers only its read tools: labgate,labgate2=read-only",
+      "required": true,
+      "default": "labgate"
     },
     "timeout": {
       "type": "number",

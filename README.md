@@ -13,7 +13,7 @@ credentials, over plain SSH or through the included [MCP
 server](#use-it-from-claude-desktop-claude-code-or-another-mcp-client) for Claude Desktop, Claude Code and other
 MCP clients.
 
-The agent runs `ssh gw <target> <METHOD> <path>`. The gateway (`labgate-api`) checks the call against the caller's
+The agent runs `ssh labgate <target> <METHOD> <path>`. The gateway (`labgate-api`) checks the call against the caller's
 role, announces writes in Slack (the first of each 5-minute window before it's made, the rest in a summary when
 the window ends), makes the call with a key only it holds, and returns the answer (narrowed with `--jq`, so the agent's
 context stays small). No shell, no forwarding, no free-form access: every SSH key has a forced command and a role.
@@ -292,8 +292,8 @@ That allows the one light, without `presets:`, and the deletion from the draft.
 `'light\.[a-z0-9_]+'` would allow any light.
 
 **4. Put them in `/etc/labgate/labgate.yaml`** in place of `writes: open`, leaving out any you don't want. There's
-nothing to restart. Then run `ssh gw check` from your computer: a mistake in the file stops every call, and the message
-names the line.
+nothing to restart. Then run `ssh labgate check` from your computer: a mistake in the file stops every call, and the
+message names the line.
 
 - **Read each rule before you use it.** The draft allows what the agent did, whether or not you wanted it to.
 - Anything you didn't list is refused from then on. If the agent needs it later, add a rule.
@@ -346,7 +346,7 @@ can't make calls outside its role, and can't write without you seeing it. The de
 
 ## Use it from Claude Desktop, Claude Code or another MCP client
 
-Any agent with a shell can use the gateway with plain `ssh gw …`. For one without a shell, or to allow and refuse
+Any agent with a shell can use the gateway with plain `ssh labgate …`. For one without a shell, or to allow and refuse
 calls tool by tool, labgate comes with an **MCP server** that runs on the agent's machine, never on the gateway:
 
 ```mermaid
@@ -363,16 +363,16 @@ flowchart LR
 - **One Python file**, standard library only (Python 3.11 or later).
 
 For Claude Code there's also a [plugin](plugin/), which adds a skill that teaches Claude how to use the gateway.
-Once your gateway is [installed](#install), and `ssh gw help` works from your machine, two commands install the plugin
-(use your own `Host` alias from `~/.ssh/config` in place of `gw`):
+Once your gateway is [installed](#install), and `ssh labgate help` works from your machine, two commands install the
+plugin (use your own `Host` alias from `~/.ssh/config` in place of `labgate`, if you chose another):
 
 ```sh
 claude plugin marketplace add sethkor/labgate
-claude plugin install labgate@labgate --config gateway_host=gw
+claude plugin install labgate@labgate --config gateway_host=labgate
 ```
 
 For Claude Desktop's ordinary chats, releases after 0.13.0 have an [extension](mcp/README.md#claude-desktop): download it,
-open it and enter your `Host` alias.
+open it and check that the gateway is your `Host` alias.
 
 Updates, pinning a release, permissions and other clients: [mcp/README.md](mcp/README.md).
 
@@ -386,8 +386,8 @@ your client's permissions, not about what the gateway allows.
 | MCP | Your client has no shell (Claude Desktop), or you want it to allow reads and ask you before each write. A good default for single calls |
 | SSH | Scripts, pipes and loops, sending one call's answer to another program, or an agent or machine without the MCP server set up |
 
-An agent that has both can use both: MCP for most calls, and `ssh gw …` when it needs a pipeline or the MCP server
-isn't answering. If you rely on your client to ask before each write, make its rules for `ssh gw …` just as strict:
+An agent that has both can use both: MCP for most calls, and `ssh labgate …` when it needs a pipeline or the MCP server
+isn't answering. If you rely on your client to ask before each write, make its rules for `ssh labgate …` just as strict:
 over SSH, reads and writes are the same command to it.
 
 ## Install
@@ -446,9 +446,9 @@ installer numbers them:
    `labgate-api init --add` in the container ([how](#change-settings-or-add-a-device)).
 5. **Slack alerts** (optional): a webhook URL ([docs/slack.md](docs/slack.md)); press Enter to skip.
 
-At the end it checks that the device answers, then prints a `Host gw` block to add to the agent machine's
-`~/.ssh/config` (and a `Host gw-admin` block for your own computer, if you added an admin key) and a first call to
-try, so `ssh gw …` works as this README shows it. If the device didn't answer, it says the common causes and how to
+At the end it checks that the device answers, then prints a `Host labgate` block to add to the agent machine's
+`~/.ssh/config` (and a `Host labgate-admin` block for your own computer, if you added an admin key) and a first call to
+try, so `ssh labgate …` works as this README shows it. If the device didn't answer, it says the common causes and how to
 check again.
 
 **Scripted installs.** `--non-interactive` asks nothing and takes every answer from a flag
@@ -525,7 +525,7 @@ Run `labgate-api init` again, as root on the gateway. It asks the same questions
 defaults, so Enter keeps each one, then asks for new devices:
 
 ```text
-gateway name (lower-case letters and digits) [gw]:
+gateway name (lower-case letters and digits) [labgate]:
 notifier (none or slack) [slack]:
 home-assistant's URL [https://homeassistant.home.arpa:8123]:
 home-assistant's writes (keep: your 3 rules; absent: read-only; open: any write) [keep]:

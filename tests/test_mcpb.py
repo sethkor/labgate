@@ -53,11 +53,8 @@ class Extension(unittest.TestCase):
 
     def test_settings_are_the_plugins(self):
         def shared(config):
-            return {k: {f: v for f, v in s.items() if f != "required" and (k, f) != ("gateway_host", "default")}
-                    for k, s in config.items()}
+            return {k: {f: v for f, v in s.items() if f != "required"} for k, s in config.items()}
         self.assertEqual(shared(self.manifest["user_config"]), shared(self.plugin["userConfig"]))
-        # Desktop shows a default as if it were your own setting, so the gateway's name starts empty
-        self.assertNotIn("default", self.manifest["user_config"]["gateway_host"])
         mine = self.manifest["server"]["mcp_config"]["args"]
         plugins = self.plugin["mcpServers"]["labgate"]["args"]
         self.assertEqual(mine[mine.index("server/labgate_mcp.py") + 1:], plugins[1:])
@@ -70,7 +67,7 @@ class Extension(unittest.TestCase):
 
     def test_the_server_takes_the_arguments_with_the_defaults_filled_in(self):
         def fill(m):
-            value = {"gateway_host": "gw"}.get(m[1]) or self.manifest["user_config"][m[1]]["default"]
+            value = self.manifest["user_config"][m[1]]["default"]
             return str(value).lower() if isinstance(value, bool) else str(value)
         args = self.manifest["server"]["mcp_config"]["args"]
         args = [re.sub(r"\$\{user_config\.(\w+)\}", fill, a) for a in args[args.index("server/labgate_mcp.py"):]]

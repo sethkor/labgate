@@ -8,7 +8,7 @@ authorized_keys names it with the key's role, and install.sh refuses a key witho
   restrict,pty,from="<admin address>",command="/usr/local/bin/labgate-ssh admin" ...  # also setkey (ssh -t), delkey
 (from= takes addresses and networks only: install.sh refuses a host name or a pattern there.)
 
-Clients run e.g.  ssh gw proxmox-ve GET /version --jq .version
+Clients run e.g.  ssh labgate proxmox-ve GET /version --jq .version
 (a leading "labgate-api" is accepted and dropped). No shell is ever started.
 """
 import os, shlex, sys

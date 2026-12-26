@@ -180,13 +180,13 @@ Ask your agent *"Tell me if someone rings the doorbell in the next two minutes"*
 set: labgate opens the device's event feed, waits, and returns what came as one answer. By hand, that's:
 
 ```sh
-ssh gw "unifi-protect listen '{\"feed\": \"events\", \"seconds\": 120, \"events\": 1, \"match\": {\"item.type\": \"ring\"}}'"
+ssh labgate "unifi-protect listen '{\"feed\": \"events\", \"seconds\": 120, \"events\": 1, \"match\": {\"item.type\": \"ring\"}}'"
 ```
 
 And this waits up to a minute for a door to open, with Home Assistant:
 
 ```sh
-ssh gw "home-assistant listen '{\"type\": \"subscribe_events\", \"event_type\": \"state_changed\", \"seconds\": 60, \"events\": 1, \"match\": {\"data.entity_id\": \"binary_sensor.front_door\", \"data.new_state.state\": \"on\"}}'"
+ssh labgate "home-assistant listen '{\"type\": \"subscribe_events\", \"event_type\": \"state_changed\", \"seconds\": 60, \"events\": 1, \"match\": {\"data.entity_id\": \"binary_sensor.front_door\", \"data.new_state.state\": \"on\"}}'"
 ```
 
 What the JSON object can have:
@@ -306,12 +306,12 @@ and the agent says how many there are:
 
 ```sh
 size=$(($(wc -c < debian.iso)))
-ssh gw "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=iso --form-file filename=debian.iso:$size" < debian.iso
+ssh labgate "proxmox-ve POST /nodes/pve-a/storage/local/upload --form-field content=iso --form-file filename=debian.iso:$size" < debian.iso
 ```
 
 | Option | What it sends |
 |---|---|
-| `--form-file <field>=<file name>:<bytes>[:<content type>]` | A file in a form (`multipart/form-data`), which most devices want. Repeat it for several files, and send them one after another: `cat key.pem cert.pem \| ssh gw "…"` |
+| `--form-file <field>=<file name>:<bytes>[:<content type>]` | A file in a form (`multipart/form-data`), which most devices want. Repeat it for several files, and send them one after another: `cat key.pem cert.pem \| ssh labgate "…"` |
 | `--form-field <name>=<value>` | A text field of the same form. Repeat it for more |
 | `--upload <bytes>` | One file as the whole body, with no form. `--upload-type <type>` gives its content type |
 
@@ -368,7 +368,7 @@ An answer is text unless the call asks for a file with `--binary`. Then the byte
 device sent them, so a camera's picture, an export or a backup can be saved:
 
 ```sh
-ssh gw "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/snapshot --binary" > front-door.jpg
+ssh labgate "unifi-protect GET /proxy/protect/integration/v1/cameras/<id>/snapshot --binary" > front-door.jpg
 ```
 
 This works with nothing to set. `downloads:` on a target limits it or turns it off:

@@ -188,8 +188,8 @@ expect "the device key stored as setkey stores it (secrets.env, 0600)" \
 expect "--device-tls-insecure stored as its override" "grep -qx 'UNIFI_NETWORK_TLS_INSECURE=1' '$s'"
 expect "the device key never on a command line" "! grep -q test-api-key-1234 '$STUB_LOG' && ! grep -q test-api-key-1234 '$T/out'"
 expect "check ran in the container as the gateway user" "grep -q 'runuser -u labgate -- env -i HOME=/var/lib/labgate .*/etc/labgate/labgate-api check' '$STUB_LOG'" "$STUB_LOG"
-expect "the finish: Host gw block, the first read, the admin alias, the host key" \
-  "grep -qx 'Host gw' '$T/out' && grep -qx '  HostName 192.0.2.50' '$T/out' && grep -qx '  User labgate' '$T/out' && grep -q \"ssh gw unifi-network GET /proxy/network/integration/v1/sites --jq '.data\\[\\].name'\" '$T/out' && grep -qx 'Host gw-admin' '$T/out' && grep -q 'SHA256:stubhostkey' '$T/out'" "$T/out"
+expect "the finish: Host labgate block, the first read, the admin alias, the host key" \
+  "grep -qx 'Host labgate' '$T/out' && grep -qx '  HostName 192.0.2.50' '$T/out' && grep -qx '  User labgate' '$T/out' && grep -q \"ssh labgate unifi-network GET /proxy/network/integration/v1/sites --jq '.data\\[\\].name'\" '$T/out' && grep -qx 'Host labgate-admin' '$T/out' && grep -q 'SHA256:stubhostkey' '$T/out'" "$T/out"
 
 # --- proxmox-ve, a DNS name for the agent, a generated agent key, Slack, no admin key --------------------------------
 # On a terminal: a generated private key is shown only on one
@@ -217,7 +217,7 @@ expect "proxmox-ve's URL with its port, Slack through the installed webhook" \
   "grep -q 'url: \"https://127.0.0.1:8006\"' '$y' && grep -q 'webhook_file: \"/etc/labgate/slack-webhook\"' '$y' && cmp -s '$T/webhook' '$STUB_ROOT/etc/labgate/slack-webhook'" "$y"
 s=$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env
 expect "the token ID and secret stored" "grep -qx 'PVE_TOKEN_ID=labgate@pve!gw' '$s' && grep -qx 'PVE_TOKEN_SECRET=test-api-key-1234' '$s'"
-expect "proxmox-ve's first read" "grep -q 'ssh gw pve GET /version' '$T/out' && ! grep -qx 'Host gw-admin' '$T/out'" "$T/out"
+expect "proxmox-ve's first read" "grep -q 'ssh labgate pve GET /version' '$T/out' && ! grep -qx 'Host labgate-admin' '$T/out'" "$T/out"
 
 # --- unifi-access: its API's port and its certificate pin ------------------------------------------------------------
 fresh
@@ -236,7 +236,7 @@ bash "$inst" "${base[@]}" "${frig[@]}" --device-username viewer1 > "$T/out" 2>&1
 y=$STUB_ROOT/etc/labgate/labgate.yaml s=$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env
 expect "frigate: port 8971, no pin unless given, the user name and password stored" \
   "grep -q 'url: \"https://127.0.0.1:8971\"' '$y' && ! grep -q '^ *cert_sha256:' '$y' && grep -qx 'FRIGATE_USERNAME=viewer1' '$s' && grep -qx 'FRIGATE_PASSWORD=test-api-key-1234' '$s'" "$T/out"
-expect "frigate's first read" "grep -q 'ssh gw frigate GET /stats' '$T/out'" "$T/out"
+expect "frigate's first read" "grep -q 'ssh labgate frigate GET /stats' '$T/out'" "$T/out"
 fresh
 bash "$inst" "${base[@]}" "${frig[@]}" --device-cert-sha256 "$(printf 'ab%.0s' {1..32})" > "$T/out" 2>&1
 y=$STUB_ROOT/etc/labgate/labgate.yaml s=$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env

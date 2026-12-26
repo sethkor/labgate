@@ -21,8 +21,13 @@ how to turn it off.
 ## From 0.13.0 to 0.14.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`, and your agent can do nothing it couldn't
-before.
+before. If you use the Claude Code plugin and never gave it your gateway's name, read the first point.
 
+- **The usual SSH alias is now `labgate`, not `gw`** (and `labgate-admin`, not `gw-admin`): the installer prints it, and
+  it's the plugin's default. Nothing on the gateway changes, and a `Host gw` entry you already have keeps working.
+  Only if you installed the plugin without giving a gateway name, so it used `gw`, do you need to act: after you
+  update the plugin, run `/plugin configure labgate@labgate` in Claude Code and enter `gw`. Or rename your entry in
+  `~/.ssh/config` to `Host labgate`.
 - **`--jq` can't pass jq an option any more:** text that starts with `-`, such as `-n` or `-f`, is always read as a
   filter. A filter that starts with a minus sign, such as `-1` or `-(.x)`, works as before.
 - **Two more words are refused in a `--jq` filter:** `get_jq_origin` and `get_prog_origin`.

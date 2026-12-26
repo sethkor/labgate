@@ -21,7 +21,7 @@ ssh-keygen -t ed25519 -C "admin@laptop for gw.home.arpa" -f ~/.ssh/labgate_gw_ad
 On the client, give it a host alias so it's never offered elsewhere:
 
 ```
-Host gw-admin
+Host labgate-admin
   HostName gw.home.arpa
   User labgate
   IdentityFile ~/.ssh/labgate_gw_admin
@@ -29,7 +29,7 @@ Host gw-admin
   RequestTTY yes
 ```
 
-`ssh gw-admin setkey HASS_TOKEN` then prompts for the value with echo off.
+`ssh labgate-admin setkey HASS_TOKEN` then prompts for the value with echo off.
 
 The agent gets its own key and alias the same way, with role `agent` and no `pty`. Set `IdentitiesOnly yes` on both
 aliases so the SSH agent never offers the wrong key.
@@ -68,7 +68,7 @@ Rotate on a schedule you'll keep (for example yearly), and at once if the key or
 
 1. Make the new key (above).
 2. Add its line to `authorized_keys` beside the old one.
-3. Test it through its alias, so only the new key is offered: `ssh -t gw-admin check` with the alias's
+3. Test it through its alias, so only the new key is offered: `ssh -t labgate-admin check` with the alias's
    `IdentityFile` pointing at the new key and `IdentitiesOnly yes`. The check posts an admin event; confirm it in Slack, and the
    journal line shows the new source.
 4. Remove the old line. Confirm the old key is refused.
@@ -134,8 +134,8 @@ override, say) as admin-key settings. The guided installer's key step refuses th
 
 **Rotating a key** is a change in the source followed by a new delivery: redeploy or refresh the gateway, or rerun
 the step that runs the import. Do it the safe way round: make the new key on the device, put it in the source,
-deliver it, check the gateway (`ssh -t gw-admin check`; `gw-admin` is the alias above, and its `HostName` can be the
-gateway's DNS name or its IP address), and only then revoke the old key.
+deliver it, check the gateway (`ssh -t labgate-admin check`; `labgate-admin` is the alias above, and its `HostName` can
+be the gateway's DNS name or its IP address), and only then revoke the old key.
 
 **When the source is down,** the deploy can't read the keys, so it should stop before it changes anything: the
 running gateway keeps the keys it has, with no expiry, until a delivery succeeds. A device that can't be reached at

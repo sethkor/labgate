@@ -363,6 +363,10 @@ setting up and removing streams on one camera (put its own id in both paths):
           query: [qualities]
 ```
 
+The `DELETE` rule lets the agent remove any stream on that camera, including one that you or Home Assistant set up:
+labgate can't tell them apart. Leave that rule out if other things use the camera's streams, and remove the agent's
+yourself in Protect.
+
 By hand, setting up a medium-quality stream and removing it again are:
 
 ```sh

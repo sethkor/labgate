@@ -1,7 +1,7 @@
 {
   "name": "labgate",
   "displayName": "labgate",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Let Claude read and change your homelab devices (UniFi, Home Assistant, Proxmox and more) through your own labgate gateway, without giving it their API keys",
   "author": {"name": "labgate contributors"},
   "license": "Apache-2.0",

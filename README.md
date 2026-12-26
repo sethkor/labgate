@@ -579,6 +579,10 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
+**From 0.13.0 to 0.14.0:** nothing to change on the gateway. The usual SSH alias is now `labgate`, not `gw`: if you use
+the Claude Code plugin and never gave it your gateway's name, set it to `gw` after you update the plugin
+([details](docs/upgrading.md#from-0130-to-0140)).
+
 **From 0.12.0 or 0.12.1 to 0.13.0:** nothing to change. labgate can now read from Frigate, if you add it
 ([details](docs/upgrading.md#from-0120-or-0121-to-0130)).
 

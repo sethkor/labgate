@@ -350,6 +350,8 @@ With [several gateways](#several-gateways), all of this is for each one separate
   the network can set. The adapter returns output as plain text content and never acts on it; the server's
   instructions tell the model the same. The defence against prompt injection is the gateway's allowlist and its
   write announcements, and your permission prompts on `_write` tools.
+- **Times come back in the user's own time zone:** devices mostly give them in UTC, so the server's instructions tell
+  the model to convert them, and to say so if it can't find the zone.
 - **What a gateway says about itself is shown, tidied.** Titles, descriptions and rules from its `help --json` go into
   the tool definitions your agent reads. Control characters and invisible ones are taken out, and very long texts and
   lists are cut, which is said there ("…", "and 12 more"). So a long or odd path rule in a description may not be shown

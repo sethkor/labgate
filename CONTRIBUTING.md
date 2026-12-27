@@ -132,8 +132,8 @@ rest. A tag push on its own releases nothing.
    `git -c gpg.format=ssh -c user.signingkey=<your key> tag -s vX.Y.Z -m "labgate vX.Y.Z" -m "<summary>" <merge>`,
    then run the site-data scan again ([above](#pull-requests)), since CI scans a tag only after it's public, and read
    the lines that start with `tags/vX.Y.Z:`. If your denylist has your own name, the scan always reports it, in commits
-   and as the tagger of each tag: that one line is expected, and any other for the new tag means delete it and tag
-   again. Then `git push origin vX.Y.Z`. The summary, everything in the tag's message after its first line and a blank
+   and in the tagger line of each tag (once for each pattern that line matches): those are expected, and any other for
+   the new tag means delete it and tag again. Then `git push origin vX.Y.Z`. The summary, everything in the tag's message after its first line and a blank
    line, says in a few plain sentences what changed since the last release; it becomes the top of the release notes,
    and a tag without one is refused. For a longer one in Markdown, write the whole message to a file and tag with
    `-F <file> --cleanup=whitespace` instead of the `-m`s (the default cleanup drops lines starting with `#` as

@@ -493,7 +493,7 @@ with a worked example, in [extending.md](extending.md).
   target that says so, the gh plugin's: GitHub keeps logs and archives on a storage host. There a `GET` may go on to
   another host, over https only, and none of the gateway's credentials go with it.
 - **A body on stdin** (`@-`) is read only once the call could be allowed: a call that no body could make right is
-  refused first. One over 16 MiB is refused (`bad-body`).
+  refused first, and stdin is never read for a call that takes no body. One over 16 MiB is refused (`bad-body`).
 - **A `GET` or `HEAD` that only reads takes no body** (`bad-body`, nothing sent): the journal never shows a body, so a
   read is only what its path says. The admin key may send one, for the few APIs that read a query from it. A `GET` that
   counts as a write is `writes:`'s to judge, its body included.

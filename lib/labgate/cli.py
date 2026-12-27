@@ -610,7 +610,7 @@ def _main(argv):
         fault = ("usage", f"{target} {method.lower()} takes one argument (quote it: "
                           f"\"{target} {method.lower()} '…'\" over ssh)")
 
-    why = gate and rest_call and gate_refusal(gate, method, sent, body)
+    why = gate and rest_call and gate_refusal(gate, method, sent, body, fault)
     if why:   # before its credentials: a refused call reads none
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, nothing sent)", target)
     if rest_call:   # labgate.yaml's writes:, before its credentials
@@ -671,9 +671,12 @@ MAX_BODY = 16 * 1024 * 1024   # characters of a JSON body on stdin (a file goes 
 
 def read_body(target, method, sent, gate, src):
     """(a REST call's JSON body, None), or (writes.UNKNOWN_BODY, why it can't be used: a refusal's reason and message)
-    for _main to refuse with once the checks that post have run."""
+    for _main to refuse with once the checks that post have run. Stdin isn't read for a call that takes no body."""
     try:
         if src in ("@-", "@/dev/stdin"):
+            fault = read_fault(target, method, sent)
+            if fault:
+                return writes.UNKNOWN_BODY, fault
             refuse_early(target, method, sent, gate)
             text = sys.stdin.read(MAX_BODY + 1)
             if len(text) > MAX_BODY:
@@ -696,27 +699,37 @@ def read_body(target, method, sent, gate, src):
 
 def words_fault(target, method, sent, args):
     """Why a REST call can't have the words after its path (a refusal's reason and message), or None: more than a body,
-    or a body on a GET or HEAD that is a read (the journal shows no body, so a read is only its path; role admin may
-    send one: a few APIs read a query from it). A GET that counts as a write is writes:'s to judge, body included."""
+    or a body on a read."""
     if len(args) > 4:
         return "usage", (f"{target}: {len(args) - 4} word(s) too many after the body: a call is <target> <METHOD> "
                          "<path> [body], a body with spaces in it in quotes")
+    return read_fault(target, method, sent)
+
+
+def read_fault(target, method, sent):
+    """Why this call can't have a body at all (as words_fault), or None: a GET or HEAD that is a read (the journal shows
+    no body, so a read is only its path; role admin may send one: a few APIs read a query from it). A GET that counts
+    as a write is writes:'s to judge, body included."""
     if method.upper() in ("GET", "HEAD") and policy.is_read(target, method, sent) \
             and not (gateway.restricted() and gateway.role() == "admin"):
         return "bad-body", f"{target}: a {method.upper()} that only reads takes no body: leave it out"
     return None
 
 
-def gate_refusal(gate, method, sent, body):
+def gate_refusal(gate, method, sent, body, fault):
     """A target's own gate (Target.allowed) on a call: why not, or None. A body that can't be used
     (writes.UNKNOWN_BODY) is refused after this anyway: a gate that can't judge without one is asked as if there were
-    none, so what it refuses for the path alone is still posted; None if it can't judge that either."""
+    none, so what it refuses for the path alone is still posted. Its reason may then only be that there's no body, so
+    what's wrong with the words (fault) is said beside it. None if it can't judge that either."""
     if body is not writes.UNKNOWN_BODY:
         return gate(method.upper(), sent, body)
-    for b in (body, None):
-        with contextlib.suppress(Exception):
-            return gate(method.upper(), sent, b)
-    return None
+    with contextlib.suppress(Exception):
+        return gate(method.upper(), sent, body)
+    try:
+        why = gate(method.upper(), sent, None)
+    except Exception:
+        return None
+    return why and f"{why} (judged without the body; also: {fault[1]})"
 
 
 def is_json(text):

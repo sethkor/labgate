@@ -293,6 +293,8 @@ PLUGIN_API = 1
 def gate(method, path, body):
     if body is not None and "bad" in body:
         return "a bad body"
+    if path == "/needs" and body is None:
+        return "needs a body"
     return "a secret path" if path == "/secret" else None
 def auth(env):
     raise RuntimeError("credentials read")
@@ -304,11 +306,30 @@ for words, code, want in ((("POST", "/x", '{"bad": 1}', "so"), 3, "a bad body"),
                           (("POST", "/x", "{}", "so"), 2, "too many"),
                           (("GET", "/x", '{"bad": 1}'), 3, "a bad body"), (("GET", "/x", "{}"), 2, "takes no body"),
                           (("POST", "/secret", "not json"), 3, "a secret path"),
+                          (("POST", "/needs"), 3, "needs a body (refused"),
+                          (("POST", "/needs", "not json"), 3,
+                           "needs a body (judged without the body; also: body is not valid JSON)"),
                           (("POST", "/x", "not json"), 2, "not valid JSON")):
     rc, out, err, log = judged.run("judge", *words, stdin="")
     check(f"a gate that needs the body: {words}: {want}", rc == code and out == "" and want in err
           and "credentials read" not in err and ("reason=not-allowed" in log) == (code == 3),
           (rc, out, err[-300:], log))
+# A read takes no body: refused with stdin still open, so nothing waited for it (a read of it would be TimeoutExpired)
+r, w = os.pipe()
+kept = os.dup(0)
+os.dup2(r, 0)
+try:
+    for words, code, want in ((("GET", "/x", "@-"), 2, "takes no body"), (("HEAD", "/x", "@-"), 2, "takes no body"),
+                              (("GET", "/x", "@-", "so"), 2, "too many"),
+                              (("GET", "/secret", "@-"), 3, "a secret path")):   # the gate's own first, and posted
+        rc, out, err, log = judged.run("judge", *words)
+        check(f"a body on stdin for a read, unread: {words}: {want}", rc == code and out == "" and want in err
+              and "credentials read" not in err and ("reason=not-allowed" in log) == (code == 3),
+              (rc, out, err[-300:], log))
+finally:
+    os.dup2(kept, 0)
+    for fd in (r, w, kept):
+        os.close(fd)
 rc, out, err, log = gw.run(*PUSH, role="nobody", stdin="")
 check("command, an unknown role: refused by the core first", rc == 3 and out == "" and "reason=unknown-role" in log, (rc, err, log))
 rc, out, err, log = gw.run(*PUSH, "--jq", "env", stdin="")

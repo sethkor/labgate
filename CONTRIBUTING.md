@@ -130,12 +130,14 @@ rest. A tag push on its own releases nothing.
 2. On your own machine, tag `main`'s head (that merge, with nothing merged after it) with an SSH key listed in
    `.github/allowed_signers`, and push the tag:
    `git -c gpg.format=ssh -c user.signingkey=<your key> tag -s vX.Y.Z -m "labgate vX.Y.Z" -m "<summary>" <merge>`,
-   then run the site-data scan again ([above](#pull-requests)), which reads the tag's message too, and
-   `git push origin vX.Y.Z`: CI scans a tag only after it's public. The summary, everything in the tag's message after
-   its first line and a blank line, says in a few plain sentences what changed since the last release; it becomes the
-   top of the release notes, and a tag without one is refused. For a longer one in Markdown, write the whole message
-   to a file and tag with `-F <file> --cleanup=whitespace` instead of the `-m`s (the default cleanup drops lines
-   starting with `#` as comments), and leave a blank line after the first: git reads every line before the first blank one as the subject.
+   then run the site-data scan again ([above](#pull-requests)), since CI scans a tag only after it's public, and read
+   the lines that start with `tags/vX.Y.Z:`. If your denylist has your own name, the scan always reports it, in commits
+   and as the tagger of each tag: that one line is expected, and any other for the new tag means delete it and tag
+   again. Then `git push origin vX.Y.Z`. The summary, everything in the tag's message after its first line and a blank
+   line, says in a few plain sentences what changed since the last release; it becomes the top of the release notes,
+   and a tag without one is refused. For a longer one in Markdown, write the whole message to a file and tag with
+   `-F <file> --cleanup=whitespace` instead of the `-m`s (the default cleanup drops lines starting with `#` as
+   comments), and leave a blank line after the first: git reads every line before the first blank one as the subject.
    Keep that key off GitHub, protected by a passphrase, and out of any ssh-agent an automated session (CI, a coding
    agent) can reach: a signature is the one thing a consumer checks that a stolen GitHub login alone can't make.
 3. **Actions → Release → Run workflow**, branch `main`, version `vX.Y.Z`. The workflow refuses unless you started it, on

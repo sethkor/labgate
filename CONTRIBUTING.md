@@ -142,7 +142,10 @@ rest. A tag push on its own releases nothing.
    summary, on `main`'s first-parent history) with the tag on the commit the run is for. The CI checks
    aren't run a second time: it waits for the run that commit had on `main` after its merge, and refuses unless that
    run passed (`tools/main-ci-passed.sh`). If a check failed there only because a download did, say, re-run its failed
-   jobs, then run the workflow again. It then publishes the tarball (without CI, tests or the dev tooling), the guided installer
+   jobs, then run the workflow again. If that run was cancelled before it started, because a newer push to `main`
+   arrived while it waited, it has no failed jobs: use "Re-run all jobs" on it, and once it has passed, "Re-run failed
+   jobs" on the Release run that refused (a new Release run would be for `main`'s newer head, and refuse the tag).
+   It then publishes the tarball (without CI, tests or the dev tooling), the guided installer
    `labgate-install.sh` with the version and the tarball's sha256 built in (`tools/pin-installer.sh`), the Claude
    Desktop extension `labgate-vX.Y.Z.mcpb` (`tools/build-mcpb.py`, which takes its version from `VERSION`), `SHA256SUMS`
    of all three, and a build provenance attestation of all three, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json`

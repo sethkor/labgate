@@ -8,7 +8,8 @@
 # of any other workflow, event, branch, repository or commit doesn't count. A failed or cancelled run refuses the
 # release at once; no run, or no answer from GitHub, after CI_START_WAIT seconds; and one still going after CI_WAIT
 # seconds. Of several, the newest decides. A re-run is the same run, so once "Re-run failed jobs" on main's run has
-# passed, release again.
+# passed, release again. A run cancelled before it started (a newer push to main came while it waited) has no failed
+# jobs: use "Re-run all jobs" on it, then "Re-run failed jobs" on the Release run that refused, which keeps its commit.
 #
 # Needs gh (GH_TOKEN with actions: read) and jq.
 set -euo pipefail

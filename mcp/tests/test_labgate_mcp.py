@@ -527,7 +527,7 @@ class Argv(FakeSSH):
     def test_no_injection_through_jq_or_path(self):
         s, out = self.server()
         nasty_jq = """.[] | "$(touch /tmp/x); `id`" ' \\" ; && || > /etc/passwd"""
-        nasty_path = "/states/a;b|c$(d)`e`'f\"g&h>i"
+        nasty_path = "/states/a|c$(d)`e`'f\"g&h>i?x=;b|c$(d)`e`'f\"g&h>i"   # ; only in the query: else not a read
         self.call(s, out, "gw_home-assistant_call", {"method": "GET", "path": nasty_path, "jq": nasty_jq})
         c = self.calls()[-1]
         self.assertEqual(c["words"], ["home-assistant", "--jq", nasty_jq, "--", "GET", nasty_path])

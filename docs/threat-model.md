@@ -97,8 +97,8 @@ flowchart LR
   it over, so read it on a LAN you trust. Whether every Access install ships the same certificate isn't known: if a
   vendor certificate were shared across installs, the pin would prove only "an Access server", not yours, which is
   one reason to keep the Access token view-only unless you use `writes:`. A Frigate target can be pinned the same way;
-  without a pin its certificate is checked by chain and name. A redirect to another
-  host or to plain HTTP is followed without the credential headers. Device URLs come from `labgate.yaml` only (a
+  without a pin its certificate is checked by chain and name. A redirect
+  isn't followed (the gh plugin's reads may go on to another host, over https, without a credential). Device URLs come from `labgate.yaml` only (a
   reviewed change): a `*_URL` in the secrets file is ignored, and `setkey`/`delkey` refuse the name.
 - **B3, device output back to the agent:** responses pass through unchanged, apart from `--jq` filtering and a size
   cap. By the time they reach the agent they are untrusted text.
@@ -183,8 +183,9 @@ client, or anything else that ends in the same forced command.
    caller's burst is capped by its write budget (`gateway.max_writes_per_window`).
 5. **Anything unusual is never a quiet read.** Unknown methods, unknown WebSocket message types, encoded characters
    (`%`) in any path (except a read of a Proxmox Backup Server task, whose id can hold one: the path must match a
-   task's exact pattern), `;`, `\` or `#` in any path, `..` or `//` in a non-GET path, and any path with a `webhook`
-   segment (a Home Assistant webhook can run an automation on a GET) are posted as writes or refused. A new read is
+   task's exact pattern), `;`, `\`, `//` or a `.` or `..` segment in any path, and any path with a `webhook`
+   segment (a Home Assistant webhook can run an automation on a GET) are posted as writes or refused. A path with a `#`, or one too
+   long to log whole, is refused for every role. A new read is
    added to the allowlist with a test, never guessed.
 6. **`classify` asks the gateway rather than the model.** `classify <target> <METHOD> <path>` returns the gateway's
    own verdict (read or write, allowed or not) and sends nothing. An adapter can label its tools from it, and from
@@ -208,7 +209,7 @@ credentials. The second is up to the agent platform, not the gateway.
 | Agent forges an audit line | Journal fields are single tokens, with spaces, quotes, `=`, backslashes and control characters replaced. Bodies, filters, responses, query strings' values and key values are never logged; a query parameter's name is only when a `writes:` rule lists it |
 | A dropped connection hides a write | A write logs a start line before it is sent, and hang-up and Ctrl-C are ignored while a request is in flight, so its result line is written too |
 | Journal lines deleted | Ids are `<gateway>-<boot>-<seq>`, so a gap in `seq` is a missing line. Each Slack post carries the id of its journal line |
-| Credential sent to the wrong place | Device URLs come from `labgate.yaml` only, and every one must be `https://`. Certificates are verified (chain and name) on every call, or pinned per site (UniFi Access: no pin, no call). A redirect to another host or to plain HTTP drops the credential headers |
+| Credential sent to the wrong place | Device URLs come from `labgate.yaml` only, and every one must be `https://`. Certificates are verified (chain and name) on every call, or pinned per site (UniFi Access: no pin, no call). A device's redirect isn't followed; the gh plugin's reads may follow one to another host, over https only and with no credential |
 | An expiring device certificate | A daily check posts while any certificate it reaches has fewer than 14 days left or fails to verify (a pinned certificate is checked against its pin only) |
 | A reference is sent to a device as a key | References live only in the root-owned `secret-refs` file; every secrets-file value is literal. A secrets-file value that looks like a reference (`op://…`, `<source>:…`), or the old `hl-keys` file (unless `refs_file` names it), refuses every call until it's moved |
 | A secret source misbehaves | Any error, a timeout, an answer over 64 KiB or an odd value leaves the key without a value, and its calls are refused before anything is sent, and posted. When the command ends, on success too, its whole process group is killed before it is reaped; it gets no core dumps, and on Linux dies with the CLI |

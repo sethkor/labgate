@@ -153,7 +153,7 @@ targets:
     WRITES = [UNLOCK, OTHER, LOCK, EVERY, GONE, BY_QUERY, HOOK, ("POST", "/system/logs/export/x")]
     BAD = [(m, p) for m in ("GET", "PUT") for p in (
         "/doors/%64%31/unlock", "/doors/../users/u1", "/doors//d1/unlock", "/doors/d1\\unlock", "/system/logs/../logs",
-        "/doors;x/d1", "/doors#x")]
+        "/doors;x/d1", "/doors#x", "/doors/./d1")]
     goes = {("absent", "agent"): [], ("a rule", "agent"): [UNLOCK], ("open", "agent"): WRITES}
     goes["absent", "admin"] = WRITES   # writes: doesn't limit admin, as on every device target
     stub.answer("POST", API + r"/system/logs/export/x", body={"code": "SUCCESS"})

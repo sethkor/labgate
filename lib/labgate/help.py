@@ -26,7 +26,8 @@ PATH_DESC = "relative to the API root; a leading / is added if missing; may carr
 NO_WEBHOOK = "no-webhook-segment"
 GUARDS = ["no-percent", NO_WEBHOOK]   # policy.is_read's (no-percent per rule with read_encoded)
 DOTDOT = "no-dotdot-or-double-slash"
-READ_PATH = r"/[^;\\#]*"   # any path without one of policy.ODD's characters
+# Any path without one of policy.ODD's characters, a . or .. segment or //
+READ_PATH = r"(?:/(?![.]{1,2}(?:/|\Z))[^/;\\#]+)*/?"
 EXIT = {"0": "done, HTTP status below 400",
         "1": "HTTP 400 or more (stderr: HTTP <status>), or the device couldn't be reached",
         "2": "usage",
@@ -288,7 +289,7 @@ def text(doc):
             lines.append(f"      {v['description']}")
             if v.get("write_messages"):
                 lines.append(f"      write messages allowed: {', '.join(v['write_messages'])}")
-        reads = "; ".join(f"{' '.join(r['methods'])} {r['path']}"
+        reads = "; ".join(f"{' '.join(r['methods'])} {'any path' if r['path'] == READ_PATH else r['path']}"
                           + (f" (no {'/'.join(r['deny_segments'])} segment)" if r.get("deny_segments") else "")
                           for r in a["reads"])
         lines.append(f"  reads: {reads}")
@@ -354,6 +355,9 @@ def _classify(names, target, method, path):
     if m not in METHODS:   # refused not-allowed before the target's gate (cli.main)
         return {"effect": "write", "allowed": False, "why": f"{policy._clean(method)[:20]} isn't a method the "
                                                             f"gateway sends ({', '.join(METHODS)})"}
+    why = policy.path_problem(sent)
+    if why:   # for every role, as cli.main
+        return {"effect": "write", "allowed": False, "why": why}
     body = writes.UNKNOWN_BODY   # no body here: the gates and rules judge the method and path, the body when sent
     try:   # the target's own gate (access, a plugin's), before writes:; a plugin's may not take a body it doesn't know
         why = t.allowed(m, sent, body) if t.allowed else None

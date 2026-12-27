@@ -6,8 +6,8 @@
 # labgate.yaml gives: two targets of one type under different names, each with its own key slot, its own URL and
 # its own audit lines; a target under its public name with no type: line; a target named after one of hl's words
 # refused; device URLs from labgate.yaml only, https, for all seven types (secrets.env's <NAME>_URL ignored, check
-# without a line for it: ); check's names in one column; a redirect to another host sent without the credential; a
-# hang-up during a request; an @file body that can't be read.
+# without a line for it: ); check's names in one column; a redirect is never followed; limits on a
+# path and on a body; a hang-up during a request; an @file body that can't be read.
 # No network beyond 127.0.0.1. Needs python3-yaml and openssl.
 # Run: tests/test-labgate-targets.sh
 set -uo pipefail
@@ -223,11 +223,15 @@ with stubhttp.Stub() as o:
     doc = labgate_mcp.parse_help(json.loads(gw.run("help", "--json", env=env, stub=o)[1]))
     access = {t.name: t.access for t in doc.targets}
     cases = [(t, m, p, False) for t in ("udm", "pve", "hass") for m in ("GET", "HEAD", "get")
-             for p in ("/a;x/b", "/a/b;", "/a\\b", "/a#b")]
+             for p in ("/a;x/b", "/a/b;", "/a\\b", "/a#b", "/a/../b", "/a/..", "/./a", "/a//b", "//a")]
     cases += [("hass", "GET", p, False) for p in ("/stream", "/stream?restrict=a", "/camera_proxy_stream/camera.a",
                                                  "/hassio/core/logs/follow")]
     cases += [("hass", "GET", "/camera_proxy/camera.a", True), ("hass", "GET", "/states/sensor.stream", True),
-              ("udm", "GET", "/stream", True), ("pve", "GET", "/a/b?x=1;2", True)]
+              ("udm", "GET", "/stream", True), ("pve", "GET", "/a/b?x=1;2", True),
+              ("pve", "GET", "/a/..b/.c/", True), ("pve", "GET", "/a?x=//b/../c", True)]
+    o.answer("POST", r"/proxy/network/api/s/default/stat/report/.*", body={"data": []})
+    cases += [("udm", "POST", "/proxy/network/api/s/default/stat/report/" + p, read) for p, read in (
+        ("daily.site", True), ("./daily.site", False), ("a/../b", False), ("a//b", False))]
     for t, m, p, read in cases:
         o.requests.clear()
         rc, out, err, log = gw.run(t, m, p, env=env, stub=o)
@@ -375,28 +379,62 @@ with stubhttp.Stub() as u1, stubhttp.Stub() as u2:
           "path=/proxy/network/api/s/shed/cmd/backup" in l for l in audit_lines(log, "udm-shed"))
           and not audit_lines(log, "udm"), log)
 
-# --- a redirect: to another host (here another port) without the credential, on the same one with it ------------------
+# --- a redirect is an error, wherever it points: only what was asked for is ever called ------------------------------
 with stubhttp.Stub() as a, stubhttp.Stub() as b:
-    a.answer("GET", r"/(api|x)/here", body={"stub": "a"})
     b.answer("GET", r"/there", body={"stub": "b"})
-    a.answer("GET", r"/(api|x)/away", status=302, headers={"Location": b.url + "/there"})
-    a.answer("GET", r"/(api|x)/near", status=302, headers={"Location": a.url + "/x/here"})
-    gw = gateway(f"targets:\n  hass: {{type: home-assistant, url: '{a.url}'}}\n"
+    to = {"away": b.url + "/there?sig=s3cret", "near": a.url + "/x/here?sig=s3cret", "path": "/x/here?sig=s3cret",
+          "plain": "http://127.0.0.1:9/x?sig=s3cret", "nowhere": None}
+    for where, url in to.items():
+        for m in ("GET", "HEAD", "POST"):
+            a.answer(m, rf"/(api|x)/{where}", status=307, headers={"Location": url} if url else {})
+    a.answer("GET", r"/(api|x)/here", body={"stub": "a"})
+    gw = gateway(f"targets:\n  hass: {{type: home-assistant, url: '{a.url}', writes: open}}\n"
                  f"  udm: {{type: unifi-network, url: '{a.url}'}}\n",
                  {"HASS_TOKEN": "tok-hass", "UDM_API_KEY": "key-udm"})
-    for name, head, cred, pre in (("hass", "authorization", "Bearer tok-hass", ""),
-                                  ("udm", "x-api-key", "key-udm", "/x")):
+    calls = [("hass", "GET", "/" + w) for w in to] + [("udm", "GET", "/x/away"), ("hass", "HEAD", "/away"),
+                                                      ("hass", "POST", "/near")]
+    for name, m, path in calls:
         a.requests.clear(); b.requests.clear()
-        rc, out, err, _ = gw.run(name, "GET", pre + "/away", env=bundle(a, b), stub=a)
-        check(f"redirect, {name}: followed to the other host", rc == 0 and answer(out) == {"stub": "b"}
-              and [r["path"] for r in b.requests] == ["/there"], (rc, out, err))
-        check(f"redirect, {name}: its {head} went to the device only",
-              [r["headers"].get(head) for r in a.requests] == [cred]
-              and not any(cred in v for r in b.requests for v in r["headers"].values()), (a.requests, b.requests))
-        a.requests.clear()
-        rc, out, err, _ = gw.run(name, "GET", pre + "/near", env=bundle(a, b), stub=a)
-        check(f"redirect, {name}: on the same host it goes with it", rc == 0 and answer(out) == {"stub": "a"}
-              and [r["headers"].get(head) for r in a.requests] == [cred, cred], (rc, out, err, a.requests))
+        rc, out, err, log = gw.run(name, m, path, env=bundle(a, b), stub=a)
+        check(f"redirect, {name} {m} {path}: an error, nothing else is called", rc == 1 and not out and not b.requests
+              and len(a.requests) == 1 and "Redirected: HTTP 307" in err and "status=error:Redirected" in log,
+              (rc, out, err, log, a.requests, b.requests))
+        check("... which says where to, without the query string", "s3cret" not in err + log
+              and (path.endswith("nowhere") or "/there" in err or "/x" in err), err)
+    rc, out, err, log = gw.run("hass", "GET", "/away", "--binary", env=bundle(a, b), stub=a)
+    check("redirect: --binary too", rc != 0 and not out and not b.requests, (rc, out, err))
+
+# --- what's logged is what's sent: no # and no path too long to log whole, for any role; and a body is read only for a
+# call that could go, up to a limit ----------------------------------------------------------------------------------
+with stubhttp.Stub() as o:
+    o.answer("GET", r".*", body={})
+    o.answer("POST", r".*", body={})
+    pre = "targets:\n  pve: {type: proxmox-ve, url: '" + o.url + "'"
+    keys = {"PVE_TOKEN_ID": "agent@pve!t", "PVE_TOKEN_SECRET": "s"}
+    ro, op = gateway(pre + "}\n", keys), gateway(pre + ", writes: open}\n", keys)
+    full = "/" + "a" * 999
+    for gw, role in ((ro, "agent"), (op, "agent"), (ro, "admin")):
+        for m, p, why in (("GET", "/a#b", "no # in a path"), ("POST", "/a?x=1#b", "no # in a path"),
+                          ("GET", full + "b", "over 1000"), ("POST", full + "b?x=1", "over 1000")):
+            o.requests.clear()
+            rc, out, err, log = gw.run("pve", m, p, stub=o, role=role)
+            v = answer(gw.run("classify", "pve", m, p, stub=o, role=role)[1])
+            check(f"{role}, {'open' if gw is op else 'read-only'}: {m} {p[:12]} ({why}): refused, in classify too",
+                  rc == 3 and not o.requests and why in err and "reason=not-allowed" in log
+                  and v["allowed"] is False and why in v["why"], (rc, err, log, v))
+    o.requests.clear()
+    rc, out, err, log = op.run("pve", "POST", full, stub=o)
+    check("a path of 1000 characters goes, and is logged whole", rc == 0 and len(o.requests) == 1
+          and log.count(f"path={full} ") == 2, (rc, err, log))
+    o.requests.clear()
+    rc, out, err, log = op.run("pve", "POST", "/x", "@-", stub=o, stdin='{"a": "' + "x" * (16 * 1024 * 1024) + '"}')
+    check("a body over the limit: bad-body, nothing sent", rc == 2 and not o.requests and "reason=bad-body" in log
+          and "over 16 MiB" in err, (rc, err, log))
+    rc, out, err, log = op.run("pve", "POST", "/x", "@-", stub=o, stdin='{"a": 1}')
+    check("... a small one goes", rc == 0 and json.loads(o.requests[-1]["body"]) == {"a": 1}, (rc, err))
+    rc, out, err, log = ro.run("pve", "POST", "/x", "@-", stub=o, stdin="not json")
+    check("a write no body could make right is refused before its body is read", rc == 3
+          and "reason=not-allowed" in log and "read-only" in err, (rc, err, log))
 
 # --- the client hangs up (SIGHUP) or presses Ctrl-C (SIGINT) while the device is answering ----------------------------
 with stubhttp.Stub() as p:

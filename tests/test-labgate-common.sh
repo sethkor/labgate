@@ -46,6 +46,11 @@ check("Audit: field order event id from role target method path status", lines[0
 check("Audit: empty fields left out, reason before status", lines[1].endswith("from=198.51.100.33 role=claude reason=usage"))
 check("Audit: logged set", a.logged)
 off = common.Audit("testgw", seq, role="claude", client="x", enabled=False, sink=sink)
+b = common.Audit("testgw", os.path.join(T, "long.seq"), role="claude", client="x", sink=os.path.join(T, "long.log"),
+                 boot_file=boot)
+b("call", target="t" * 300, path="/" + "p" * 1999)
+check("Audit: a path is kept to 2000 characters, any other field to 200", " target=" + "t" * 200 + "… path=/" + "p" * 1999
+      + "\n" in open(os.path.join(T, "long.log")).read())
 check("Audit: disabled writes nothing, returns '', logged stays False", off("call") == "" and len(open(sink).read().splitlines()) == 2 and not off.logged)
 check("Audit: a sink that can't be written never raises", common.Audit("g", seq, role="r", client="c", sink="/proc/nope/x")("call") != "")
 
@@ -246,6 +251,8 @@ def last_line():
     return open(LOG).read().splitlines()[-1]
 hl.NOTIFIER = "slack"   # the tests' labgate.yaml has notify: none; this block starts from slack
 check("notify: slack: notifying(), no reason", policy.notifying() and policy.unnotified() == "")
+check("slack_text: a client's text is cut at 2000 characters, then escaped", policy.slack_text("<" * 2001)
+      == "&lt;" * 2000 + "…" and policy.slack_text("<" * 2000) == "&lt;" * 2000)
 hl.NOTIFIER = "none"
 policy.NOTICE_SINK = os.path.join(T, "notice.log")   # every notice in this block goes here, never the host's journal
 check("notify: none: notifying() False, unnotified() the reason",

@@ -31,12 +31,12 @@ ACCESS_READ_POSTS = (r"/system/logs", r"/system/logs/export")
 
 
 def access_allowed(method, path, body):
-    """None when this UniFi Access call's path may go, else why not: no %, .., // or one of policy.ODD (; \\ #) in any
-    path, a read's too and for every role (Access's API has none; help --json's access entry says so). What may be
+    """None when this UniFi Access call's path may go, else why not: no %, ., .., // or one of policy.ODD (; \\ #) in
+    any path, a read's too and for every role (Access's API has none; help --json's access entry says so). What may be
     written is writes:'s to say (policy.check_write), as on every device target."""
     p = path.split("?", 1)[0]
-    if "%" in p or ".." in p.split("/") or "//" in p or any(c in p for c in policy.ODD):
-        return f"{method} {policy.path_only(path)}: no encoded characters, .., //, ;, # or \\ in an Access path"
+    if "%" in p or {".", ".."} & set(p.split("/")) or "//" in p or any(c in p for c in policy.ODD):
+        return f"{method} {policy.path_only(path)}: no encoded characters, ., .., //, ;, # or \\ in an Access path"
     return None
 
 # Named write rule sets for writes: [<preset>, …] (none yet)

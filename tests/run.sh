@@ -18,7 +18,7 @@ usage() { echo "usage: tests/run.sh [--list] [PART/PARTS]" >&2; exit 2; }
 seconds() {
   case $1 in
     test-labgate-targets-frigate.sh) echo 87 ;;
-    test-labgate-targets.sh) echo 41 ;;
+    test-labgate-targets.sh) echo 100 ;;
     test-labgate-targets-unifi.sh) echo 32 ;;
     test-labgate-writes.sh) echo 28 ;;
     test_aws.py) echo 26 ;;

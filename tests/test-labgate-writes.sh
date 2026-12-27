@@ -344,6 +344,13 @@ hook = gateway(f"  hass:\n    type: home-assistant\n    url: '{URL}'\n    writes
                "        - {method: POST, path: /webhook/porch-light, query: [room]}\n")
 got = logged(hook, "hass", "POST", "/webhook/porch-light?room=s3cret")
 check("audit: a webhook's id stays hidden beside its query's names", got == ["/webhook/…?room_…"] * 2, got)
+NAMES = [f"name{i:02}" + "x" * 44 for i in range(40)]   # more than the audit line holds
+many = gateway(f"  pve:\n    type: proxmox-ve\n    url: ['{URL}']\n    writes:\n      rules:\n"
+               f"        - {{method: DELETE, path: '/nodes/{{node}}/qemu/{{vmid}}', query: [{', '.join(NAMES)}]}}\n")
+got = logged(many, "pve", "DELETE", D + "?" + "&".join(n + "=1" for n in NAMES))
+shown = got[0].partition("?")[2].split("&") if got else []
+check("audit: more query names than fit: whole names, then an … of its own", len(got) == 2 and got[0] == got[1]
+      and shown[-1] == "…" and len(shown) > 10 and shown[:-1] == [n + "_…" for n in NAMES[:len(shown) - 1]], got)
 post = gateway(f"  pve:\n    type: proxmox-ve\n    url: ['{URL}']\n    writes:\n      rules:\n"
                "        - {method: DELETE, path: '/nodes/{node}/qemu/{vmid}', query: [purge]}\n",
                notify=f"notify:\n  slack: {{webhook_file: {T}/no-webhook}}\n")

@@ -23,7 +23,7 @@
 #   certs:
 #     check_hour: 10            # the daily certificate check runs at the first flush from this hour
 #     min_days: 14              # a certificate with fewer days left is a problem
-#   hints:                      # what messages tell you to run: {name} the gateway, {id} its id, {unit} a unit
+#   hints:                      # what messages tell you to run: {name} the gateway, {unit} a unit (docs/design.md)
 #     log: "journalctl -t {name}"
 #     log_unit: "journalctl -u {unit}"
 #     client_ssh: "ssh {name}"
@@ -50,6 +50,7 @@ notify: none
 #     routine_webhook_file: /etc/labgate/slack-webhook-routine   # optional: writes and admin calls go here
 #     alerts_label: "#labgate-alerts"                            # how messages name each channel
 #     routine_label: "#labgate"
+#     webhook_source: "the installer's webhook file"             # where they come from, for messages (docs/slack.md)
 
 # Secret sources (optional): read device keys from a secrets manager's command-line tool instead of keeping them in
 # the secrets file (docs/design.md, "Plug in any secret manager"). The secret-refs file beside this one lists them,

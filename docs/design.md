@@ -10,7 +10,7 @@ Licence: Apache-2.0. Threat model: [threat-model.md](threat-model.md).
 
 | Component | Status | Holds | Interface |
 |---|---|---|---|
-| **API gateway** (`labgate-api`) | First release | Device API credentials (UniFi Network, Protect and Access consoles, Home Assistant, Proxmox VE, Proxmox Backup Server) | A general REST and WebSocket proxy: `labgate-api <target> <METHOD> <path> [body] [--jq FILTER] [--max N]`, plus a few named verbs |
+| **API gateway** (`labgate-api`) | Released | Device API credentials (UniFi Network, Protect and Access consoles, Home Assistant, Proxmox VE, Proxmox Backup Server, Frigate) | A general REST and WebSocket proxy: `labgate-api <target> <METHOD> <path> [body] [--jq FILTER] [--max N]`, plus a few named verbs |
 | **Ops gateway** | Planned | Proxmox API tokens for reads and named actions, and a way to get short-lived root on the nodes (that part is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass)) | Fixed verbs with argument checks, no free-form paths |
 
 Both come from one codebase and share the audit, sequence-number and notification code. Each is deployed as **its
@@ -30,6 +30,27 @@ own guest**.
 - **Roles:** `agent` (the caller, `gateway.caller_role`) and `admin`; plugins can add more. `help --json` lists
   exactly what a role may run, for tools like an MCP adapter.
 
+### `install.sh`'s options
+
+Run `install.sh` as root from an unpacked release. Every option can be left out:
+
+| Option | What it does |
+|---|---|
+| `--keys FILE` | Checks the SSH keys in `FILE` and installs them, replacing the ones there ([admin-keys.md](admin-keys.md#the-key-line)) |
+| `--config FILE` | Installs `FILE` as `labgate.yaml`. Without it, the one there is kept, or the example is installed the first time |
+| `--slack-webhook FILE` | Installs the alerts channel's webhook, from a file holding just its URL ([slack.md](slack.md#3-install-the-url-on-the-gateway)) |
+| `--slack-routine-webhook FILE` | The same for the routine channel |
+| `--dry-run` | Shows what would change and changes nothing. It doesn't need root, but does need `python3-yaml` |
+| `--keys-only` | Checks and installs `--keys` and does nothing else, for example to replace a key |
+| `--check-keys` | Only checks `--keys`: changes nothing, and runs on any machine, without root |
+| `--allow-any-source` | Accepts keys with no `from=`, or with a very wide one. For the try-only Docker image |
+| `--shared-host` | Leaves other users' SSH logins alone, for a machine people also log in to. Not recommended: [what it leaves out](threat-model.md#residual-risks) |
+| `--no-auto-updates` | Doesn't install `unattended-upgrades`, which installs Debian's security updates. For a machine you patch or rebuild yourself |
+| `--skip-code` | Leaves the gateway's code out. Only for testing the installer |
+
+**Give `--shared-host` and `--no-auto-updates` again at every run, upgrades included:** the installer doesn't remember
+them. A run without `--shared-host` stops everyone but the gateway's user from logging in to that machine over SSH.
+
 ## One gateway per trust domain
 
 The split is the security feature. Each gateway holds one kind of power, and a guest that held both would give an
@@ -40,7 +61,7 @@ attacker the union:
 | Holds | Long-lived device admin credentials | Hypervisor tokens and the path to root on the hosts |
 | Main risk | Parses large, attacker-influenced device responses all day | Leads to root, so its code and surface stay tiny |
 | A compromise gives | Device credentials, no way to root | A way to root, no device credentials |
-| Audience | Anyone with Home Assistant or UniFi; Proxmox optional | Proxmox users |
+| Audience | Anyone with Home Assistant, UniFi or Frigate; Proxmox optional | Proxmox users |
 
 The same rule applies within one kind. If two sets of credentials serve different callers or carry different risk,
 give each set its own gateway (its own guest, keys, secrets file and alerts) rather than more roles on one. Two
@@ -96,7 +117,8 @@ sequenceDiagram
   L-->>A: filtered, capped response
 ```
 
-- **sshd** accepts public keys only, for one user, with forwarding off and no `~/.ssh/rc`. `authorized_keys` is
+- **sshd** accepts public keys only, for one user, with forwarding off and no `~/.ssh/rc`. (With
+  [`--shared-host`](#installshs-options) that holds for the gateway's user, and others can log in too.) `authorized_keys` is
   root-owned and outside the gateway user's home, so nothing the gateway user does can add a key.
 - **Every key line** has `restrict`, a `from=` list and `command="… <role>"`:
 
@@ -485,8 +507,8 @@ with a worked example, in [extending.md](extending.md).
   device's answer over `gateway.max_response_mib` (default 32) is refused unread (`ResponseTooLarge`). A file asked for
   with `--binary` goes through as it is, [where `downloads:` allows it](#downloads-which-files-may-be-returned).
 - **Certificates:** once a day the gateway's timer verifies every endpoint it can reach. It posts while any has fewer
-  than 14 days left or doesn't verify, and posts once more when they're all OK again. An endpoint it can't reach
-  is skipped that day, without a post. Getting devices certificates that verify: [names and
+  than 14 days left or doesn't verify, and posts once more when they're all OK again. The hour and the days are
+  [settings](#configuration). An endpoint it can't reach is skipped that day, without a post. Getting devices certificates that verify: [names and
   certificates](names-and-certificates.md).
 - **Timed actions:** a plugin can add fixed jobs that the gateway runs on a timer you install (`labgate-api
   --actions`), for jobs that need the gateway's keys. The core ships none: [timed
@@ -630,6 +652,39 @@ budget over the file's value (a bad file is ignored).
   rather than writing the file afresh, so comments and settings it doesn't ask about stay. After each edit it reads the
   text again, and stops unless the settings are the old ones with exactly that change. The new file replaces the old in
   one step, with the same owner and mode.
+
+**The certificate check, and what messages tell you to run.** Leave these out unless a default doesn't suit you:
+
+| Setting under `gateway:` | Default | What |
+|---|---|---|
+| `certs.check_hour` | `10` | The daily certificate check runs from this hour (0 to 23), in the gateway's `timezone` |
+| `certs.min_days` | `14` | A certificate with fewer days left than this is a problem (1 to 90) |
+| `hints.log` | `journalctl -t {name}` | How to read the gateway's log |
+| `hints.log_unit` | `journalctl -u {unit}` | How to read the log of one of its systemd units |
+| `hints.client_ssh` | `ssh {name}` | How your agent reaches the gateway |
+| `hints.admin_ssh` | `ssh -t {name}-admin` | How you reach it with the admin key |
+
+The `hints` are only text: messages and Slack posts show them so that you can copy the command. Change them if your SSH
+alias isn't the gateway's name, for example. labgate fills in `{name}`, the gateway's name, in all four, `{id}` (from the
+`instance` file below) in the two `log` ones, and `{unit}` in `log_unit`. Put a value with a `{` in it in quotes:
+
+```yaml
+gateway:
+  certs: {check_hour: 7, min_days: 21}
+  hints:
+    client_ssh: ssh labgate
+    admin_ssh: ssh -t labgate-admin
+```
+
+**Several gateways with the same `labgate.yaml`.** Three small files in `/etc/labgate`, beside it, can set one gateway
+apart. Each is optional, one line, and written as root by you or whatever deploys your gateways (`install.sh` doesn't make
+them):
+
+| File | Holds | Without it |
+|---|---|---|
+| `instance` | The gateway's name and a number for it, such as its container's ID: `labgate2 105`. The name is 2 to 16 lower-case letters and digits, starting with a letter; the number has 3 to 9 digits. Slack posts, the log and its ids use the name | `gateway.name`, else the machine's host name. A line that isn't like that is ignored |
+| `targets` | The devices this gateway uses, their names separated by spaces, or `none`. `HL_TARGETS` in the secrets file overrides it. A name labgate doesn't know stops every call | Every device in `labgate.yaml` that has a `url:`, and the plugins' (but for one that must be named) |
+| `max-writes-per-window` | Its write budget, 0 to 999 | `gateway.max_writes_per_window` |
 
 **Other names, for an install that already has them.** Leave these out and nothing changes:
 

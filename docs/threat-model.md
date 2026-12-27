@@ -74,12 +74,13 @@ flowchart LR
     D1["UniFi consoles"]
     D2["Home Assistant"]
     D3["Proxmox VE / PBS"]
+    D4["Frigate"]
   end
   SL["Slack channel"]
   AG -- "SSH (B1)" --> SSHD
   ADK -- "SSH -t (B1)" --> SSHD
-  CLI -- "HTTPS, verified (B2)" --> D1 & D2 & D3
-  D1 & D2 & D3 -. "responses: attacker text (B3)" .-> CLI
+  CLI -- "HTTPS, verified (B2)" --> D1 & D2 & D3 & D4
+  D1 & D2 & D3 & D4 -. "responses: attacker text (B3)" .-> CLI
   CLI -. "responses (B3)" .-> AG
   CLI -- "post before write (B4)" --> SL
 ```
@@ -141,8 +142,9 @@ design, and the reason the gateway must not run on the agent's host ([design.md]
 ### A3. On the network, without a key
 
 Can reach sshd if the network allows it. Key-only authentication, `AllowUsers` for the one gateway user, and `from=`
-on every key leave only sshd's code before authentication exposed. The gateway has no HTTP listener. Firewall the
-gateway so that only the agent and admin hosts can reach its SSH port ([placement.md](placement.md#network)).
+on every key leave only sshd's code before authentication exposed (installed with `--shared-host`, more is: [residual
+risks](#residual-risks)). The gateway has no HTTP listener. Firewall the gateway so that only the agent and admin
+hosts can reach its SSH port ([placement.md](placement.md#network)).
 
 ### A4. Controls device output
 
@@ -210,7 +212,7 @@ credentials. The second is up to the agent platform, not the gateway.
 | A dropped connection hides a write | A write logs a start line before it is sent, and hang-up and Ctrl-C are ignored while a request is in flight, so its result line is written too |
 | Journal lines deleted | Ids are `<gateway>-<boot>-<seq>`, so a gap in `seq` is a missing line. Each Slack post carries the id of its journal line |
 | Credential sent to the wrong place | Device URLs come from `labgate.yaml` only, and every one must be `https://`. Certificates are verified (chain and name) on every call, or pinned per site (UniFi Access: no pin, no call). A device's redirect isn't followed; the gh plugin's reads may follow one to another host, over https only and with no credential |
-| An expiring device certificate | A daily check posts while any certificate it reaches has fewer than 14 days left or fails to verify (a pinned certificate is checked against its pin only) |
+| An expiring device certificate | A daily check posts while any certificate it reaches has fewer than 14 days left (`gateway.certs.min_days`) or fails to verify (a pinned certificate is checked against its pin only) |
 | A reference is sent to a device as a key | References live only in the root-owned `secret-refs` file; every secrets-file value is literal. A secrets-file value that looks like a reference (`op://…`, `<source>:…`), or the old `hl-keys` file (unless `refs_file` names it), refuses every call until it's moved |
 | A secret source misbehaves | Any error, a timeout, an answer over 64 KiB or an odd value leaves the key without a value, and its calls are refused before anything is sent, and posted. When the command ends, on success too, its whole process group is killed before it is reaped; it gets no core dumps, and on Linux dies with the CLI |
 | A source's error output leaks a secret or a reference | Its error text goes to the fetch's journal only. Refusals, posts, the fetch's copy and `check` carry the source's name and a fixed reason |
@@ -366,6 +368,13 @@ credentials. The second is up to the agent platform, not the gateway.
   `MaxStartups` counts your own clients too: past 5 connections still in the handshake, sshd drops new ones at
   random, so many clients connecting at once can see a closed connection. Anyone who can reach the port can still
   use up those slots; limit who can reach it at the network.
+- **`install.sh --shared-host` leaves the machine's other logins as they are.** It's for a machine people also log in to,
+  and a machine of its own is safer. The gateway's user is still held to its keys, with no forwarding and
+  `MaxAuthTries 3`. What the installer leaves out is what would reach everyone else: `AllowUsers`,
+  `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`, `LoginGraceTime 20` and
+  `MaxStartups 5:50:20`. So other users can log in, with a password or as root where that machine's own sshd settings
+  allow it, and strangers get sshd's own limits before login. Whoever becomes root there can read every device key.
+  Tighten that machine's sshd settings yourself.
 - **`from=` is only as good as the network, and as narrow as you write it.** Any machine with an address on a shared
   subnet, or on a VPN range, can use that address. The key still has to match. `install.sh`'s check of `from=`
   refuses the obvious mistakes, not a wide list: a `/8` passes.

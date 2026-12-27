@@ -51,6 +51,14 @@ stdin_help() {
   bash -s -- --help < "$here/../install.sh" > "$t/out" 2>&1 && grep -q '^Usage: ' "$t/out" && grep -q -- '--check-keys' "$t/out"
 }
 verdict "fed on stdin (bash -s -- --help < install.sh): it runs and prints the usage" stdin_help
+options_documented() {   # docs/design.md's table of options: --help's, no more and no fewer
+  bash "$here/../install.sh" --help | grep -oE '^  --[a-z-]+' | tr -d ' ' | sort > "$t/said"
+  # shellcheck disable=SC2016  # Markdown's backticks
+  sed -n '/^### `install.sh`/,/^## /p' "$here/../docs/design.md" |
+    grep -oE '^[|] `--[a-z-]+' | tr -d '|` ' | sort > "$t/listed"
+  [[ -s $t/said ]] && diff "$t/said" "$t/listed" > "$t/out"
+}
+verdict "docs/design.md lists the options --help does" options_documented
 sourced_quiet() {
   # shellcheck disable=SC2016  # expanded by the inner bash
   bash -c 'source "$1" --help --check-keys; declare -F check_keys >/dev/null && declare -F main >/dev/null && echo SOURCED' \

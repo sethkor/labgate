@@ -168,6 +168,22 @@ class CommandPlugin(unittest.TestCase):
             _, out, _, _ = gw.run("--help")
             self.assertRegex(out, r"(?m)^  labgate-api backup-note <text> +# write a line to the gateway's log$")
 
+    def test_the_guides_check_line_works(self):
+        blocks = re.findall(r"^```python\n(.*?)^```$", read(GUIDE), re.MULTILINE | re.DOTALL)
+        blocks = [b for b in blocks if "api.check_line(" in b]
+        self.assertEqual(len(blocks), 1, "docs/extending.md: one python block with a check line")
+        for keys, line in (({}, "notesbox: no NOTES_BOX_TOKEN yet"),
+                           ({"NOTES_BOX_TOKEN": "x"}, "notesbox: its token is set")):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp:
+                gw = stubhttp.Gateway(tmp, "notify: none\n", keys)
+                dst = os.path.join(gw.dir, "lib", "plugins", "notesbox.py")
+                with open(dst, "w", encoding="utf-8") as fh:
+                    fh.write(blocks[0])
+                os.chmod(dst, 0o644)
+                rc, out, err, _ = gw.run("check")
+                self.assertEqual(rc, 0, err)
+                self.assertIn(line, out.splitlines())
+
 
 if __name__ == "__main__":
     unittest.main()

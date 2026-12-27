@@ -573,8 +573,8 @@ Then, whichever path you took (pvebakery's example says where its keys and secre
   manager ([docs/design.md](docs/design.md#plug-in-any-secret-manager)).
 - **Slack** (optional): [docs/slack.md](docs/slack.md).
 
-What's installed where: [docs/design.md](docs/design.md#whats-installed-where). Where to run it and why:
-[docs/placement.md](docs/placement.md).
+What's installed where, and all of `install.sh`'s options: [docs/design.md](docs/design.md#whats-installed-where). Where to
+run it and why: [docs/placement.md](docs/placement.md).
 
 ### Change settings or add a device
 
@@ -625,7 +625,8 @@ model](docs/threat-model.md#assets).
 ### Upgrading and checking a release
 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
-you made it). It keeps your config, keys and secrets. If a version since yours changed what a line in your
+you made it). It keeps your config, keys and secrets. If you installed with `--shared-host` or `--no-auto-updates`, give
+it again ([why](docs/design.md#installshs-options)). If a version since yours changed what a line in your
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
@@ -733,7 +734,7 @@ what that one holds ([design](docs/design.md#one-gateway-per-trust-domain)):
 ```mermaid
 flowchart LR
   A[Agent machine<br/>SSH keys only, no device<br/>or bot tokens] -- "ssh: device API calls" --> L[labgate<br/>holds device API keys]
-  L --> D[Router, NVR, Home Assistant,<br/>Proxmox VE, Backup Server]
+  L --> D[Router, NVR, Home Assistant,<br/>Proxmox VE, Backup Server,<br/>Frigate]
   P[You, with your<br/>authenticator app] -- "6-digit code" --> B[pvebreakglass<br/>on the Proxmox nodes]
   B -- "root SSH certificate,<br/>one hour, one address" --> N[Proxmox VE nodes]
   A -- "ssh: issues, comments,<br/>labels, its own PRs" --> GG[labgate with the gh plugin<br/>holds the bot's GitHub token]

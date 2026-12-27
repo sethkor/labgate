@@ -607,6 +607,13 @@ check("help: read_encoded's GET rule has the denied segments, its HEAD rule none
       and policy.is_read("enc", "GET", "/a%5C/log"), rules)
 del policy.TARGETS["enc"]
 
+# docs/slack.md's table of the refusals that post: the core's SECURITY_REFUSALS, no more and no fewer
+page = open(os.path.join(os.path.dirname(sys.argv[1]), "docs", "slack.md"), encoding="utf-8").read()
+rows = page.split("\n### Security refusals\n", 1)[1].split("\n## ", 1)[0].splitlines()
+listed = sorted(w for r in rows if r.startswith("| `") for w in r.split("|")[1].replace("`", "").replace(",", " ").split())
+check("docs/slack.md lists every refusal that posts, once each", listed == sorted(policy.SECURITY_REFUSALS),
+      sorted(set(listed) ^ policy.SECURITY_REFUSALS))
+
 print("All labgate common checks passed" if not fails else f"{fails} labgate common check(s) failed")
 sys.exit(1 if fails else 0)
 PY

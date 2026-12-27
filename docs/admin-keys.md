@@ -18,7 +18,8 @@ ssh-keygen -t ed25519-sk -C "admin@laptop for gw.home.arpa" -f ~/.ssh/labgate_gw
 ssh-keygen -t ed25519 -C "admin@laptop for gw.home.arpa" -f ~/.ssh/labgate_gw_admin
 ```
 
-On the client, give it a host alias so it's never offered elsewhere:
+On the client, give it a host alias so it's never offered elsewhere (`HostName` is the gateway's DNS name; an IP address
+works too):
 
 ```
 Host labgate-admin
@@ -29,7 +30,9 @@ Host labgate-admin
   RequestTTY yes
 ```
 
-`ssh labgate-admin setkey HASS_TOKEN` then prompts for the value with echo off.
+`ssh labgate-admin setkey HOME_ASSISTANT_TOKEN` then prompts for the value with echo off. The key's name starts with the
+device's name in `labgate.yaml`, in capitals, with `_` for `-`: this one is for the device named `home-assistant`. `setkey`
+also takes a name no device uses, and then nothing reads it. [Each device's guide](devices.md) gives its key names.
 
 The agent gets its own key and alias the same way, with role `agent` and no `pty`. Set `IdentitiesOnly yes` on both
 aliases so the SSH agent never offers the wrong key.

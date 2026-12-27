@@ -28,6 +28,7 @@ targets: labgate.yaml's, by the names it gives them (by default their types: uni
          unifi-access, home-assistant, proxmox-ve, proxmox-backup, frigate), then the plugins'; HL_TARGETS in secrets.env can
          enable fewer
 body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgate-ssh); none on a GET or HEAD
+         that only reads
 --jq:    filter the output with jq before printing (saves tokens)
 --max:   truncate output to N chars (default 20000, 0 = no limit); the "…[truncated" line goes to stderr
 --binary: the answer as a file's bytes on stdout, for the calls labgate.yaml's downloads: allows (any without one);
@@ -587,9 +588,6 @@ def _main(argv):
         print(usage(), file=sys.stderr); return 2
 
     target, method, path = args[0], args[1], args[2]
-    if len(args) > 3 and policy.TARGETS[target].methods.get(method.lower()):   # hass ws, a plugin's verbs: one argument
-        policy.refuse("usage", f"{gateway.PROG}: {target} {method.lower()} takes one argument (quote it: "
-                        f"\"{target} {method.lower()} '…'\" over ssh)", target)
     # help --json's access.methods: nothing else is sent, on any target, before its body is read or its own
     # gate asked; a security refusal (posted), as an odd method on a read-only or rules target was before
     if not policy.TARGETS[target].methods.get(method.lower()) and method.upper() not in writes.METHODS:
@@ -602,34 +600,17 @@ def _main(argv):
     why = rest_call and policy.path_problem(sent)
     if why:   # for every role: its audit line and post must show what the device would get
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, nothing sent)", target)
-    body = upload   # None without one; writes: and the gates see what's sent, not the bytes
-    if len(args) > 3:
-        refuse_words(target, method, sent, gate, args)
-        src = args[3]
-        try:
-            if src in ("@-", "@/dev/stdin"):
-                refuse_early(target, method, sent, gate)
-                text = sys.stdin.read(MAX_BODY + 1)
-                if len(text) > MAX_BODY:
-                    policy.refuse("bad-body", f"{gateway.PROG}: body is over {MAX_BODY // (1024 * 1024)} MiB (refused, "
-                                              "nothing sent)")
-                body = common.load_json(text)
-            elif src.startswith("@"):
-                # Through labgate-ssh a body must not come from a file on the gateway: it could be the secrets.
-                if gateway.restricted():
-                    policy.refuse("file-body", f"{gateway.PROG}: @file bodies are disabled here; pipe the JSON "
-                                               "and use @-")
-                with open(src[1:]) as f:
-                    body = common.load_json(f.read())
-            else:
-                body = common.load_json(src)
-        except OSError as e:   # only on the gateway itself: no such file, or not one this user can read
-            policy.refuse("bad-body", f"{gateway.PROG}: body: {policy._clean(src[1:])[:200]} can't be read "
-                                      f"({type(e).__name__}; refused, nothing sent)")
-        except ValueError:   # not JSON, nested too deep, or not UTF-8
-            policy.refuse("bad-body", f"{gateway.PROG}: body is not valid JSON")
+    # What's wrong with the words after the path is only noted: a usage refusal is journal only, so every check that
+    # posts its refusal runs first, as if the words were right, and the call is refused below, before its credentials.
+    body, fault = upload, None   # body None without one; writes: and the gates see what's sent, not the bytes
+    if len(args) > 3 and rest_call:
+        body, fault = read_body(target, method, sent, gate, args[3])
+        fault = words_fault(target, method, sent, args) or fault
+    elif len(args) > 3:   # hass ws, a plugin's verbs: one argument
+        fault = ("usage", f"{target} {method.lower()} takes one argument (quote it: "
+                          f"\"{target} {method.lower()} '…'\" over ssh)")
 
-    why = gate and rest_call and gate(method.upper(), sent, body)
+    why = gate and rest_call and gate_refusal(gate, method, sent, body)
     if why:   # before its credentials: a refused call reads none
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, nothing sent)", target)
     if rest_call:   # labgate.yaml's writes:, before its credentials
@@ -639,14 +620,16 @@ def _main(argv):
             policy.check_write(target, "WS", "", msg=common.load_json(path))
         except json.JSONDecodeError:
             pass
-    elif method.lower() == "listen" and policy.TARGETS[target].listen:   # its message too (listen.call checks again)
-        listen.check(target, path)
+    elif method.lower() == "listen" and policy.TARGETS[target].listen and (not fault or is_json(path)):
+        listen.check(target, path)   # its message too (listen.call checks again); not one split up for want of quotes
     if binary:   # labgate.yaml's downloads:, after writes: (a download that counts as a write needs both)
         policy.check_download(target, method, sent)
     if upload and gateway.MAX_UPLOAD and upload.size > gateway.MAX_UPLOAD:
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {upload.size} bytes is over "
                                      f"{gateway.MAX_UPLOAD // (1024 * 1024)} MiB (gateway.max_upload_mib; refused, "
                                      "nothing sent)", target)
+    if fault:
+        policy.refuse(fault[0], f"{gateway.PROG}: {fault[1]} (refused, nothing sent)", target)
     # its credentials first (the boot fetch's copy for a secret-refs key): a failure refuses before anything is sent
     conn = targets.connect(ts, target)
     owner = policy.TARGETS[target].owner
@@ -686,21 +669,62 @@ def _main(argv):
 MAX_BODY = 16 * 1024 * 1024   # characters of a JSON body on stdin (a file goes by --form-file or --upload, not held)
 
 
-def refuse_words(target, method, sent, gate, args):
-    """A REST call's words after its path that can't be used: more than a body, or a body on a GET or HEAD (role admin
-    may send one: a few APIs read a query from it, but the journal shows no body, so for others a read is only its
-    path). Before the body is read; usage reasons (journal only), so what would be refused without them (posted) is
-    refused first."""
-    read = method.upper() in ("GET", "HEAD") and not (gateway.restricted() and gateway.role() == "admin")
-    if len(args) < 5 and not read:
-        return
-    refuse_early(target, method, sent, gate)
+def read_body(target, method, sent, gate, src):
+    """(a REST call's JSON body, None), or (writes.UNKNOWN_BODY, why it can't be used: a refusal's reason and message)
+    for _main to refuse with once the checks that post have run."""
+    try:
+        if src in ("@-", "@/dev/stdin"):
+            refuse_early(target, method, sent, gate)
+            text = sys.stdin.read(MAX_BODY + 1)
+            if len(text) > MAX_BODY:
+                return writes.UNKNOWN_BODY, ("bad-body", f"body is over {MAX_BODY // (1024 * 1024)} MiB")
+        elif src.startswith("@"):
+            # Through labgate-ssh a body must not come from a file on the gateway: it could be the secrets.
+            if gateway.restricted():
+                return writes.UNKNOWN_BODY, ("file-body", "@file bodies are disabled here; pipe the JSON and use @-")
+            with open(src[1:]) as f:
+                text = f.read()
+        else:
+            text = src
+        return common.load_json(text), None
+    except OSError as e:   # only on the gateway itself: no such file, or not one this user can read
+        return writes.UNKNOWN_BODY, ("bad-body", f"body: {policy._clean(src[1:])[:200]} can't be read "
+                                                 f"({type(e).__name__})")
+    except ValueError:   # not JSON, nested too deep, or not UTF-8
+        return writes.UNKNOWN_BODY, ("bad-body", "body is not valid JSON")
+
+
+def words_fault(target, method, sent, args):
+    """Why a REST call can't have the words after its path (a refusal's reason and message), or None: more than a body,
+    or a body on a GET or HEAD that is a read (the journal shows no body, so a read is only its path; role admin may
+    send one: a few APIs read a query from it). A GET that counts as a write is writes:'s to judge, body included."""
     if len(args) > 4:
-        policy.refuse("usage", f"{gateway.PROG}: {target}: {len(args) - 4} word(s) too many after the body: a call is "
-                               "<target> <METHOD> <path> [body], a body with spaces in it in quotes (refused, nothing "
-                               "sent)", target)
-    policy.refuse("bad-body", f"{gateway.PROG}: {target}: a {method.upper()} takes no body: leave it out (refused, "
-                              "nothing sent)", target)
+        return "usage", (f"{target}: {len(args) - 4} word(s) too many after the body: a call is <target> <METHOD> "
+                         "<path> [body], a body with spaces in it in quotes")
+    if method.upper() in ("GET", "HEAD") and policy.is_read(target, method, sent) \
+            and not (gateway.restricted() and gateway.role() == "admin"):
+        return "bad-body", f"{target}: a {method.upper()} that only reads takes no body: leave it out"
+    return None
+
+
+def gate_refusal(gate, method, sent, body):
+    """A target's own gate (Target.allowed) on a call: why not, or None. A body that can't be used
+    (writes.UNKNOWN_BODY) is refused after this anyway: a gate that can't judge without one is asked as if there were
+    none, so what it refuses for the path alone is still posted; None if it can't judge that either."""
+    if body is not writes.UNKNOWN_BODY:
+        return gate(method.upper(), sent, body)
+    for b in (body, None):
+        with contextlib.suppress(Exception):
+            return gate(method.upper(), sent, b)
+    return None
+
+
+def is_json(text):
+    try:
+        common.load_json(text)
+    except ValueError:
+        return False
+    return True
 
 
 def refuse_early(target, method, sent, gate):

@@ -421,9 +421,9 @@ targets:
   ```
 
 - **It governs `--binary` only.** A call without it still returns whatever is text, a text file included.
-- `--binary` works with any method but `HEAD`, and a body. It can't be used with `--jq` or `--max`, or on
-  anything that isn't such a call: that's refused (`bad-binary`, exit 2) and posted, so that adding `--binary` can't
-  keep another refusal out of Slack.
+- `--binary` works with any method but `HEAD`, and with a body where the call may have one. It can't be
+  used with `--jq` or `--max`, or on anything that isn't such a call: that's refused (`bad-binary`, exit 2) and posted,
+  so that adding `--binary` can't keep another refusal out of Slack.
 - The file is passed on as it arrives and never held whole or kept on the gateway. `gateway.max_download_mib` (default
   1024, 0 for no limit) caps its size; `max_response_mib` doesn't apply. labgate waits up to 2 minutes at a time for
   the device, and an hour at most for the whole file.
@@ -471,9 +471,12 @@ with a worked example, in [extending.md](extending.md).
   another host, over https only, and none of the gateway's credentials go with it.
 - **A body on stdin** (`@-`) is read only once the call could be allowed: a call that no body could make right is
   refused first. One over 16 MiB is refused (`bad-body`).
-- **A `GET` or `HEAD` takes no body** (`bad-body`, nothing sent): the journal never shows a body, so a read is only what
-  its path says. The admin key may send one, for the few APIs that read a query from it. Any more words after the body
-  are refused too, so a body with spaces that wasn't quoted never goes out cut short.
+- **A `GET` or `HEAD` that only reads takes no body** (`bad-body`, nothing sent): the journal never shows a body, so a
+  read is only what its path says. The admin key may send one, for the few APIs that read a query from it. A `GET` that
+  counts as a write is `writes:`'s to judge, its body included.
+- **Words after the body** are refused, so a body with spaces that wasn't quoted never goes out cut short. This, a body
+  on a read and a body that isn't JSON are only in the journal, so they're refused last, just before the credentials are
+  read: a call that the target's rules would refuse anyway is refused for that, and posted.
 - **Output:** `--jq` filters on the gateway, so the agent's context stays small: jq runs as the gateway user,
   sandboxed (no modules, files or environment; 10 s, 128 MB, 32 MB of output: see [residual
   risks](threat-model.md#residual-risks)). `--max` caps the size (default 20,000 characters, `0` for none). A

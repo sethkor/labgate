@@ -100,14 +100,20 @@ class TrueNASPlugin(unittest.TestCase):
             rc, _, err, _ = self.run_gw(gw, "truenas", "GET", path)
             self.assertEqual(rc, 3, (path, err))
         rc, _, err, _ = self.run_gw(gw, "truenas", "GET", "/disk", '{"extra": {"passwords": true}}')
-        self.assertEqual(rc, 2, err)
-        self.assertIn("a GET takes no body", err)
-        # labgate itself lets admin send one: there the plugin's own check stands
-        rc, _, err, _ = gw.run("truenas", "GET", "/disk", '{"extra": {"passwords": true}}', stub=self.stub,
-                               role="admin")
         self.assertEqual(rc, 3, err)
         self.assertIn("no body on a read", err)
         self.assertEqual(self.sent(), [])
+
+    def test_url_port_that_cannot_be(self):
+        gw = self.gateway("")
+        path = os.path.join(gw.dir, "labgate.yaml")
+        text = read(path)
+        self.assertIn(self.stub.url, text)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text.replace(self.stub.url, "https://truenas.example.com:99999"))
+        rc, _, err, _ = self.run_gw(gw, "truenas", "GET", "/system/info")
+        self.assertEqual(rc, 3, err)
+        self.assertIn("plugins.truenas.url", err)
 
     def test_listed_read_with_a_query_goes(self):
         gw = self.gateway("")

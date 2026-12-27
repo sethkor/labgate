@@ -168,7 +168,7 @@ def _line(node):
 
 def _url(path, node, key):
     """plugins.truenas.url: https:// and a host name or address, as a device's url in labgate.yaml."""
-    if not isinstance(node.value, str) or not config.URL.fullmatch(node.value):
+    if not isinstance(node.value, str) or not config.url_ok(node.value):
         raise config.ConfigError(f"{path}:{_line(node)}: {key}: https:// and a host name or address, with an "
                                  "optional :port and nothing after it (https://truenas.example.com)")
     return node.value
@@ -207,9 +207,9 @@ What each part does:
 - `TARGET`: where the device is (`base`), how to sign in (`auth`, from the key in secrets.env), how to check its
   certificate (`ctx`), what `check` calls (`probe`), which calls may go on (`allowed`: the reads in `READS`,
   every other read refused; writes go on to `writes:`), and `needs`: the target is off until its key is set.
-  `allowed` is also asked before the body is known (by `classify`, and before a body on stdin is read), with
-  `labgate.writes.UNKNOWN_BODY` as the body: judge the method and path then, and return None for anything the body
-  decides, or a call with a good body is refused.
+  `allowed` is also asked without knowing the body (by `classify`, before a body on stdin is read, and for a body that
+  isn't JSON), with `labgate.writes.UNKNOWN_BODY` as the body: judge the method and path then, and return None for
+  anything the body decides, or a call with a good body is refused.
   `lib/labgate/targets/__init__.py`'s `Target` lists everything else a target can have (extra verbs, more reads,
   `downloads` for `--binary`: a plugin's target returns no files unless it sets that, whatever labgate.yaml's targets
   do; `uploads=True` to take them: its `allowed` and `owner` then get a `labgate.uploads.Upload` as the
@@ -217,6 +217,8 @@ What each part does:
   without your credentials, where without it any redirect is an error.
   Unless its `writes` is labgate's kind, as in this example, its own `help` must list them. The options' names,
   `--upload` and the rest, are labgate's: a plugin can't take them).
+  An extra verb's function returns a status and an answer. One that answers with text, not JSON, returns it as
+  `labgate.http.PlainText(text)`: then `--jq` leaves it as it is and says so. A plain string is taken for a JSON string.
 - `_access`: what `help --json` tells the agent it may read and write, so it matches `_allowed` and `writes:`.
 - `_url` and `_writes`: the checks for its two settings. A bad value stops every call and names the file and line,
   as a bad `labgate.yaml` does.

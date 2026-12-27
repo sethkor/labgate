@@ -39,7 +39,7 @@ import sys
 import tempfile
 import time
 
-from labgate import config, gateway, policy
+from labgate import config, gateway, http, policy
 from labgate.plugins import Role
 from labgate.targets import Target
 
@@ -753,11 +753,11 @@ def call(verb, logged, profile, argv, text=False, retry_items=False, detail=""):
     if rc != 0:
         return 502, {"error": clean_text(err).strip()[-ERR_MAX:] or f"the AWS CLI exited {rc}", "exit": rc}
     if text:
-        return 200, clean_text(out)
+        return 200, http.PlainText(clean_text(out))
     try:
         return 200, (json.loads(out) if out.strip() else {})
     except ValueError:
-        return 200, clean_text(out)
+        return 200, http.PlainText(clean_text(out))
 
 
 OPTION_LOG_MAX = 60   # characters of each option word in the journal line (the line's path field stops at 200)
@@ -846,7 +846,7 @@ def cert_csr():
         policy.audit("call", target="aws-cert", method="CSR", status="error:openssl")
         return 500, {"error": "openssl couldn't make the key or the CSR"}
     policy.audit("call", target="aws-cert", method="CSR", status="made")
-    return 200, csr.decode()
+    return 200, http.PlainText(csr.decode())
 
 
 def _field(text, name):

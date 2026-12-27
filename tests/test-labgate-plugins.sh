@@ -285,6 +285,30 @@ check("a target's option that raises: its call refused, nothing sent, only the e
 rc, out, err, log = boxed.run("nosuch", "GET", "/x", stdin="")
 check("... another call isn't stopped by it", rc == 2 and "reason=usage" in log and "plugin-error" not in log,
       (rc, err[:200], log))
+# A plugin's gate that can't judge without the body: what it refuses still comes before what's wrong with the words, and
+# all of it before the target's credentials (auth raises)
+judged = gw_with({"judge.py": """
+from labgate.targets import Target
+PLUGIN_API = 1
+def gate(method, path, body):
+    if body is not None and "bad" in body:
+        return "a bad body"
+    return "a secret path" if path == "/secret" else None
+def auth(env):
+    raise RuntimeError("credentials read")
+def register(api):
+    api.target("judge", Target(base=lambda env: "https://192.0.2.9", auth=auth, ctx=lambda env: None,
+                               probe=("GET", "/"), allowed=gate))
+"""})
+for words, code, want in ((("POST", "/x", '{"bad": 1}', "so"), 3, "a bad body"),
+                          (("POST", "/x", "{}", "so"), 2, "too many"),
+                          (("GET", "/x", '{"bad": 1}'), 3, "a bad body"), (("GET", "/x", "{}"), 2, "takes no body"),
+                          (("POST", "/secret", "not json"), 3, "a secret path"),
+                          (("POST", "/x", "not json"), 2, "not valid JSON")):
+    rc, out, err, log = judged.run("judge", *words, stdin="")
+    check(f"a gate that needs the body: {words}: {want}", rc == code and out == "" and want in err
+          and "credentials read" not in err and ("reason=not-allowed" in log) == (code == 3),
+          (rc, out, err[-300:], log))
 rc, out, err, log = gw.run(*PUSH, role="nobody", stdin="")
 check("command, an unknown role: refused by the core first", rc == 3 and out == "" and "reason=unknown-role" in log, (rc, err, log))
 rc, out, err, log = gw.run(*PUSH, "--jq", "env", stdin="")

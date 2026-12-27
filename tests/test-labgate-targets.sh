@@ -204,10 +204,37 @@ with stubhttp.Stub() as p:
             "read-only", "not-allowed", 3)
     for m in ("GET", "HEAD", "get"):
         for body in ("{}", "@-", "null", "not json"):
-            refused(f"{m} with a body ({body})", opened, ("pve", m, "/x", body), f"a {m.upper()} takes no body",
-                    "bad-body", stdin="{}")
+            refused(f"{m} with a body ({body})", opened, ("pve", m, "/x", body),
+                    f"a {m.upper()} that only reads takes no body", "bad-body", stdin="{}")
     refused("... on a path that isn't a read: that refusal, which is posted", ro, ("pve", "GET", "/a/../x", "{}"),
             "read-only", "not-allowed", 3)
+    # what's wrong with the words is said last: every refusal that's posted comes before it
+    for words in (("POST", "/x", "not json"), ("POST", "/x", "@/etc/hostname"), ("POST", "/x", deep, "so")):
+        refused(f"... nor can a body that can't be used hide it ({words[2][:14]!r}, {len(words)} words)", ro,
+                ("pve", *words), "read-only", "not-allowed", 3)
+    p.answer("GET", r"/api2/json/webhook/x", body={"data": "hooked"})
+    ruled = gateway(
+        f"targets:\n  hass: {{type: home-assistant, url: '{p.url}'}}\n  pve:\n    type: proxmox-ve\n    url: '{p.url}'\n"
+        "    writes:\n      rules:\n        - {method: POST, path: /x, body: [a]}\n"
+        "        - {method: GET, path: /webhook/x, body: [a]}\n", keys)
+    refused("... nor words after a body no rule allows", ruled, ("pve", "POST", "/x", '{"b": 1}', "so"),
+            "body key b isn't one the rule allows", "not-allowed", 3)
+    refused("... after one a rule allows: the words", ruled, ("pve", "POST", "/x", '{"a": 1}', "so"),
+            "1 word(s) too many", "usage")
+    refused("a GET that a rule takes with a body: another key", ruled, ("pve", "GET", "/webhook/x", '{"b": 1}'),
+            "body key b isn't one the rule allows", "not-allowed", 3)
+    p.requests.clear()
+    rc, out, err, _ = ruled.run("pve", "GET", "/webhook/x", '{"a": 1}', env=bundle(p), stub=p)
+    check("... the rule's key: it goes, a GET that counts as a write is writes:'s to judge", rc == 0
+          and [r["body"] for r in p.requests] == [b'{"a": 1}'], (rc, out, err, p.requests))
+    refused("hass ws: words after a message that isn't allowed: that refusal", ro,
+            ("hass", "ws", '{"type": "call_service", "domain": "lock", "service": "unlock"}', "so"), "read-only",
+            "not-allowed", 3)
+    refused("hass ws: words after one that is", ro, ("hass", "ws", '{"type": "get_states"}', "so"),
+            "takes one argument", "usage")
+    refused("hass ws: a message that wasn't quoted", ro, ("hass", "ws", "{type:", "get_states}"), "takes one argument",
+            "usage")
+    refused("hass listen: the same", ro, ("hass", "listen", "{type:", "x}"), "takes one argument", "usage")
     p.requests.clear()
     rc, out, err, _ = opened.run("pve", "GET", "/x", '{"a": 1}', env=bundle(p), stub=p, role="admin")
     check("GET with a body from admin goes, as before", rc == 0 and [r["body"] for r in p.requests] == [b'{"a": 1}'],

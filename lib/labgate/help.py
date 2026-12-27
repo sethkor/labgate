@@ -23,7 +23,7 @@ FORMAT, VERSION = "labgate-help", 1
 # A path word as a client should send it: no space, and no leading - (a gateway older than can't take --)
 PATH_PATTERN = r"(?!-)\S{1,2000}"
 PATH_DESC = "relative to the API root; a leading / is added if missing; may carry a query string"
-BODY_DESC = "JSON request body; none on a GET or HEAD"
+BODY_DESC = "JSON request body; none on a GET or HEAD that only reads"
 NO_WEBHOOK = "no-webhook-segment"
 GUARDS = ["no-percent", NO_WEBHOOK]   # policy.is_read's (no-percent per rule with read_encoded)
 DOTDOT = "no-dotdot-or-double-slash"

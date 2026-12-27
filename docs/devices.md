@@ -391,7 +391,9 @@ ffplay -rtsp_transport tcp -tls_verify 1 -verifyhost unifi.local \
 
 Save it from a network you trust: whatever answers that first time is what `ffplay` accepts from then on. If
 that file is empty, your computer couldn't reach that port. Keep `-tls_verify 1`: older versions of FFmpeg
-don't check the certificate without it. Tried only with FFmpeg 9.1, and Protect 7.4.119 on a UniFi NVR.
+don't check the certificate without it. While `ffplay` runs, other users of that computer can read the address in its
+process list, so don't play it this way on a computer you share with people who shouldn't watch. Tried only with
+FFmpeg 9.1, and Protect 7.4.119 on a UniFi NVR.
 
 ## UniFi Access
 

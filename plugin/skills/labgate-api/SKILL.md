@@ -109,13 +109,19 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
      cameras that have one), or null where none is set up.
   2. All null: offer to set one up, `POST /cameras/{id}/rtsps-stream` with `{"qualities": ["medium"]}`. It's a write, so get
      the user's OK, and say the stream stays until it's removed. Refused, or the user says no: offer a picture instead.
-  3. If you can run programs on the user's computer and it has `ffplay`, play it. The stream port has a certificate the
+  3. Put the address, or its host, in a command only if the whole address has the form
+     `rtsps://<host>:7441/<letters and digits>`, with `?enableSrtp` after it or nothing, and `<host>` is only letters,
+     digits, dots and hyphens and doesn't start with a hyphen. If it's anything else, don't run it or try
+     to repair it: tell the user.
+     If you can run programs on the user's computer and it has `ffplay`, play it. The stream port has a certificate the
      recorder made itself, kept in `~/.config/labgate/protect-stream-<host>.pem` (`<host>` is the one in the address).
      If that file is missing or empty, ask the user before you save it, as whatever answers then is trusted from then on:
      `mkdir -p ~/.config/labgate`, then `openssl s_client -connect <host>:7441 </dev/null 2>/dev/null |
      openssl x509 > ~/.config/labgate/protect-stream-<host>.pem`. Play it with `ffplay -rtsp_transport tcp
      -tls_verify 1 -ca_file ~/.config/labgate/protect-stream-<host>.pem -verifyhost unifi.local '<address>'`.
-     Use the same file next time. If it stops matching, tell the user; don't save a new one or turn the check off.
+     While it plays, other users of that computer can read the address in its process list: say so before you start it if
+     the computer is shared. Use the same file next time. If it stops matching, tell the user; don't save a new
+     one or turn the check off.
      If you can't run a player, give the user the address to open in one of theirs.
   4. Offer to remove a stream you set up: `DELETE /cameras/{id}/rtsps-stream?qualities=medium`. Never remove one that was
      there before: something else may be using it.

@@ -44,13 +44,22 @@ Run `install.sh` as root from an unpacked release. Every option can be left out:
 | `--keys-only` | Checks and installs `--keys` and does nothing else, for example to replace a key |
 | `--check-keys` | Only checks `--keys`: changes nothing, and runs on any machine, without root |
 | `--allow-any-source` | Accepts keys with no `from=`, or with a very wide one. For the try-only Docker image |
-| `--shared-host` | Leaves other users' SSH logins alone, for a machine people also log in to. Not recommended: [what it leaves out](threat-model.md#residual-risks) |
+| `--shared-host` | Leaves other users' SSH logins alone, for a machine people also log in to. Not recommended: [what it leaves out](threat-model.md#residual-risks). Later runs keep it |
+| `--dedicated-host` | Undoes an earlier `--shared-host`: only the gateway's user can log in over SSH. A first install does that anyway |
 | `--no-auto-updates` | Doesn't install `unattended-upgrades`, which installs Debian's security updates. For a machine you patch or rebuild yourself |
 | `--skip-code` | Leaves the gateway's code out. Only for testing the installer |
 
-**If you used `--shared-host` or `--no-auto-updates`, give it again at every run, upgrades included:** the installer
-doesn't remember them. A run without `--shared-host` stops everyone but the gateway's user from logging in to that machine
-over SSH, you included. (`--check-keys`, `--keys-only` and `--dry-run` don't touch SSH's settings.)
+**`install.sh` remembers `--shared-host`.** The file it writes for the SSH server,
+`/etc/ssh/sshd_config.d/50-labgate.conf`, says in a comment that you used it. A later run without the option finds that,
+keeps the machine's SSH logins as they are, and says so. An upgrade from an older release does too, because it's the new
+release's `install.sh` that runs. To let only the gateway's user log in from now on, give `--dedicated-host`: everyone
+else, you included, then needs the machine's own console.
+
+- **Give `--shared-host` again if that file is gone or its comments were removed.** Without them the installer can't
+  tell, and stops everyone but the gateway's user from logging in over SSH.
+- **Give it again whenever you run the `install.sh` of 0.14.1 or older,** which doesn't remember it.
+- **Give `--no-auto-updates` again at every run, upgrades included.** The installer doesn't remember that one, and
+  installs automatic updates without it.
 
 ## One gateway per trust domain
 

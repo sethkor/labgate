@@ -7,8 +7,8 @@
 #
 # Note: install.sh makes the VM a dedicated gateway: after it runs, only the `labgate` user may log in over SSH,
 # so the image's default user can't. Use the VM's console for administration, or add --shared-host to the
-# install.sh line below if you need to (it then doesn't restrict sshd to the gateway user), and to every later run of
-# install.sh, upgrades included: a run without it locks the other users out.
+# install.sh line below if you need to (it then doesn't restrict sshd to the gateway user). Later runs of
+# install.sh keep that; only those of 0.14.1 or older need the option again, or they lock the other users out.
 package_update: true
 package_upgrade: true
 packages:

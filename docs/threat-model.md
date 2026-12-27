@@ -374,7 +374,8 @@ credentials. The second is up to the agent platform, not the gateway.
   `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`, `LoginGraceTime 20` and
   `MaxStartups 5:50:20`. So other users can log in, with a password or as root where that machine's own sshd settings
   allow it, and strangers get sshd's own limits before login. Whoever becomes root there can read every device key.
-  Tighten that machine's sshd settings yourself.
+  Tighten that machine's sshd settings yourself. Later runs of `install.sh` keep this, and say so, until you give
+  `--dedicated-host` ([how it knows](design.md#installshs-options)).
 - **`from=` is only as good as the network, and as narrow as you write it.** Any machine with an address on a shared
   subnet, or on a VPN range, can use that address. The key still has to match. `install.sh`'s check of `from=`
   refuses the obvious mistakes, not a wide list: a `/8` passes.

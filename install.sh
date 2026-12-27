@@ -29,8 +29,9 @@
 #     at least a /8 (IPv4) or /16 (IPv6) (none, or a wider one such as 0.0.0.0/0, needs --allow-any-source);
 #   - writes an sshd drop-in (key-only logins, no forwarding, no user rc, tighter limits before authentication; on a
 #     dedicated machine only `labgate` may log in at all; with --shared-host the limits that would reach other users
-#     are left at sshd's defaults), checks it with `sshd -t` and restarts ssh.service, never reloads it (when sshd
-#     is socket-activated, as on Debian 13, ssh.socket keeps holding the port);
+#     are left at sshd's defaults, and later runs keep that until one has --dedicated-host), checks it with
+#     `sshd -t` and restarts ssh.service, never reloads it (when sshd is socket-activated, as on Debian 13,
+#     ssh.socket keeps holding the port);
 #   - installs the Slack flush timer and a small persistent journal.
 # It refuses to run on anything but Debian 12/13, and on a Proxmox VE host itself (put the gateway in a guest).
 set -euo pipefail
@@ -44,12 +45,17 @@ HOME_DIR=/var/lib/labgate                    # the service user's ~ (SECRETS_FIL
 BIN_DIR=/usr/local/bin
 KEYS_DEST=/etc/ssh/authorized_keys/$USER_NAME
 SSHD_DROPIN=/etc/ssh/sshd_config.d/50-labgate.conf
+# How two of the drop-in's lines start: the one saying install.sh wrote it, and the one only --shared-host writes.
+# was_shared looks for both. Every release since 0.1.0 has written them so: after a change here, look for the old too.
+SSHD_MANAGED="# Managed by labgate install.sh:"
+SSHD_SHARED="# --shared-host:"
 JOURNAL_DROPIN=/etc/systemd/journald.conf.d/50-labgate.conf
 UNIT_DIR=/etc/systemd/system
 WRAPPER=$BIN_DIR/labgate-ssh   # TODO(contract): the wrapper's installed path (the design names it, not where it lives)
 ROLE_RE='^[a-z][a-z0-9-]{0,31}$'
 
-DRY_RUN=0 KEYS="" CONFIG="" WEBHOOK="" ROUTINE_WEBHOOK="" SKIP_CODE=0 KEYS_ONLY=0 CHECK_KEYS=0 SHARED_HOST=0 ANY_SOURCE=0 AUTO_UPDATES=1
+DRY_RUN=0 KEYS="" CONFIG="" WEBHOOK="" ROUTINE_WEBHOOK="" SKIP_CODE=0 KEYS_ONLY=0 CHECK_KEYS=0 SHARED_HOST=0
+DEDICATED_HOST=0 ANY_SOURCE=0 AUTO_UPDATES=1
 
 usage() {
   cat <<EOF
@@ -64,7 +70,9 @@ Usage: $0 [options]
   --allow-any-source  accept keys without from=, or with a wide network (wider than a /8 or /16; 0.0.0.0/0, ::/0)
                       (Docker try-only: the container sees the bridge's address)
   --shared-host       don't restrict sshd to the gateway user, and leave other users' sshd limits alone (a machine
-                      you also log in to; not recommended)
+                      you also log in to; not recommended). Later runs keep this
+  --dedicated-host    undo an earlier --shared-host: only the gateway user may log in over SSH (what a first install
+                      does anyway)
   --no-auto-updates   don't install unattended-upgrades (you rebuild or patch the machine yourself)
   --skip-code         don't install the gateway code (testing the scaffold only)
   -h, --help          this help
@@ -86,12 +94,16 @@ parse_args() {
       --check-keys) CHECK_KEYS=1; shift ;;
       --allow-any-source) ANY_SOURCE=1; shift ;;
       --shared-host) SHARED_HOST=1; shift ;;
+      --dedicated-host) DEDICATED_HOST=1; shift ;;
       --no-auto-updates) AUTO_UPDATES=0; shift ;;
       --skip-code) SKIP_CODE=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) usage >&2; die "unknown option: $1" ;;
     esac
   done
+  if (( SHARED_HOST && DEDICATED_HOST )); then
+    usage >&2; die "--shared-host and --dedicated-host are opposites: give one of them, or neither"
+  fi
 }
 
 # run CMD...: run it, or under --dry-run print it.
@@ -730,18 +742,47 @@ install_config() {
   own_paths
 }
 
-# install_sshd: write the drop-in, then sshd -t. If that refuses, only what this run did is undone: a drop-in it
+# was_shared: true if the drop-in there is one an earlier --shared-host run wrote: it has both of that file's own
+# lines, each at the start of a line (the dedicated one names --shared-host too, inside another comment). No file, or
+# any other file: false, so the dedicated settings. One that can't be read stops the run rather than lock people out
+# on a guess; a dry run, which needs no root, says so instead.
+was_shared() {
+  local text
+  [[ -f $SSHD_DROPIN ]] || return 1
+  if ! text=$(cat "$SSHD_DROPIN"); then
+    (( DRY_RUN )) || die "can't read $SSHD_DROPIN (above), so can't tell whether --shared-host was used: not changed"
+    say "can't read $SSHD_DROPIN (above). If --shared-host was used, a real run keeps that:" \
+      "do the dry run as root to see"
+    return 1
+  fi
+  text=$'\n'$text
+  [[ $text == *$'\n'"$SSHD_MANAGED"* && $text == *$'\n'"$SSHD_SHARED"* ]]
+}
+
+# install_sshd: write the drop-in, then sshd -t. With neither --shared-host nor --dedicated-host, a machine installed
+# with --shared-host stays that way (was_shared), and this says so.
+# If sshd -t refuses, only what this run did is undone: a drop-in it
 # replaced is put back, a new one removed, and one it found already right is left (what's wrong is then elsewhere, or
 # an interrupted run wrote it). The copy to put back is beside the drop-in, so putting it back is a rename, which a
 # full disk can't stop; sshd doesn't read it (sshd_config includes *.conf), and an interrupted run's is removed.
 install_sshd() {
-  local tmp limits global="" match_limit="" wrote=0 old=$SSHD_DROPIN.labgate-old
-  if (( SHARED_HOST )); then
+  local tmp limits global="" match_limit="" wrote=0 old=$SSHD_DROPIN.labgate-old shared=$SHARED_HOST
+  if (( ! SHARED_HOST )) && was_shared; then
+    if (( DEDICATED_HOST )); then
+      say "this machine was installed with --shared-host. --dedicated-host changes that:" \
+        "only $USER_NAME may log in over SSH"
+    else
+      shared=1
+      say "this machine was installed with --shared-host: keeping that," \
+        "so SSH stays as it is for its other users (--dedicated-host changes it)"
+    fi
+  fi
+  if (( shared )); then
     # Other people log in here too: nothing global that would reach them. The gateway user's own cap is in its
     # Match block (sshd applies Match User once the client names the user, with its first authentication attempt,
     # so before any key is tried); LoginGraceTime and MaxStartups can't go in a Match block and keep sshd's
     # defaults (120 s is kinder to a person typing a passphrase and a one-time code).
-    limits="# --shared-host: sshd's own LoginGraceTime and MaxStartups; the gateway user's MaxAuthTries in its Match block"
+    limits="$SSHD_SHARED sshd's own LoginGraceTime and MaxStartups; the gateway user's MaxAuthTries in its Match block"
     match_limit="    MaxAuthTries 3"
   else
     # Before authentication: a key's from= applies only once it matches, so cap what an unauthenticated client can
@@ -761,7 +802,7 @@ AllowUsers $USER_NAME
   # The forced command is per key (command="$WRAPPER <role>" in $KEYS_DEST, checked by install.sh), not
   # ForceCommand: sshd's ForceCommand would override the key's, and with it the role.
   {
-    echo "# Managed by labgate install.sh: rewritten at each run."
+    echo "$SSHD_MANAGED rewritten at each run."
     echo "$limits"
     printf '%s' "$global"
     echo

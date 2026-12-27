@@ -47,7 +47,7 @@ def answer(out):
     try:
         return json.loads(out)
     except ValueError:
-        return out
+        return out.strip()   # a JSON string is printed as plain text
 
 def auths(stub):
     return [r["headers"].get("authorization") for r in stub.requests]

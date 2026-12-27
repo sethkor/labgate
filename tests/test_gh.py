@@ -231,6 +231,14 @@ class GhPlugin(unittest.TestCase):
             self.assertNotEqual(rc, 0, extra)
             self.assertIn(why, err, extra)
 
+    def test_api_url_port_in_range(self):
+        for port, ok in ((0, False), (1, True), (65535, True), (65536, False), (99999, False)):
+            with self.subTest(port=port):
+                gw = self.gateway(gh=f"    api_url: https://github.example.com:{port}/api/v3\n")
+                rc, _, err, _ = self.run_gh(gw, "GET", "/user")   # no bot or repos: nothing is ever sent
+                self.assertNotEqual(rc, 0)
+                self.assertIn("needs bot and repos" if ok else "plugins.gh.api_url: the port must be 1 to 65535", err)
+
     # --- the second check: whose text, read from GitHub first ---------------------------------------------------
 
     def test_edits_only_the_bots_own_text(self):

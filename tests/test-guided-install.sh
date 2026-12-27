@@ -285,6 +285,11 @@ refused "--no-admin-key or --admin-key/--admin-address, not both" "an admin addr
   "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --admin-address 192.0.2.20
 refused "HTTPS only" "http:// for the device" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \
   --no-admin-key --device-type unifi-network --device-address http://192.0.2.1 --device-key-file "$T/devkey"
+for port in 0 65536 99999; do
+  refused "--device-url: the port after the last : must be 1 to 65535" "port $port for the device" "${base[@]}" \
+    --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key --device-type unifi-network \
+    --device-url "https://192.0.2.1:$port" --device-key-file "$T/devkey"
+done
 refused "one of: unifi-network" "an unknown type" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \
   --no-admin-key --device-type router --device-url https://192.0.2.1 --device-key-file "$T/devkey"
 refused "labgate-api's own words" "a reserved target name" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 \

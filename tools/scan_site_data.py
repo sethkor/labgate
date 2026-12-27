@@ -23,11 +23,32 @@ GLOBAL_UNICAST_V6 = ipaddress.ip_network((0x2000 << 112, 3))   # global unicast,
 SHARED_V4 = ipaddress.ip_network((0x64400000, 10))   # RFC 6598 carrier-grade NAT, 100.64/10
 # Addresses this scan allows in text, nothing binds
 ALLOWED_V4_TEXT = {"0.0.0.0", "255.255.255.255"}  # noqa: S104
-DOC_MAC = re.compile(r"^00[:-]00[:-]5e[:-]00[:-]53[:-][0-9a-f]{2}$", re.IGNORECASE)
+DOC_MAC = "00005e0053"   # the first ten of a MAC's twelve hex digits
 
-IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w]|\.\d)")
-IPV6 = re.compile(r"(?<![\w:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![\w:])")
-MAC = re.compile(r"(?<![\w:-])([0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\2){4}[0-9A-Fa-f]{2})(?![\w:-])")
+# Any letter or _ may touch an address (host_<address>, <address>_gw): only a digit or a dot makes it something else
+IPV4 = re.compile(r"(?<![0-9.])([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?![0-9]|\.[0-9])")
+# The four numbers joined by - or _, as in the host names clouds and DHCP servers make up; group 1 is the ip or ec2
+# that says it's an address
+IPV4_JOINED = re.compile(
+    r"(?:(?<![0-9A-Za-z])(ip|ec2)[-_]?|(?<![0-9A-Za-z])(?<![0-9][-_]))"
+    r"([0-9]{1,3}([-_])[0-9]{1,3}\3[0-9]{1,3}\3[0-9]{1,3})(?![0-9A-Za-z]|[-_][0-9])", re.IGNORECASE)
+IPV6 = re.compile(r"(?<![0-9A-Za-z:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![0-9A-Za-z:])")
+MAC = re.compile(r"(?<![0-9A-Za-z:-])([0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\2){4}[0-9A-Fa-f]{2})(?![0-9A-Za-z:-])")
+# Three dotted groups, as switches print a MAC: with a digit and a letter, so neither a number nor words
+MAC_DOTTED = re.compile(
+    r"(?<![0-9A-Za-z.])(?=[0-9.]*[a-f])(?=[a-f.]*[0-9])([0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})"
+    r"(?![0-9A-Za-z]|\.[0-9A-Za-z])", re.IGNORECASE)
+# Twelve bare hex digits look like a short commit SHA or an image ID too, so they count only right after a word that
+# says MAC (and with a letter in them: twelve digits are an AWS account), or with a hypervisor's own prefix (Proxmox's,
+# QEMU's). A MAC with neither is missed: the site's denylist can hold its prefix
+MAC_BARE = re.compile(
+    r"(?:(?<![A-Za-z])|(?<=(?-i:[a-z]))(?=(?-i:M)))"   # a word's start, or the M of a name like wlanMac
+    r"(?:macs?(?:[ _-]?addr(?:ess(?:es)?)?)?|hw[ _-]?addr(?:ess)?|bssid|lladdr|ether)(?: is)?[^0-9A-Za-z]{1,6}"
+    r"(?=[0-9]*[a-f])([0-9a-f]{12})(?![0-9A-Za-z])", re.IGNORECASE)
+MAC_HYPERVISOR = re.compile(r"(?<![0-9A-Za-z])((?:bc2411|525400)[0-9a-f]{6})(?![0-9A-Za-z])", re.IGNORECASE)
+# A signed tag's signature: the armour and base64 lines only, so other text put between them is still scanned
+SIGNATURE = re.compile(
+    r"^-----BEGIN ((?:SSH|PGP) SIGNATURE|SIGNED MESSAGE)-----\n(?:[0-9A-Za-z+/=]*\n)+-----END \1-----$", re.MULTILINE)
 
 # (category, regex, redact): redact=True prints only the first characters, so a CI log never repeats a secret.
 PATTERNS = [
@@ -50,17 +71,32 @@ PATTERNS = [
 
 
 def ipv4_finding(text):
-    try:
-        ip = ipaddress.IPv4Address(text)
-    except ValueError:
+    """The category of four numbers joined by ., - or _ (zero-padded or not), or None when they may be published."""
+    octets = [int(n) for n in re.split(r"[._-]", text)]
+    if max(octets) > 255:
         return None   # 999.1.1.1 and the like: not an address
-    if text in ALLOWED_V4_TEXT or ip.is_loopback or any(ip in n for n in DOC_V4):
+    ip = ipaddress.IPv4Address(bytes(octets))
+    if str(ip) in ALLOWED_V4_TEXT or ip.is_loopback or any(ip in n for n in DOC_V4):
         return None
-    if text.startswith("255."):   # netmasks
+    if octets[0] == 255:   # netmasks
         return None
     if ip.is_private or ip.is_link_local or ip in SHARED_V4:
         return "private-ipv4"
     return "ipv4"   # a public address (a WAN address is site data too)
+
+
+def ipv4_unsure(line, m):
+    """Whether a public address is more likely a version or a date: a letter touches it (v1.2.3.4, 1.2.3.4rc1), or
+    it's zero-padded but not to three digits throughout (01.02.03.04). It's then let through; a private one never is."""
+    before, after = line[max(m.start(1) - 1, 0):m.start(1)], line[m.end(1):m.end(1) + 1]
+    if re.match(r"[A-Za-z]", before) or re.match(r"[A-Za-z]", after):
+        return True
+    octets = m.group(1).split(".")
+    return padded(octets) and any(len(n) != 3 for n in octets)
+
+
+def padded(octets):
+    return any(len(n) > 1 and n[0] == "0" for n in octets)
 
 
 def ipv6_finding(text):
@@ -80,8 +116,8 @@ def ipv6_finding(text):
 
 
 def mac_finding(text):
-    low = text.lower().replace("-", ":")
-    if DOC_MAC.match(low) or low in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"):
+    digits = re.sub(r"[:.-]", "", text.lower())
+    if digits.startswith(DOC_MAC) or digits in ("0" * 12, "f" * 12):
         return None
     return "mac"
 
@@ -91,16 +127,23 @@ def scan_line(line, site, allow):
     found = []
     for m in IPV4.finditer(line):
         cat = ipv4_finding(m.group(1))
-        if cat:
+        if cat and not (cat == "ipv4" and ipv4_unsure(line, m)):
             found.append((cat, m.group(1), False))
+    for m in IPV4_JOINED.finditer(line):
+        # Joined numbers can be a date, a version or a grouped integer (10_000_000_000): a public address needs the ip
+        # or ec2 in front, and zero-padded ones never count
+        cat = None if padded(re.split("[-_]", m.group(2))) else ipv4_finding(m.group(2))
+        if cat == "private-ipv4" or cat and m.group(1):
+            found.append((cat, m.group(2), False))
     for m in IPV6.finditer(line):
         cat = ipv6_finding(m.group(1))
         if cat:
             found.append((cat, m.group(1), False))
-    for m in MAC.finditer(line):
-        cat = mac_finding(m.group(1))
+    macs = {m.span(1): m.group(1) for rx in (MAC, MAC_DOTTED, MAC_BARE, MAC_HYPERVISOR) for m in rx.finditer(line)}
+    for text in macs.values():
+        cat = mac_finding(text)
         if cat:
-            found.append((cat, m.group(1), False))
+            found.append((cat, text, False))
     for cat, rx, redact in PATTERNS:
         for m in rx.finditer(line):
             found.append((cat, m.group(0), redact))
@@ -110,6 +153,16 @@ def scan_line(line, site, allow):
     for cat, text, redact in found:
         if not any(a.search(text) for a in allow):
             yield cat, text, redact
+
+
+def scan_raw(raw, site, allow):
+    """scan_line over a line of a file's bytes. UTF-16 text has a NUL beside every ASCII character, so a line with NULs
+    is scanned again without them (a binary file's bytes are scanned too: a false finding at worst)."""
+    line = raw.decode("utf-8", "replace")
+    found = list(scan_line(line, site, allow))
+    if "\0" in line:
+        found += [f for f in scan_line(line.replace("\0", ""), site, allow) if f not in found]
+    return found
 
 
 def show(text, redact):
@@ -157,27 +210,31 @@ def tree_files(root):
     files = []
     for d, dirs, names in os.walk(root):
         dirs[:] = [x for x in dirs if x != ".git"]
-        files += [os.path.join(d, n) for n in names]
+        files += [os.path.join(d, n) for n in names + [x for x in dirs if os.path.islink(os.path.join(d, x))]]
     return files
 
 
 def scan_tree(root, site, allow, skip):
+    """Every file's lines, binary and UTF-16 ones too, and where each symlink points (the path it holds, which git
+    publishes; never the file it leads to)."""
     hits = 0
     for path in sorted(tree_files(root)):
-        if os.path.realpath(path) in skip or not os.path.isfile(path) or os.path.islink(path):
+        link = os.path.islink(path)
+        if not link and (os.path.realpath(path) in skip or not os.path.isfile(path)):
             continue
         try:
-            with open(path, "rb") as f:
-                data = f.read()
+            if link:
+                data = os.fsencode(os.readlink(path))
+            else:
+                with open(path, "rb") as f:
+                    data = f.read()
         except OSError as e:
             print(f"{path}: can't read: {e.strerror}", file=sys.stderr)
             hits += 1
             continue
-        if b"\0" in data[:8192]:
-            continue   # binary
         rel = os.path.relpath(path, root)
-        for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
-            for cat, text, redact in scan_line(line, site, allow):
+        for n, raw in enumerate(data.splitlines(), 1):
+            for cat, text, redact in scan_raw(raw, site, allow):
                 print(f"{rel}:{n}: {cat}: {show(text, redact)}")
                 hits += 1
     return hits
@@ -198,15 +255,40 @@ def scan_history(root, site, allow):
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, env=dict(os.environ, GIT_ATTR_NOSYSTEM="1"))  # noqa: S603
     hits, commit = 0, "?"
     for raw in proc.stdout:
-        line = raw.decode("utf-8", "replace").rstrip("\n")
-        if line.startswith("@@labgate-commit "):
-            commit = line.split()[1][:12]
+        if raw.startswith(b"@@labgate-commit "):
+            commit = raw.decode("utf-8", "replace").split()[1][:12]
             continue
-        for cat, text, redact in scan_line(line, site, allow):
+        for cat, text, redact in scan_raw(raw.rstrip(b"\n"), site, allow):
             print(f"history {commit}: {cat}: {show(text, redact)}")
             hits += 1
     if proc.wait() != 0:
         die("git log failed")
+    return hits
+
+
+def scan_tags(root, site, allow):
+    """Every annotated tag: its name, tagger and message (a release's notes start with its tag's), which git log
+    doesn't show. The signature block is left out."""
+    # Fixed git commands, no shell
+    r = subprocess.run(["git", "-C", root, "for-each-ref", "--format=%(objecttype) %(refname)",  # noqa: S603, S607
+                        "refs/tags"], check=False, capture_output=True)
+    if r.returncode != 0:
+        die("git for-each-ref failed")
+    hits = 0
+    for entry in r.stdout.decode("utf-8", "surrogateescape").splitlines():
+        kind, ref = entry.split(" ", 1)
+        if kind != "tag":
+            continue   # a lightweight tag has no message: its commit is in git log
+        r = subprocess.run(["git", "-C", root, "cat-file", "tag", ref],  # noqa: S603, S607
+                           check=False, capture_output=True)
+        if r.returncode != 0:
+            die("git cat-file failed on a tag")
+        # latin-1 keeps every byte as it is, there and back
+        body = SIGNATURE.sub("", r.stdout.decode("latin-1")).encode("latin-1")
+        for raw in body.splitlines():
+            for cat, text, redact in scan_raw(raw, site, allow):
+                print(f"{ref.removeprefix('refs/')}: {cat}: {show(text, redact)}")
+                hits += 1
     return hits
 
 
@@ -217,7 +299,8 @@ def main():
                     "allowed), MACs, PEM and SSH key material, tokens, and the site's own patterns.")
     ap.add_argument("path", nargs="?", default=".", help="tree to scan (default: .); a git work tree scans its "
                     "tracked and untracked, not-ignored files")
-    ap.add_argument("--history", action="store_true", help="also scan every commit on every ref (git log --all -p)")
+    ap.add_argument("--history", action="store_true", help="also scan every commit on every ref (git log --all -p) and "
+                    "every annotated tag's message")
     ap.add_argument("--denylist", action="append", default=[], metavar="FILE",
                     help="site patterns, one case-insensitive Python regex per line (# comments); keep this file "
                          "outside the repo. Repeatable; also $LABGATE_SCAN_DENYLIST")
@@ -233,7 +316,7 @@ def main():
     skip = {os.path.realpath(p) for p in deny}   # a denylist inside the tree would match itself
     hits = scan_tree(a.path, site, allow, skip)
     if a.history:
-        hits += scan_history(a.path, site, allow)
+        hits += scan_history(a.path, site, allow) + scan_tags(a.path, site, allow)
     where = a.path + (" and its history" if a.history else "")
     if hits:
         print(f"scan-site-data: {hits} finding(s) in {where}", file=sys.stderr)

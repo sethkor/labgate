@@ -7,9 +7,10 @@
 # It waits for the ci.yml run that the push of COMMIT to main started, and exits 0 only if that run succeeded. A run
 # of any other workflow, event, branch, repository or commit doesn't count. A failed or cancelled run refuses the
 # release at once; no run, or no answer from GitHub, after CI_START_WAIT seconds; and one still going after CI_WAIT
-# seconds. Of several, the newest decides. A re-run is the same run, so once "Re-run failed jobs" on main's run has
-# passed, release again. A run cancelled before it started (a newer push to main came while it waited) has no failed
-# jobs: use "Re-run all jobs" on it, then "Re-run failed jobs" on the Release run that refused, which keeps its commit.
+# seconds. Of several, the newest decides. A re-run is the same run, so after a refusal use "Re-run failed jobs" on
+# main's run ("Re-run all jobs" if it was cancelled before it started, because a newer push to main came while it
+# waited: it has no failed jobs). Once it has passed, use "Re-run failed jobs" on the Release run that refused, which
+# keeps its commit: a new Release run would be for main's newer head if main has moved, and refuse the tag.
 #
 # Needs gh (GH_TOKEN with actions: read) and jq.
 set -euo pipefail
@@ -40,7 +41,8 @@ while :; do
     case $status in
       completed)
         [[ $conclusion == success ]] ||
-          fail "CI on main for $sha ended as $conclusion, not success: $url (re-run it there, then release again)"
+          fail "CI on main for $sha ended as $conclusion, not success: $url (re-run it there and, once it has" \
+            "passed, use 'Re-run failed jobs' on this Release run)"
         echo "CI passed on main for $sha: $url"
         exit 0
         ;;

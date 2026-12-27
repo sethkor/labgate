@@ -317,7 +317,7 @@ if [[ $(uname) == Linux && $(id -u) == 0 ]]; then
   verdict "  the previous drop-in is back" test "$(cat "$SSHD_DROPIN")" = "# an older release"
   verdict "  and nothing else is there" test "$(ls -A "$t/sshd.d")" = 50-labgate.conf
   check ok "install_sshd: accepted" sshd_run 0
-  verdict "  the new drop-in in place" grep -q "^Match User labgate" "$SSHD_DROPIN"
+  verdict "  the new drop-in in place" grep -qx "Match User $USER_NAME" "$SSHD_DROPIN"
   verdict "  and nothing else is there" test "$(ls -A "$t/sshd.d")" = 50-labgate.conf
   cp "$SSHD_DROPIN" "$t/dropin"
   check "didn't change $SSHD_DROPIN, so it's left as it was" "install_sshd: refused, the drop-in unchanged" sshd_run 1

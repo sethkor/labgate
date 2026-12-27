@@ -435,6 +435,9 @@ def refuse_disabled(name, env=None):
     refuse("target-disabled", f"{gateway.PROG}: {name} isn't enabled on this gateway ({where})", name)
 
 
+NAMES_MAX = 900   # characters of a query's names in the audit line: with MAX_PATH's, under Audit's path_limit
+
+
 def path_only(path, names=()):
     """A request path without its query string (it could carry values), and with secrets that live in the
     path redacted (Home Assistant webhook ids work as credentials). names: the query parameters to name all the same,
@@ -449,7 +452,10 @@ def path_only(path, names=()):
     if m:
         p = d[:m.start()] + "/webhook/…"
     if names:
-        return p + "?" + "&".join(f"{n}=…" for n in names)
+        shown = "&".join(f"{n}=…" for n in names)
+        if len(shown) > NAMES_MAX:   # whole names only, then &…: said, where the log's own cut could look like a name
+            shown = shown[:NAMES_MAX].rpartition("&")[0] + "&…"
+        return p + "?" + shown
     return p + ("?…" if "?" in path else "")
 
 

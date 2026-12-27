@@ -575,7 +575,7 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
 - **A query string is logged as `?…`**, with one exception: when a `writes:` rule allows the call, the log and the Slack
   post name its parameters, so you can tell a delete with `purge` from one without. You listed those names in `query:`,
   so they give nothing away. The post says `DELETE /nodes/pve-a/qemu/901?purge=…`, and the journal `?purge_…`, as `=`
-  becomes `_` there. With `writes: open`, for the admin key, for reads and for refused calls the names are the caller's
+  becomes `_` there. Very many names are cut after a whole one, and `&…` says so. With `writes: open`, for the admin key, for reads and for refused calls the names are the caller's
   own text, so they stay out.
 - Writes and admin calls log a `status=start` line before acting and a result line after. Hang-up and Ctrl-C are
   ignored while a request is in flight, so the result line is written. With `notify: none` the start line

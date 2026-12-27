@@ -93,9 +93,9 @@ if (( ! DRY_RUN )) && ! pvesh get /cluster/nextid --vmid "$VMID" >/dev/null; the
   die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say, above): pick another --vmid"
 fi
 
-# Whatever stops this script from pct create on (a failed step, Ctrl-C, a dropped SSH session): say what's left and how
-# to remove it. Never removed here: it may be what shows why it failed. By STATE alone, not the exit code: a signal can
-# leave $? at 0 here.
+# Whatever stops this script from pct create on (a failed step, Ctrl-C, a kill): say what's left and how to remove it.
+# After a dropped SSH session you see it only if this ran in tmux or screen. Never removed here: it may be what shows
+# why it failed. By STATE alone, not the exit code: a signal can leave $? at 0 here.
 STATE=""   # what the container is, from pct create until it's finished
 finish() {
   rm -rf "$work"

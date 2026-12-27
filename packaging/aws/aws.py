@@ -1022,8 +1022,9 @@ AWS_HELP = {
                      "encoding": "json-word",
                      "description": "the operation's options as one object, e.g. {\"role-name\": \"x\"}"},
                     {"name": "query", "type": "string", "flag": "--query", "description": "a JMESPath filter"},
+                    # no "default": a client leaves out a value that is one, and s3 ls must see json to refuse it
                     {"name": "output", "type": "string", "flag": "--output", "enum": list(OUTPUTS),
-                     "default": "json"},
+                     "description": "json unless given (s3 ls: always text)"},
                     {"name": "region", "type": "string", "flag": "--region", "pattern": REGION.pattern,
                      "description": "one of the gateway's regions (aws accounts lists them); the first by default"},
                     {"name": "max_items", "type": "integer", "flag": "--max-items", "minimum": 1,

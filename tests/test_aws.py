@@ -438,6 +438,9 @@ class AwsPlugin(unittest.TestCase):
         self.assertTrue(all(v["effect"] == "read" for v in t["verbs"]))
         (verb,) = [v for v in t["verbs"] if v["name"] == "read"]
         self.assertIn("s3 ls (text only: it takes no query, max_items or output json)", verb["description"])
+        # the MCP adapter doesn't send a value that's the default, so output json would never reach s3 ls's refusal
+        (output,) = [p for p in verb["params"] if p["name"] == "output"]
+        self.assertNotIn("default", output)
 
     # --- the hardened option: plugins.aws.reads_file -----------------------------------------------------------
 

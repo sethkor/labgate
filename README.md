@@ -512,16 +512,19 @@ check again. Up to 0.13.0 it prints `Host gw` and `Host gw-admin`: change them t
 (`bash labgate-install.sh --help` lists them all); the container settings keep their suggested values unless you
 give `--vmid`, `--hostname`, `--storage`, `--bridge`, `--vlan`, `--ip` (`dhcp`, or an address like
 `192.0.2.50/24` with `--gw`). Keys and secrets come from files, never the command line. For example, a UniFi console
-at `192.0.2.1`, an agent connecting from `192.0.2.10` and an admin computer at `192.0.2.20`:
+named `unifi.home.arpa`, an agent connecting from `192.0.2.10` and an admin computer at `192.0.2.20`:
 
 ```sh
 bash labgate-install.sh --non-interactive \
   --agent-address 192.0.2.10 --agent-key ./labgate_gw.pub \
   --admin-key ./labgate_gw_admin.pub --admin-address 192.0.2.20 \
   --ip 192.0.2.50/24 --gw 192.0.2.1 \
-  --device-type unifi-network --device-address 192.0.2.1 \
+  --device-type unifi-network --device-address unifi.home.arpa \
   --device-key-file ./unifi-api-key
 ```
+
+Give the device's name if it has one. An IP address works too, but a device's certificate usually doesn't include its
+address, so the certificate check described below would fail.
 
 Use `--no-admin-key` instead of the two admin flags to skip it. Add `--dry-run` first to see what it would do
 without changing anything. Its exit code says how it went:
@@ -555,7 +558,7 @@ version tag and the tarball's sha256, from the [releases page](https://github.co
 | **Proxmox LXC** | Proxmox VE users who'd rather do each step themselves | On a node, as root: `packaging/proxmox/create-lxc.sh --keys ./authorized_keys --version vX.Y.Z --sha256 <sha256>`: an unprivileged Debian container, 1 core, 256 MB, then `install.sh` inside it |
 | **Proxmox LXC image built by pvebakery** | Proxmox VE users who rebuild guests rather than patch them | pvebakery's [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate): a container image built from a pinned release with `install.sh`, your keys supplied at launch, the device keys kept on a data volume across refreshes. An example to adapt; it hasn't been run on a real node yet |
 | **VM through cloud-init** | Any hypervisor or cloud with Debian cloud images | [`packaging/cloud-init/user-data.yaml`](packaging/cloud-init/user-data.yaml): fill in the version, sha256 and keys |
-| **install.sh** | A Debian 12/13 machine you've set aside for it | `sudo ./install.sh --keys ./authorized_keys` from the unpacked release (`--dry-run` first shows what it changes; it needs python3-yaml to read `labgate.yaml`, so `apt-get install python3-yaml` first on a fresh machine) |
+| **install.sh** | A Debian 12/13 machine you've set aside for it | `sudo ./install.sh --keys ./authorized_keys` from the unpacked release. It installs what it needs, python3-yaml included. To see first what it would change, add `--dry-run`, which installs nothing: on a fresh machine, run `apt-get install python3-yaml` before a dry run, which needs it to read `labgate.yaml` |
 | Docker | Trying it only | [Below](#try-it-in-10-minutes-docker-try-only) |
 
 Then, whichever path you took (pvebakery's example says where its keys and secrets go):
@@ -780,7 +783,7 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Threat model](docs/threat-model.md): what labgate protects, from whom, and what it doesn't
 - [Design](docs/design.md): roles, the forced command, audit and Slack, secrets backends, plugins
 - [Setting up each device](docs/devices.md): a least-privilege key, the settings and the first calls for UniFi
-  Protect, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server and Frigate
+  Network, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server and Frigate
 - [MCP server, Claude Code plugin and Claude Desktop extension](mcp/README.md): labgate's
   tools in Claude Desktop, Claude Code and other MCP clients, with reads and writes as separate tools
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't

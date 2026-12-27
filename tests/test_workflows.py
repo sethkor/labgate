@@ -51,6 +51,17 @@ class Workflows(unittest.TestCase):
         self.assertEqual(gate["steps"][0]["env"], {"RESULT": "${{ needs.tests-part.result }}"})
         self.assertIn("[[ $RESULT == success ]]", gate["steps"][0]["run"])
 
+    def test_the_debian_images_are_pinned_by_digest(self):
+        # A tag can be moved to another image; a digest can't. Dependabot doesn't update a workflow's container:, so
+        # these are changed by hand, in every job that has one
+        with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
+            jobs = yaml.safe_load(fh)["jobs"]
+        images = {name: job["container"] for name, job in jobs.items() if "container" in job}
+        self.assertEqual(set(images), {"tests-part", "install"})
+        self.assertEqual(len(set(images.values())), 1, "the jobs use different images")
+        self.assertRegex(images["install"], r"^\$\{\{ matrix\.debian == '12' && 'debian:12@sha256:[0-9a-f]{64}' "
+                                            r"\|\| 'debian:13@sha256:[0-9a-f]{64}' \}\}$")
+
     def test_a_release_needs_mains_ci_run(self):
         with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "release.yml"), encoding="utf-8") as fh:
             jobs = yaml.safe_load(fh)["jobs"]

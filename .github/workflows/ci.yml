@@ -109,7 +109,13 @@ jobs:
         debian: ["12", "13"]
         # Four: with the other jobs and workflows, more would pass the 20 jobs a free plan runs at once
         part: ["1/4", "2/4", "3/4", "4/4"]
-    container: debian:${{ matrix.debian }}
+    # Debian's images pinned by digest (the multi-arch index's), the tag beside it; the install job has the same two.
+    # Dependabot doesn't update a workflow's container:, so change them by hand, in both jobs, to the digests that
+    # `docker buildx imagetools inspect debian:12` (and debian:13) prints. test_workflows.py checks the jobs agree
+    container: >-
+      ${{ matrix.debian == '12'
+      && 'debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6'
+      || 'debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c' }}
     defaults:
       run:
         shell: bash -e {0}   # no pipefail: grep -q may close a pipe early
@@ -156,7 +162,10 @@ jobs:
       matrix:
         debian: ["12", "13"]
         host: [dedicated, shared]
-    container: debian:${{ matrix.debian }}
+    container: >-
+      ${{ matrix.debian == '12'
+      && 'debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6'
+      || 'debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c' }}
     defaults:
       run:
         shell: bash -e {0}   # no pipefail: grep -q may close a pipe early

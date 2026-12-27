@@ -11,8 +11,8 @@ Thanks for your interest. labgate starts with a narrow front door, and this page
 
 ## Pull requests
 
-For now, **pull requests are limited to collaborators**. Outside pull requests will open up later, after the first
-integration's release; until then, an integration request or a discussion is the way to propose a change.
+For now, **pull requests are limited to collaborators**. Outside pull requests will open up later, once the review
+setup described below is settled; until then, an integration request or a discussion is the way to propose a change.
 
 Why: changes here are reviewed with the help of an AI agent, and an outside diff is untrusted input to that
 reviewer (prompt injection) until its review setup is settled. labgate holds device keys, so the review has to be

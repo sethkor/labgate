@@ -535,6 +535,11 @@ def parse_call(words, s):
         refused(f"--max-items must be 1 to {MAX_ITEMS}")
     if (service, op) == ("s3", "ls") and "--max-items" in ctl:
         usage("s3 ls takes no --max-items (--page-size, or a narrower prefix)")
+    if (service, op) == ("s3", "ls"):   # refused, not dropped: an answer is never less filtered than was asked for
+        if "--query" in ctl:
+            usage("s3 ls takes no --query: it answers in text (s3api list-buckets and list-objects-v2 take one)")
+        if ctl.get("--output", "text") != "text":
+            usage("s3 ls answers in text only (s3api list-buckets and list-objects-v2 answer in JSON)")
     return account, service, op, own, ctl
 
 
@@ -747,8 +752,10 @@ def call(verb, logged, profile, argv, text=False, retry_items=False, detail=""):
         policy.audit("call", target=NAME, method=verb, path=logged + detail, status=f"cut:{over}")
         limit = (f"its output passed {out_max // (1024 * 1024)} MiB" if over == "output" else
                  f"it ran past {timeout} s")
+        narrow = ("give a narrower prefix" if logged.endswith("/s3/ls") else   # which takes neither option
+                  "narrow it with --query, --max-items or a prefix")
         policy.refuse("aws-limit", f"{gateway.PROG}: aws: {logged}: {limit}, so it was cut (killed; the call went "
-                                   "to AWS): narrow it with --query, --max-items or a prefix", NAME)
+                                   f"to AWS): {narrow}", NAME)
     policy.audit("call", target=NAME, method=verb, path=logged + detail, status=f"{rc}:{len(out)}")
     if rc != 0:
         return 502, {"error": clean_text(err).strip()[-ERR_MAX:] or f"the AWS CLI exited {rc}", "exit": rc}
@@ -1004,7 +1011,8 @@ AWS_HELP = {
         {"name": "read", "argv": [], "effect": "read", "output": "json", "jq": True,
          "timeout_s": 2 * TIMEOUT + BUSY_WAIT,   # a slot, then the CLI twice at most (the --max-items retry)
          "description": "an AWS CLI read in one account: describe-*, get-*, list-* of the listed services "
-                        "(aws accounts lists them), cloudtrail lookup-events, s3 ls; journal only",
+                        "(aws accounts lists them), cloudtrail lookup-events, s3 ls (text only: it takes no query, "
+                        "max_items or output json); journal only",
          "params": [dict(_ACCOUNT),
                     {"name": "service", "type": "string", "position": 1, "required": True,
                      "enum": sorted(SERVICES), "description": "the CLI's service name"},
@@ -1014,8 +1022,9 @@ AWS_HELP = {
                      "encoding": "json-word",
                      "description": "the operation's options as one object, e.g. {\"role-name\": \"x\"}"},
                     {"name": "query", "type": "string", "flag": "--query", "description": "a JMESPath filter"},
+                    # no "default": a client leaves out a value that is one, and s3 ls must see json to refuse it
                     {"name": "output", "type": "string", "flag": "--output", "enum": list(OUTPUTS),
-                     "default": "json"},
+                     "description": "json unless given (s3 ls: always text)"},
                     {"name": "region", "type": "string", "flag": "--region", "pattern": REGION.pattern,
                      "description": "one of the gateway's regions (aws accounts lists them); the first by default"},
                     {"name": "max_items", "type": "integer", "flag": "--max-items", "minimum": 1,

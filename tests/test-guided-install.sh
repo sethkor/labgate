@@ -91,18 +91,20 @@ rw() {  # the container's paths the installer uses, in the fake root
 }
 case $1 in
   status) exit 2 ;;
-  create|start) exit 0 ;;
+  create|start) [[ ${STUB_FAIL:-} != "$1" ]] || { echo "$1 failed (stub)" >&2; exit 1; }; exit 0 ;;
   push) mkdir -p "$(dirname "$R$4")"; cp "$3" "$R$4"; exit 0 ;;
   exec) shift 3 ;;   # exec <vmid> --
   *) exit 0 ;;
 esac
 case $1 in
   getent) exit 0 ;;
-  hostname) echo "192.0.2.50 "; exit 0 ;;
+  hostname) [[ ${STUB_FAIL:-} != hostname ]] || exit 1; echo "192.0.2.50 "; exit 0 ;;
   ssh-keygen) echo "256 SHA256:stubhostkey root@labgate (ED25519)"; exit 0 ;;
   rm) exit 0 ;;   # kept, to be checked
   sh) exec sh -c "${3//\/root\//$R/root/}" ;;
   */install.sh)   # install.sh, faked: the code, the config and the webhook into place
+    [[ ${STUB_FAIL:-} != install ]] || { echo "install failed (stub)" >&2; exit 1; }
+    [[ ${STUB_FAIL:-} != TERM && ${STUB_FAIL:-} != HUP ]] || { kill -s "$STUB_FAIL" "$PPID"; exit 0; }   # create-lxc.sh
     shift; src=$R/root/labgate-src; d=$R/etc/labgate
     mkdir -p "$d/lib"; rm -rf "$d/lib/labgate"; cp -R "$src/lib/labgate" "$d/lib/"; install -m 0755 "$src/labgate-api" "$d/"
     [[ -e $d/labgate.yaml ]] || install -m 0644 "$src/packaging/config/labgate.yaml.example" "$d/labgate.yaml"
@@ -285,6 +287,11 @@ refused "--no-admin-key or --admin-key/--admin-address, not both" "an admin addr
   "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 --admin-address 192.0.2.20
 refused "HTTPS only" "http:// for the device" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \
   --no-admin-key --device-type unifi-network --device-address http://192.0.2.1 --device-key-file "$T/devkey"
+for port in 0 65536 99999; do
+  refused "--device-url: the port after the last : must be 1 to 65535" "port $port for the device" "${base[@]}" \
+    --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key --device-type unifi-network \
+    --device-url "https://192.0.2.1:$port" --device-key-file "$T/devkey"
+done
 refused "one of: unifi-network" "an unknown type" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" \
   --no-admin-key --device-type router --device-url https://192.0.2.1 --device-key-file "$T/devkey"
 refused "labgate-api's own words" "a reserved target name" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 \
@@ -317,6 +324,38 @@ STUB_RESOURCES='[{"vmid":105,"type":"qemu","name":"other","node":"pve-b"},{"vmid
   refused "container 789 on node pve-b is already called labgate" \
   "a gateway container left by an earlier run" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10
 refused "no terminal to ask on" "interactive without a terminal" --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" </dev/null
+
+# --- create-lxc.sh on its own, stopped part-way: it says what's left and how to remove it, and removes nothing --------
+printf 'restrict,from="192.0.2.10",command="%s agent" %s x\n' "$w" "$apub" > "$T/lxc-keys"
+lxc() {  # lxc <what the stub fails at>: create-lxc.sh run for container 123, its exit code in rc
+  fresh; rc=0
+  STUB_FAIL=$1 bash "$repo/packaging/proxmox/create-lxc.sh" --keys "$T/lxc-keys" --tarball "$T/labgate-$ver.tar.gz" \
+    > "$T/out" 2>&1 || rc=$?
+}
+left="then remove it (pct stop 123; pct destroy 123)"
+lxc create
+expect "pct create fails: maybe part-made, how to tell and to remove it, not removed" \
+  "[[ $rc != 0 ]] && grep -qF 'container 123 may be part-made (pct config 123 says' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
+lxc start
+expect "pct start fails: a container with no labgate in it, how to remove it, not removed" \
+  "[[ $rc != 0 ]] && grep -qF 'container 123 is made but not finished, with no labgate in it yet' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
+lxc install
+expect "install.sh fails: the keys may already work, how to remove it, not removed" \
+  "[[ $rc != 0 ]] && grep -qF 'may already let in the keys you gave' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
+for sig in TERM HUP; do
+  lxc "$sig"
+  expect "SIG$sig while it installs: still says what's left" \
+    "[[ $rc != 0 ]] && grep -qF 'may already let in the keys you gave' '$T/out' && grep -qF '$left' '$T/out'" "$T/out"
+done
+lxc hostname
+expect "installed, its address unknown: finished all the same" \
+  "[[ $rc == 0 ]] && grep -qF 'is running labgate at <no address yet>' '$T/out' && ! grep -qF '$left' '$T/out'" "$T/out"
+lxc nothing
+expect "nothing fails: exit 0, nothing said to be left" "[[ $rc == 0 ]] && ! grep -qF '$left' '$T/out'" "$T/out"
+fresh; rc=0
+STUB_FAIL=install bash "$inst" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 > "$T/out" 2>&1 || rc=$?
+expect "the guided installer, its container unfinished: how to remove it said once" \
+  "[[ $rc != 0 ]] && grep -q 'creating the container failed' '$T/out' && [[ \$(grep -c 'pct destroy 123' '$T/out') == 1 ]]" "$T/out"
 
 # --- A dry run: what would be done, nothing made ---------------------------------------------------------------------
 fresh

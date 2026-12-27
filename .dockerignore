@@ -1,3 +1,6 @@
 .git
 dist
 **/__pycache__
+# README.md's try steps leave these here: private keys and your console's address, never for an image
+try-*
+try.yaml

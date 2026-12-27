@@ -93,7 +93,17 @@ if (( ! DRY_RUN )) && ! pvesh get /cluster/nextid --vmid "$VMID" >/dev/null; the
   die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say, above): pick another --vmid"
 fi
 
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+# Whatever stops this script from pct create on (a failed step, Ctrl-C, a kill): say what's left and how to remove it.
+# After a dropped SSH session you see it only if this ran in tmux or screen. Never removed here: it may be what shows
+# why it failed. By STATE alone, not the exit code: a signal can leave $? at 0 here.
+STATE=""   # what the container is, from pct create until it's finished
+finish() {
+  rm -rf "$work"
+  if [[ -n $STATE ]]; then
+    say "container $VMID $STATE. Look at it if you like (pct enter $VMID), then remove it (pct stop $VMID; pct destroy $VMID) before you run this again" >&2
+  fi
+}
+work=$(mktemp -d); trap finish EXIT
 
 # 1. The release tarball, checked
 if [[ -z $TARBALL ]]; then
@@ -135,10 +145,13 @@ say "template $template"
 net="name=eth0,bridge=$BRIDGE,ip=$IP,firewall=1"
 [[ -n $GW ]] && net+=",gw=$GW"
 [[ -n $VLAN ]] && net+=",tag=$VLAN"
+# Which one it is matters here: another run may have taken the ID in the meantime
+(( DRY_RUN )) || STATE="may be part-made (pct config $VMID says whether it's there, and that it's this one: hostname $HOSTNAME_, tag labgate)"
 run pct create "$VMID" "$TEMPLATE_STORAGE:vztmpl/$template" \
   --hostname "$HOSTNAME_" --ostype debian --unprivileged 1 --features nesting=1 \
   --cores 1 --memory 256 --swap 256 --rootfs "$STORAGE:$DISK_GB" --net0 "$net" \
   --onboot 1 --tags labgate --description "labgate API gateway (${VERSION:-$(basename "$TARBALL")}), created by create-lxc.sh"
+(( DRY_RUN )) || STATE="is made but not finished, with no labgate in it yet"
 run pct start "$VMID"
 
 # 4. Wait for its network (DNS to the Debian mirror), then install from the tarball
@@ -147,7 +160,7 @@ if (( ! DRY_RUN )); then
     pct exec "$VMID" -- getent hosts deb.debian.org >/dev/null 2>&1 && break
     sleep 2
   done
-  (( i < START_TIMEOUT )) || die "CT $VMID has no network after ${START_TIMEOUT}s: check --bridge/--vlan/--ip; it's left there for you to look at"
+  (( i < START_TIMEOUT )) || die "CT $VMID has no network after ${START_TIMEOUT}s: check --bridge/--vlan/--ip"
 fi
 run pct push "$VMID" "$TARBALL" /root/labgate.tar.gz --perms 0600
 run pct push "$VMID" "$KEYS" /root/labgate-keys --perms 0600
@@ -157,11 +170,13 @@ if [[ -n $CONFIG ]]; then
   args+=(--config /root/labgate-labgate.yaml)
 fi
 run pct exec "$VMID" -- sh -c 'rm -rf /root/labgate-src && mkdir /root/labgate-src && tar -xzf /root/labgate.tar.gz -C /root/labgate-src --strip-components=1'
+(( DRY_RUN )) || STATE="is made but not finished: it may already let in the keys you gave, and the files copied into its /root may still be there"
 run pct exec "$VMID" -- /root/labgate-src/install.sh "${args[@]}"
 run pct exec "$VMID" -- rm -rf /root/labgate.tar.gz /root/labgate-keys /root/labgate-labgate.yaml /root/labgate-src
+STATE=""
 
 if (( ! DRY_RUN )); then
-  addr=$(pct exec "$VMID" -- hostname -I | awk '{print $1}')
+  addr=$(pct exec "$VMID" -- hostname -I | awk '{print $1}') || addr=""   # it's finished all the same
   say "CT $VMID ($HOSTNAME_) is running labgate at ${addr:-<no address yet>}"
 fi
 say "next: run labgate-api init in the container (pct enter $VMID) to set your devices, then from your admin machine: ssh -t labgate@<address> setkey UNIFI_NETWORK_API_KEY"

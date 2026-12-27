@@ -448,4 +448,37 @@ if python3 -c 'import yaml' 2>/dev/null; then
   verdict "upgrade_config: 0.8.0 again: changes nothing" same
 elif [[ -n ${CI:-} ]]; then echo "FAIL: no python3-yaml under CI"; fails=$((fails + 1)); fi
 
+# --- The two services' sandbox: the same in both, nothing dropped. A check of the text only: no systemd here to run them
+units_sandboxed() {
+  local u d
+  for u in systemd/labgate-slack.service aws/labgate-actions.service; do
+    for d in NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes ReadWritePaths=/var/lib/labgate PrivateTmp=yes \
+             PrivateDevices=yes ProtectKernelTunables=yes ProtectKernelModules=yes ProtectKernelLogs=yes \
+             "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"; do
+      [[ $(sed -n '/^\[Service\]/,$p' "$here/../packaging/$u" | grep -cxF -- "$d") == 1 ]] ||
+        { echo "packaging/$u: not one line $d" > "$t/out"; return 1; }
+    done
+  done
+}
+verdict "labgate-slack.service and labgate-actions.service: every sandbox setting, once" units_sandboxed
+
+# --- .dockerignore: what README.md's try steps write in the checkout never goes into the image
+try_files_ignored() {
+  local f p hit files
+  files=$(sed -n '/^## Try it in 10 minutes/,/^## Related/p' "$here/../README.md" |
+          grep -oE '(\./|> |-i )try[-.][a-z]+' | sed 's/^.*try/try/' | sort -u)
+  for f in try-agent try-admin try-keys try.yaml; do
+    grep -qx -- "$f" <<<"$files" || { echo "README.md's try steps no longer write $f: $files" > "$t/out"; return 1; }
+  done
+  for f in $files try-agent.pub try-admin.pub; do
+    hit=0
+    while IFS= read -r p; do
+      # shellcheck disable=SC2053  # each line of .dockerignore is a pattern
+      if [[ -n $p && $p != '#'* && $f == $p ]]; then hit=1; fi
+    done < "$here/../.dockerignore"
+    (( hit )) || { echo ".dockerignore lets $f into the image" > "$t/out"; return 1; }
+  done
+}
+verdict ".dockerignore keeps the try steps' files out of the image" try_files_ignored
+
 (( fails == 0 )) || { echo "$fails failure(s)"; exit 1; }

@@ -275,6 +275,8 @@ check_gateway_name() { [[ $1 =~ ^[a-z][a-z0-9]{1,15}$ ]] || { ERR="2 to 16 lower
 URL_RE='^https://([A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$'
 check_url() {
   [[ $1 =~ $URL_RE ]] || { ERR="https:// then the device's name or address, and :port if it needs one; nothing after (like https://192.0.2.1 or https://pve.example.com:8006)"; return 1; }
+  local port=${BASH_REMATCH[5]#:}
+  [[ -z $port ]] || (( 10#$port >= 1 && 10#$port <= 65535 )) || { ERR="the port after the last : must be 1 to 65535"; return 1; }
   VAL=$1
 }
 check_host() {
@@ -734,7 +736,7 @@ EOF
   fi
 fi
 bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" ||
-  die "creating the container failed (above). If container $VMID was made, it may already let the keys above in: look at it, then remove it (pct stop $VMID; pct destroy $VMID) before you run this again"
+  die "creating the container failed (above). If the lines above say container $VMID was left, do what they say before you run this again"
 say "(create-lxc.sh's \"next:\" line above is for a manual install: this installer does those steps itself)"
 LEFT="container $VMID is made but not finished, and it already lets the keys above in: remove it (pct stop $VMID; pct destroy $VMID) before you run this again, or finish it by hand (README.md, Install)"
 

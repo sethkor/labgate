@@ -37,7 +37,8 @@ When they do open:
 - **Running the tests yourself:** `tests/run.sh` needs Debian's `python3-yaml` and, for the fuzz tests of the config
   loader and the `writes:` rules (`tests/test_fuzz.py`), `python3-hypothesis`: a test-only dependency, never needed
   by the gateway. Without Hypothesis that file is skipped, outside CI only (in CI a missing import fails the job).
-  `LABGATE_FUZZ_EXAMPLES` (default 150 per test) runs more examples for a longer local run.
+  `LABGATE_FUZZ_EXAMPLES` (default 150 per test) runs more examples for a longer local run. CI runs the files in four
+  parts side by side (`tests/run.sh 2/4` is the second); a new test file joins one without being listed anywhere.
 
 ## Changes that affect an upgrade
 
@@ -138,8 +139,10 @@ rest. A tag push on its own releases nothing.
    agent) can reach: a signature is the one thing a consumer checks that a stolen GitHub login alone can't make.
 3. **Actions → Release → Run workflow**, branch `main`, version `vX.Y.Z`. The workflow refuses unless you started it, on
    `main`, and `tools/verify-release-tag.sh` passes (vX.Y.Z, matching `VERSION`, signed by an allowed key, with a
-   summary, on `main`'s first-parent history) with the tag on the commit the run is for. Then it runs the CI checks
-   again on that commit and publishes the tarball (without CI, tests or the dev tooling), the guided installer
+   summary, on `main`'s first-parent history) with the tag on the commit the run is for. The CI checks
+   aren't run a second time: it waits for the run that commit had on `main` after its merge, and refuses unless that
+   run passed (`tools/main-ci-passed.sh`). If a check failed there only because a download did, say, re-run its failed
+   jobs, then run the workflow again. It then publishes the tarball (without CI, tests or the dev tooling), the guided installer
    `labgate-install.sh` with the version and the tarball's sha256 built in (`tools/pin-installer.sh`), the Claude
    Desktop extension `labgate-vX.Y.Z.mcpb` (`tools/build-mcpb.py`, which takes its version from `VERSION`), `SHA256SUMS`
    of all three, and a build provenance attestation of all three, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json`

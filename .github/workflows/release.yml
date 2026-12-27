@@ -5,7 +5,8 @@
 #
 # The tag must be vX.Y.Z, match VERSION, be signed by a key in .github/allowed_signers, have a summary of changes in its
 # message after the first line and a blank line (the top of the release notes) and point at the commit this run is for
-# (tools/verify-release-tag.sh, then main's head). The checks (ci.yml) run again on that commit; then the
+# (tools/verify-release-tag.sh, then main's head). The checks (ci.yml) aren't run again: the run that
+# commit had when it was pushed to main must have passed (tools/main-ci-passed.sh, which waits for it). Then the
 # tarball (git archive, without CI and tests: the build step's pathspecs), the guided installer labgate-install.sh with
 # the version and the tarball's sha256 built in (tools/pin-installer.sh), the Claude Desktop extension
 # labgate-vX.Y.Z.mcpb (tools/build-mcpb.py), SHA256SUMS of all three and a build provenance attestation of all three, in
@@ -85,8 +86,20 @@ jobs:
 
   checks:
     needs: version
-    # $/: the self-repository form, which can't load a file changed at runtime (zizmor self-repository)
-    uses: $/.github/workflows/ci.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 45   # over the script's own limits, so the script gets to say why
+    permissions:
+      contents: read
+      actions: read   # to read main's CI run
+    steps:
+      # This run's checkout is main's, so the script is main's too
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: CI passed on main for this commit (waits for it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/main-ci-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
 
   build:
     needs: [version, checks]

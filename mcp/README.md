@@ -56,7 +56,9 @@ flowchart LR
 
 Python 3.11 or later, standard library only. macOS's own `/usr/bin/python3` can be
 older (3.9), so install a newer one there, from Homebrew for example. Protocol: MCP `2026-07-28` (per-request
-`_meta`, `server/discover`), and `initialize` for clients on `2025-11-25`, `2025-06-18` or `2025-03-26`.
+`_meta`, `server/discover`), and `initialize` for clients on `2025-11-25`, `2025-06-18` or `2025-03-26`. A
+client on `2025-03-26` may send several messages as one array (a batch, which only that version has), and gets their
+answers as one array, once they're all there.
 
 ## Install
 
@@ -85,8 +87,8 @@ older (3.9), so install a newer one there, from Homebrew for example. Protocol: 
 Options: `--host` (required: the alias or `user@host`; [several gateways](#several-gateways) too, each with
 `=read-only` after it or not), `--ssh` (path to ssh, default `ssh` on `PATH`),
 `--timeout` (seconds per call, default 60; a verb with a `timeout_s` of its own, such as a backup, gets at
-least that plus 30, and a file an hour), `--max-output` (bytes kept from one call, default 1,000,000; the gateway's own `max`
-cuts at 20,000 characters), `--download-dir` (where files are saved), `--read-only` (offer no write tools of any gateway, [below](#read-only)).
+least that plus 30, and a file an hour), `--max-output` (bytes kept from one call, default 1,000,000: the rest is thrown away as it
+comes, never held in memory; the gateway's own `max` cuts at 20,000 characters), `--download-dir` (where files are saved), `--read-only` (offer no write tools of any gateway, [below](#read-only)).
 Logs go to stderr.
 
 ## Claude Code
@@ -348,6 +350,13 @@ With [several gateways](#several-gateways), all of this is for each one separate
   the network can set. The adapter returns output as plain text content and never acts on it; the server's
   instructions tell the model the same. The defence against prompt injection is the gateway's allowlist and its
   write announcements, and your permission prompts on `_write` tools.
+- **What a gateway says about itself is shown, tidied.** Titles, descriptions and rules from its `help --json` go into
+  the tool definitions your agent reads. Control characters and invisible ones are taken out, and very long texts and
+  lists are cut, which is said there ("and 12 more"). A pattern or list of values that can't be shown whole is left out
+  of the definition. Only what's shown is cut: calls are still checked against all of it. A help document with a
+  mistake in it is refused as a whole: only that gateway's tools are missing or, after a refresh, stay as they were.
+- **A gateway's patterns run on your machine**, to check a call before it's sent. A badly written one can take so long
+  that the adapter stops answering, for every gateway it has.
 - **A gateway chooses its own name**, so with several gateways one could answer with another's. Once both have
   answered, both are refused. While the real one hasn't answered since the adapter started, the other can't be told
   apart from it: don't put a gateway you don't trust in the same adapter as one you do.

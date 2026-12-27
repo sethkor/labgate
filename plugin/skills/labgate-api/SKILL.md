@@ -52,6 +52,7 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
 ## Rules
 
 - **Always narrow output with `jq`** (e.g. `.[]|{name,state}`); output over 20,000 characters is cut (`max`).
+  Write the filter on one line: one with a line break or a tab in it is refused before sending.
 - **Read before you write:** GET the current state first, and change one thing at a time, checking it after.
 - **Every `_write` call and every change needs the user's OK first**, unless they asked for exactly that change.
   Reads need none.

@@ -227,6 +227,7 @@ class Runner:
         self.lock = threading.Lock()
         self.running: set[subprocess.Popen] = set()
         self.stopped = ""  # why, once something has stopped them all
+        self.spent = 0.0  # USD, by every session that said so, the ones a refusal then left out too
 
     @staticmethod
     def kill(proc: subprocess.Popen) -> None:
@@ -266,12 +267,14 @@ class Runner:
                 with self.lock:
                     self.running.discard(proc)
                     self.kill(proc)
+                    self.spent += out.cost or 0
                 proc.wait()
                 proc.stdout.close()
             if self.stopped:  # by this session or another: the first reason is the one to tell
                 raise Refused(self.stopped)
             if late.is_set():
-                out.errors.append(f"stopped after {self.timeout} seconds")
+                if not out.answer:  # with one, the session had finished and was only slow to end
+                    out.errors.append(f"stopped after {self.timeout} seconds")
             elif code:
                 err.seek(0)
                 out.errors.append(f"claude exited {code}: {err.read()[-600:].decode('utf-8', 'replace').strip()}")
@@ -386,6 +389,7 @@ def run(a: argparse.Namespace) -> int:
             except BaseException:
                 runner.stop("stopped")
                 pool.shutdown(cancel_futures=True)
+                print(f"Cost until it stopped: at least USD {runner.spent:.2f}", flush=True)
                 raise
         bad = [str(n) for n, out in enumerate(done, 1) if out.errors]
         costs = [out.cost for out in done if out.cost is not None]

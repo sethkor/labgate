@@ -59,7 +59,7 @@ if mode == "unreadable":
     print("{not json", flush=True)
 elif mode != "no-start":
     say(start)
-if "cameras" not in prompt and mode != "slow":
+if "cameras" not in prompt and mode not in ("slow", "lingers"):
     mode = ""
 say({"type": "assistant", "message": {"content": [
     {"type": "tool_use", "id": "t1", "name": "Bash" if mode == "stray" else tools[0], "input": {"path": "/x"}}]}})
@@ -76,6 +76,9 @@ if mode == "slow":
 answer = "" if mode == "empty" else f"Answer to: {prompt} \x1b[2J {os.environ['ANTHROPIC_API_KEY']}"
 say({"type": "result", "subtype": "success", "is_error": False, "result": answer, "total_cost_usd": 0.25,
      "permission_denials": [{"tool_name": "Read"}] if mode == "denied" else []})
+if mode == "lingers":
+    sys.stdout.flush()
+    time.sleep(60)
 '''
 
 
@@ -173,6 +176,7 @@ class Run(unittest.TestCase):
         self.assertIn("refused: ", out)
         self.assertIn(why, out)
         self.assertNotIn("Total cost", out)
+        return out
 
     def test_asks_each_prompt_in_a_session_of_its_own(self):
         code, out, _ = self.run_script("", "--skip", "Frigate")
@@ -239,7 +243,7 @@ class Run(unittest.TestCase):
             "stray": "called Bash",
         }.items():
             with self.subTest(mode):
-                self.refused(why, mode)
+                self.assertIn("Cost until it stopped: at least USD ", self.refused(why, mode))
 
     def test_a_prompt_that_goes_wrong_fails_the_run(self):
         at = next(n for n, p in enumerate(script.look_only(README), 1) if "cameras" in p.text)
@@ -263,6 +267,10 @@ class Run(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("stopped after 10 seconds", out)
         self.assertIn("without 1 that reported none", out)
+        # One that has answered, and is only slow to end, isn't a failure
+        code, out, _ = self.run_script("lingers", "--timeout", "10", *skip)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Answer to: ", out)
         # One that never says what it has is refused, like any other missing start line, and the time limit is named
         self.refused("without a start line, within 2 seconds (--timeout)", "never-starts", "--timeout", "2", *skip)
 

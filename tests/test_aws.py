@@ -661,8 +661,8 @@ class AwsPlugin(unittest.TestCase):
             with open(ext, "w") as f:
                 f.write(lines)
             subprocess.run(["openssl", "x509", "-req", "-in", csr, "-CA", os.path.join(ca, "ca.crt"), "-CAkey",
-                            os.path.join(ca, "ca.key"), "-set_serial", "2", "-days", "1", "-extfile", ext, "-out", cert],
-                           capture_output=True, check=True)
+                            os.path.join(ca, "ca.key"), "-set_serial", "2", "-days", "1", "-extfile", ext, "-out",
+                            cert], capture_output=True, check=True)
             with open(cert) as crt:
                 p = subprocess.run([ssh, "gw", "install"], stdin=crt, capture_output=True, text=True, check=False)
             self.assertEqual(p.returncode, code, (lines, p.stderr))

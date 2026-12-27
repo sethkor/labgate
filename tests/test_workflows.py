@@ -33,6 +33,32 @@ class Workflows(unittest.TestCase):
                         if "name" in step:
                             self.assertIsInstance(step["name"], str, f"{job} step {i}'s name")
 
+    def test_every_part_of_the_tests_runs_and_is_required(self):
+        # ci.yml's parts must be 1/N to N/N, or some test files run nowhere; and the required checks, tests (12) and
+        # tests (13), must run whatever happened and fail unless every part passed
+        with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
+            jobs = yaml.safe_load(fh)["jobs"]
+        matrix = jobs["tests-part"]["strategy"]["matrix"]
+        n = len(matrix["part"])
+        self.assertEqual(matrix, {"debian": ["12", "13"], "part": [f"{i}/{n}" for i in range(1, n + 1)]})
+        step = jobs["tests-part"]["steps"][-1]
+        self.assertEqual((step["env"], step["run"]), ({"PART": "${{ matrix.part }}"}, 'bash tests/run.sh "$PART"'))
+        for spec in (jobs["tests-part"], *jobs["tests-part"]["steps"]):
+            self.assertNotIn("continue-on-error", spec, "a failed part would count as passed")
+        gate = jobs["tests"]
+        self.assertEqual(gate["strategy"]["matrix"], {"debian": ["12", "13"]})
+        self.assertEqual((gate["needs"], gate["if"]), ("tests-part", "${{ always() }}"))
+        self.assertEqual(gate["steps"][0]["env"], {"RESULT": "${{ needs.tests-part.result }}"})
+        self.assertIn("[[ $RESULT == success ]]", gate["steps"][0]["run"])
+
+    def test_a_release_needs_mains_ci_run(self):
+        with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "release.yml"), encoding="utf-8") as fh:
+            jobs = yaml.safe_load(fh)["jobs"]
+        self.assertIn('bash tools/main-ci-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"',
+                      [s.get("run") for s in jobs["checks"]["steps"]])
+        self.assertIn("checks", jobs["build"]["needs"])
+        self.assertIn("build", jobs["publish"]["needs"])
+
     def test_nothing_is_export_ignore(self):
         # GitHub's tarball of the repository honours export-ignore, and OpenSSF Scorecard reads the repository
         # through it: an ignored .github hides every workflow from it. release.yml leaves files out itself

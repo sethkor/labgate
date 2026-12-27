@@ -18,6 +18,16 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.14.0 to 0.14.1
+
+There's nothing to change in `labgate.yaml`, and the gateway works as before. Only the Claude Code plugin's advice, its
+icon and the guides are different, so update the plugin if you use it; the gateway can wait for a later release.
+
+- **Safer live video from UniFi Protect:** the plugin tells your agent to check that a stream's address looks right before
+  using it in a command, and to warn you that other users of a shared computer can read it while `ffplay` plays.
+
+**Going back to 0.14.0:** nothing to take out.
+
 ## From 0.13.0 to 0.14.0
 
 Run the new release's `install.sh`. There's nothing to change in `labgate.yaml`, and your agent can do nothing it couldn't

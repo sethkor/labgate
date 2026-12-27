@@ -70,6 +70,17 @@ restrict,pty,from="192.0.2.20",command="/usr/local/bin/labgate-ssh admin" ssh-ed
 restrict,from="192.0.2.30",command="/usr/local/bin/labgate-ssh aws-renew" ssh-ed25519 AAAA... renew
 ```
 
+Three more settings, under `plugins.aws` too, that you can leave out:
+
+| Setting | Default | What |
+|---|---|---|
+| `session_name` | `labgate` | The name AWS's own log (CloudTrail) shows for this gateway's reads in each account. Give each gateway its own if you have several. 2 to 64 letters, digits and `+=,.@_-` |
+| `cli` | `/usr/local/bin/aws` | Where the AWS CLI is, if you installed your own copy somewhere else |
+| `signing_helper` | `/usr/local/bin/aws_signing_helper` | The same for `aws_signing_helper` |
+
+The gateway runs the programs `cli` and `signing_helper` name with its AWS access, so point them only at files that
+only root can change.
+
 ## 2. Make a CA
 
 On the machine that will renew the certificate (not the gateway, not the agent machine): Linux with OpenSSL 3, such
@@ -310,6 +321,9 @@ what it asked for; an answer longer than 20,000 characters is cut unless you add
 and exits 3 (2 for a mistake in the words). Nothing is sent to AWS for a refused call, except one that ran past the
 output or time limit: that call did reach AWS, and was cut (its journal line, with its options, says
 `status=cut:output` or `status=cut:time`).
+
+`s3 ls` answers in plain text, so it takes no `--query`, `--output json` or `--max-items`: the call is refused rather
+than sent without them. For JSON, use `s3api list-buckets` or `s3api list-objects-v2`.
 
 ### Long lists
 

@@ -91,7 +91,7 @@ rw() {  # the container's paths the installer uses, in the fake root
 }
 case $1 in
   status) exit 2 ;;
-  create|start) exit 0 ;;
+  create|start) [[ ${STUB_FAIL:-} != "$1" ]] || { echo "$1 failed (stub)" >&2; exit 1; }; exit 0 ;;
   push) mkdir -p "$(dirname "$R$4")"; cp "$3" "$R$4"; exit 0 ;;
   exec) shift 3 ;;   # exec <vmid> --
   *) exit 0 ;;
@@ -103,6 +103,7 @@ case $1 in
   rm) exit 0 ;;   # kept, to be checked
   sh) exec sh -c "${3//\/root\//$R/root/}" ;;
   */install.sh)   # install.sh, faked: the code, the config and the webhook into place
+    [[ ${STUB_FAIL:-} != install ]] || { echo "install failed (stub)" >&2; exit 1; }
     shift; src=$R/root/labgate-src; d=$R/etc/labgate
     mkdir -p "$d/lib"; rm -rf "$d/lib/labgate"; cp -R "$src/lib/labgate" "$d/lib/"; install -m 0755 "$src/labgate-api" "$d/"
     [[ -e $d/labgate.yaml ]] || install -m 0644 "$src/packaging/config/labgate.yaml.example" "$d/labgate.yaml"
@@ -322,6 +323,25 @@ STUB_RESOURCES='[{"vmid":105,"type":"qemu","name":"other","node":"pve-b"},{"vmid
   refused "container 789 on node pve-b is already called labgate" \
   "a gateway container left by an earlier run" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10
 refused "no terminal to ask on" "interactive without a terminal" --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" </dev/null
+
+# --- create-lxc.sh on its own, stopped part-way: it says what's left and how to remove it, and removes nothing --------
+printf 'restrict,from="192.0.2.10",command="%s agent" %s x\n' "$w" "$apub" > "$T/lxc-keys"
+lxc() {  # lxc <what the stub fails at>: create-lxc.sh run for container 123, its exit code in rc
+  fresh; rc=0
+  STUB_FAIL=$1 bash "$repo/packaging/proxmox/create-lxc.sh" --keys "$T/lxc-keys" --tarball "$T/labgate-$ver.tar.gz" \
+    > "$T/out" 2>&1 || rc=$?
+}
+left="then remove it (pct stop 123; pct destroy 123)"
+lxc create
+expect "pct create fails: nothing said to be left" "[[ $rc != 0 ]] && ! grep -q 'container 123 is' '$T/out'" "$T/out"
+lxc start
+expect "pct start fails: a container with no labgate in it, how to remove it, not removed" \
+  "[[ $rc != 0 ]] && grep -qF 'container 123 is made but not finished, with no labgate in it yet' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
+lxc install
+expect "install.sh fails: the keys may already work, how to remove it, not removed" \
+  "[[ $rc != 0 ]] && grep -qF 'may already let the keys in $T/lxc-keys in' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
+lxc nothing
+expect "nothing fails: exit 0, nothing said to be left" "[[ $rc == 0 ]] && ! grep -q 'container 123 is' '$T/out'" "$T/out"
 
 # --- A dry run: what would be done, nothing made ---------------------------------------------------------------------
 fresh

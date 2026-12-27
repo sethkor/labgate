@@ -138,6 +138,32 @@ refused "needs a quoted value" "from without a value" "restrict,from,command=\"$
 refused "can't read its options" "a trailing comma" "restrict,from=\"192.0.2.10\",command=\"$w agent\", $pub x"
 refused "no public key"      "options, no key"    "restrict,from=\"192.0.2.10\",command=\"$w agent\""
 
+# packaging/config/authorized_keys.example: as shipped it's refused (its keys are placeholders); with real keys put in,
+# every line passes, and the agent has no terminal and admin has one. cloud-init's lines are the same ones.
+ex=$here/../packaging/config/authorized_keys.example
+refused "no public key" "the example, its keys not filled in" "$(cat "$ex")"
+ssh-keygen -q -t ed25519 -N "" -C test -f "$t/k2" </dev/null
+filled=$(sed -e "s|ssh-ed25519 <the agent's public key>|$pub|" \
+  -e "s|ssh-ed25519 <your admin public key>|$(cut -d' ' -f1,2 "$t/k2.pub")|" "$ex")
+ok "the example, its keys filled in" "$filled"
+if grep -qF ": 2 key(s) checked" "$t/out"; then
+  echo "ok: the example has two keys"
+else
+  echo "FAIL: the example has two keys"; cat "$t/out"; fails=$((fails + 1))
+fi
+got=$(grep -v '^#' "$ex" | sed -E 's/^([a-z,]*),from="[0-9.]+",command="([^"]*)" .*/\1 \2/')
+want=$(printf 'restrict %s agent\nrestrict,pty %s admin' "$w" "$w")
+if [[ $got == "$want" ]]; then
+  echo "ok: the example's options and roles: agent without a terminal, admin with one"
+else
+  echo "FAIL: the example's options and roles"; echo "$got"; fails=$((fails + 1))
+fi
+if [[ $(grep '^restrict' "$ex") == "$(sed -n 's/^ *\(restrict,.*\)/\1/p' "$here/../packaging/cloud-init/user-data.yaml")" ]]; then
+  echo "ok: cloud-init's key lines are the example's"
+else
+  echo "FAIL: cloud-init's key lines aren't the example's"; fails=$((fails + 1))
+fi
+
 # --check-keys runs the same checks (create-lxc.sh, before it makes a container)
 printf 'restrict,from="0.0.0.0/0",command="%s agent" %s x\n' "$w" "$pub" > "$t/keys"
 if bash "$here/../install.sh" --check-keys --keys "$t/keys" >"$t/out" 2>&1; then

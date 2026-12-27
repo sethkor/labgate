@@ -535,6 +535,11 @@ def parse_call(words, s):
         refused(f"--max-items must be 1 to {MAX_ITEMS}")
     if (service, op) == ("s3", "ls") and "--max-items" in ctl:
         usage("s3 ls takes no --max-items (--page-size, or a narrower prefix)")
+    if (service, op) == ("s3", "ls"):   # refused, not dropped: an answer is never less filtered than was asked for
+        if "--query" in ctl:
+            usage("s3 ls takes no --query: it answers in text (s3api list-buckets and list-objects-v2 take one)")
+        if ctl.get("--output", "text") != "text":
+            usage("s3 ls answers in text only (s3api list-buckets and list-objects-v2 answer in JSON)")
     return account, service, op, own, ctl
 
 

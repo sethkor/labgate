@@ -12,6 +12,9 @@
 #   docker run --rm -p 127.0.0.1:2222:22 -v "$PWD/try-keys:/run/labgate/authorized_keys:ro" \
 #     -v "$PWD/try.yaml:/run/labgate/labgate.yaml:ro" labgate-try
 #
+# To mount the two files somewhere else in the container, name the places with -e LABGATE_KEYS=<path> and
+# -e LABGATE_CONFIG=<path>.
+#
 # Host keys are made when the container starts, never baked into the image. The keys file is checked by
 # install.sh --keys-only at every start (from= is optional here: the container sees the bridge's address); a
 # mounted labgate.yaml is copied into place as root's (otherwise the example's, notify: none and read-only).

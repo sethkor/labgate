@@ -84,6 +84,15 @@ class GhPlugin(unittest.TestCase):
         self.assertEqual(new if nothing else [s for s in new if s[0] != "GET"], [], words)
         return err, audit
 
+    def test_every_setting_is_in_the_docs(self):
+        with open(PLUGIN, encoding="utf-8") as f:
+            keys = re.findall(r'api\.config_key\("([a-z_]+)"', f.read())
+        self.assertIn("api_url", keys)
+        with open(os.path.join(ROOT, "docs", "github.md"), encoding="utf-8") as f:
+            text = f.read()
+        for k in keys:   # in an example's labgate.yaml
+            self.assertRegex(text, rf"(?m)^ +{k}:", k)
+
     # --- reads and writes that go ------------------------------------------------------------------------------
 
     def test_reads_go_with_the_token(self):

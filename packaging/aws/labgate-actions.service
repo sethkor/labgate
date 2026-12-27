@@ -16,4 +16,11 @@ ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/var/lib/labgate
 PrivateTmp=yes
+# No hardware, kernel settings, modules or kernel log (/dev/null, /dev/urandom and the journal's socket stay)
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+# AF_UNIX: the journal; AF_INET, AF_INET6: HTTPS; AF_NETLINK: how a name lookup learns which of the two are up
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 TimeoutStartSec=300

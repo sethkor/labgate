@@ -39,7 +39,7 @@ class MainCiPassed(unittest.TestCase):
             env = {**os.environ, "PATH": d + os.pathsep + os.environ["PATH"], "STUB": d, "CI_POLL": "0",
                    "CI_START_WAIT": str(start_wait), "CI_WAIT": str(wait)}
             r = subprocess.run(["bash", SCRIPT, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, timeout=60)
+                               text=True, timeout=60, check=False)
             return r.returncode, r.stdout
 
     def test_a_passed_run_is_enough(self):

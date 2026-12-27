@@ -20,6 +20,20 @@ def present(directory):
                   for f in glob.glob(os.path.join(directory, pattern)))
 
 
+PASSES = """import unittest
+
+
+class Z(unittest.TestCase):
+    def test_z(self):
+        pass
+"""
+
+
+def exit_code(directory):
+    return subprocess.run(["bash", os.path.join(directory, "run.sh")], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, check=False).returncode
+
+
 class Parts(unittest.TestCase):
     def assert_split(self, directory, parts):
         got = [f for p in range(1, parts + 1) for f in listed(directory, f"{p}/{parts}")]
@@ -46,23 +60,18 @@ class Parts(unittest.TestCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as d:
                 shutil.copy(os.path.join(HERE, "run.sh"), d)
                 # A passing file after it, so the last one's result isn't the run's
-                for f, text in ((name, body), ("test_z.py", "import unittest\n\n\nclass Z(unittest.TestCase):\n"
-                                                            "    def test_z(self):\n        pass\n")):
+                for f, text in ((name, body), ("test_z.py", PASSES)):
                     with open(os.path.join(d, f), "w", encoding="utf-8") as fh:
                         fh.write(text)
-                r = subprocess.run(["bash", os.path.join(d, "run.sh")], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL)
-                self.assertNotEqual(r.returncode, 0)
+                self.assertNotEqual(exit_code(d), 0)
                 os.remove(os.path.join(d, name))
-                r = subprocess.run(["bash", os.path.join(d, "run.sh")], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL)
-                self.assertEqual(r.returncode, 0, "the passing file alone passes")
+                self.assertEqual(exit_code(d), 0, "the passing file alone passes")
 
     def test_a_bad_part_is_refused(self):
         for bad in ("0/4", "5/4", "1", "1/0", "a/b", "1/4/2", ""):
             with self.subTest(bad):
                 r = subprocess.run(["bash", os.path.join(HERE, "run.sh"), "--list", bad], stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL)
+                                   stderr=subprocess.DEVNULL, check=False)
                 self.assertEqual((r.returncode, r.stdout), (2, b""))
 
 

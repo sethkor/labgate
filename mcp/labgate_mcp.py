@@ -556,7 +556,7 @@ def guards_pass(guards: list[str], path: str) -> bool:
             return False
         if g == "no-webhook-segment" and any(x.casefold() == "webhook" for x in segs):
             return False
-        if g == "no-dotdot-or-double-slash" and ("//" in p or ".." in segs):
+        if g == "no-dotdot-or-double-slash" and ("//" in p or "." in segs or ".." in segs):
             return False
     return True
 

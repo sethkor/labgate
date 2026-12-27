@@ -156,13 +156,16 @@ write, including:
   Backup Server task, its `/log` or its `/status`: a task's id can hold an escaped character (`%5Cx3a` for a `:`), so
   a path that matches a task's exact pattern, with no other encoding in it, is a read (send the
   id's colons as they are: a `%3A` makes it a write);
-- any path with `;`, `\` or `#`, whatever the method;
-- any non-GET path with `..` or `//`;
+- any path with `;`, `\`, `//`, or a `.` or `..` segment, whatever the method;
 - any path with a `webhook` segment, whatever the method;
 - unknown WebSocket message types and unknown methods;
 - [listening](#listen-a-devices-events-for-a-while) to Home Assistant for anything but a short list of event types.
 
-UniFi Access is stricter about paths: one with `%`, `..`, `//`, `;`, `#` or `\` is refused outright, a read's too, for
+A REST path with a `#` (what follows it would never be sent), or over 1000 characters before its query string, is
+refused on every target, for every role and whatever `writes:` says, so the log and Slack show exactly what the device
+gets.
+
+UniFi Access is stricter about paths: one with `%`, `..`, `.`, `//`, `;` or `\` is refused outright, a read's too, for
 every role and whatever `writes:` says. Its API has no such paths.
 
 Frigate's reads are a fixed list, for every role and whatever `writes:` says: a `GET` or `HEAD` of any other path is
@@ -455,11 +458,18 @@ with a worked example, in [extending.md](extending.md).
   line of its own.
 - **Several nodes** (Proxmox VE): each call goes to the first node in `url:` that answers. A `GET` or `HEAD` moves on
   to the next one after 8 seconds without an answer (2 minutes for a file). Any other call moves on only if the
-  connection couldn't be opened, so a change is never sent twice. If one was sent and no answer came, the error says
-  that it may have been made (`WriteUnsure`).
+  connection couldn't be opened, so a change is never sent twice.
+- **A write with no answer** (any target): if it was sent and the device didn't answer in time, or the connection was
+  lost, the call fails with `WriteUnsure`, which says that the change may have been made. A file being sent has its own
+  error, `UploadStopped`.
 - **URLs:** from `labgate.yaml` only, and every device URL must be https. A `*_URL` in the secrets file is ignored,
   and `setkey`/`delkey` refuse the name, so a URL changes only by editing `labgate.yaml`.
-- **Redirects** to another host, port or scheme are followed without the credential headers.
+- **Redirects** aren't followed: every check was made on the path the caller gave, not on one a device answers with.
+  The call fails with `Redirected`, which says where the device pointed, without the query string. The exception is a
+  target that says so, the gh plugin's: GitHub keeps logs and archives on a storage host. There a `GET` may go on to
+  another host, over https only, and none of the gateway's credentials go with it.
+- **A body on stdin** (`@-`) is read only once the call could be allowed: a call that no body could make right is
+  refused first. One over 16 MiB is refused (`bad-body`).
 - **Output:** `--jq` filters on the gateway, so the agent's context stays small: jq runs as the gateway user,
   sandboxed (no modules, files or environment; 10 s, 128 MB, 32 MB of output: see [residual
   risks](threat-model.md#residual-risks)). `--max` caps the size (default 20,000 characters, `0` for none). A
@@ -550,7 +560,8 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
 - A `listen` has a `status=start` line, a read's too, and one when it ends, `method=LISTEN`, with how many events it
   returned, `events=`, and how long it listened, `seconds=`. Its `path=` is the feed, or Home Assistant's message type
   and, for a read, the event type.
-- Values are single tokens: spaces, quotes, `=`, `\` and control characters become `_`, at most 200 characters.
+- Values are single tokens: spaces, quotes, `=`, `\` and control characters become `_`, at most 200 characters
+  (2000 for a path, so it's there whole).
 - **Never logged:** bodies, `--jq` filters, responses, the values in a query string, and key values. Home
   Assistant webhook ids in a path are redacted, because they work as credentials.
 - **A query string is logged as `?…`**, with one exception: when a `writes:` rule allows the call, the log and the Slack

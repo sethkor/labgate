@@ -42,10 +42,12 @@ WS_TYPE = re.compile(r"[a-z_][a-z0-9_/]{0,63}")
 ROLE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 PRESET = re.compile(r"[a-z][a-z0-9_-]{0,31}")   # a preset's name (vm-power)
 PATTERN_MAX = 200
+PATH_MAX = 400   # characters of a rule's path
 FULL_KEYS = {"method", "path", "match", "query", "body", "files", "values", "roles", "note"}
 RAW = "raw"   # files: raw
-# classify's body (labgate.help): a call whose body isn't known yet. Rule.refusal and
-# Writes.refusal then check the method, path and role only; the body and values: are checked when it's sent.
+# The body of a call whose body isn't known yet: classify's (labgate.help), and one still on stdin (cli.refuse_early).
+# Rule.refusal and Writes.refusal then check the method, path and role only; the body and values: are checked when it's
+# sent.
 UNKNOWN_BODY = object()
 # What a match: pattern may not hold: help lists a rule's path as one regex with each {name}'s pattern inside
 # it, so a pattern must mean the same there: no inline flags, anchors (^, $, \A, \Z), backreferences or named groups
@@ -178,7 +180,7 @@ class Rule:
         self.line = line
         if not isinstance(method, str) or method not in METHODS:
             raise RuleError(f"{where}: the method is one of {', '.join(METHODS)}, in capitals", line)
-        if not isinstance(path, str) or not path.startswith("/") or len(path) > 400:
+        if not isinstance(path, str) or not path.startswith("/") or len(path) > PATH_MAX:
             raise RuleError(f"{where}: the path starts with / (relative to the target's API root)", line)
         segs, names = [], []
         for s in path.split("/")[1:]:

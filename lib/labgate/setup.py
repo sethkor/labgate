@@ -591,10 +591,13 @@ class Seen:
 
 
 def _logged_as(path):
-    """Why a logged path isn't the one sent, or None: labgate.common.clean cut it at 200 (then "…"), or
-    policy.path_only replaced its query string ("?…") or a webhook id ("/webhook/…")."""
-    if len(path) > 200:
-        return "a logged field was cut at 200 characters, so it isn't the one sent"
+    """Why no rule can be made of a logged path, or None: labgate.common.clean cut it (then "…"; older versions cut
+    a path at 200 characters), policy.path_only replaced its query string ("?…") or a webhook id ("/webhook/…"), or it's
+    longer than a rule's path may be."""
+    if path.endswith("…") and not path.endswith(("?…", "/webhook/…")) and not ("?" in path and path.endswith("_…")):
+        return "a logged field was cut, so it isn't the one sent"
+    if len(path.partition("?")[0]) > writes.PATH_MAX:
+        return f"it's over {writes.PATH_MAX} characters, too long for a rule"
     if path.endswith("?…"):
         return "it had a query string (not logged): write the rule by hand, naming its parameters in query:"
     if "/webhook/…" in path:

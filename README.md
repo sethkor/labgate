@@ -449,9 +449,22 @@ sha256sum -c --ignore-missing SHA256SUMS
 ```
 
 The check must say `labgate-install.sh: OK`. If it says anything else, the file isn't the release's: delete it and
-don't run it. (To check where the release itself came from too, see [Upgrading and checking a
-release](#upgrading-and-checking-a-release).) The installer has its release's version and checksum built in, so it
-installs exactly that release.
+don't run it. The installer has its release's version and checksum built in, so it installs exactly that release.
+
+That check shows the file arrived whole. It can't show who made it, because the checksums come from the same page. To
+check that this repository's release workflow built it, run this before you run the installer, on any computer with the
+[GitHub CLI](https://cli.github.com) signed in:
+
+```sh
+v=X.Y.Z
+curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/labgate-install.sh
+curl -fLO https://github.com/sethkor/labgate/releases/download/v$v/labgate-v$v.tar.gz.sigstore.json
+gh attestation verify labgate-install.sh --bundle labgate-v$v.tar.gz.sigstore.json -R sethkor/labgate \
+  --signer-workflow sethkor/labgate/.github/workflows/release.yml --source-ref refs/heads/main
+```
+
+If that's another computer, compare the file with the node's: `sha256sum labgate-install.sh` (`shasum -a 256` on a Mac)
+must print the same on both.
 
 **2. Run it and answer its questions:**
 

@@ -357,22 +357,27 @@ class Validation(FakeSSH):
 
     def test_path_guards(self):
         # access.path_guards (every rule): no %, no segment equal to webhook (ignoring case)
-        for path in ("/a%2e%2e/b", "/api/webhook/x", "/api/WebHook/x", "webhook", "/a%20b?x=1"):
+        for path in ("/a%2e%2e/b", "/api/webhook/x", "/api/WebHook/x", "webhook", "/a%20b?x=1",
+                     "/a/../b", "/a/./b", "/a//b", "/a;x/b"):   # these by the read rule's own path
             with self.subTest(path=path):
                 self.refused("gw_pve_call", {"method": "GET", "path": path}, "isn't a read")
-        # a rule's own guards: .. and // only for udm's read-only POST
         report = "/proxy/network/api/s/default/stat/report/"
-        for path in (report + "../x", report + "a//b"):
+        for path in (report + "../x", report + "./x", report + "a//b"):
             with self.subTest(path=path):
                 self.refused("gw_udm_call", {"method": "POST", "path": path}, "isn't a read")
 
     def test_guard_edges_that_are_reads(self):
         s, out = self.server()
-        for path in ("/api/webhooks/x", "/my-webhook", "/a/../b", "/a//b", "/x?q=%41", "version"):
+        for path in ("/api/webhooks/x", "/my-webhook", "/a/..b", "/a/.b/", "/x?q=%41&p=//a/../b", "version"):
             with self.subTest(path=path):
                 self.assertFalse(self.call(s, out, "gw_pve_call", {"method": "GET", "path": path})["isError"])
         r = self.call(s, out, "gw_udm_call", {"method": "POST", "path": "/proxy/network/api/s/default/cmd/x"})
         self.assertIn("gw_classify asks the gateway", self.text(r))
+
+    def test_the_dotdot_guard(self):
+        # a gateway's POST read rule may leave . segments to this guard
+        for path, ok in (("/a/b", True), ("/a/.b/..c", True), ("/a/./b", False), ("/a/..", False), ("/a//b", False)):
+            self.assertEqual(m.guards_pass(["no-dotdot-or-double-slash"], path), ok, path)
 
     def test_checked_path(self):
         self.assertEqual(m.path_only("version?x=/a"), "/version")

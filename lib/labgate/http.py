@@ -1,6 +1,6 @@
-"""labgate.http: TLS contexts (verified, pinned, the emergency override), redirects that keep credentials home,
-rest(), the one REST call every target makes, download(), the same call with its answer passed on as bytes, and
-upload(), the same call with a file from the client as its body.
+"""labgate.http: TLS contexts (verified, pinned, the emergency override), redirects (refused, or to another host
+without the credentials), rest(), the one REST call every target makes, download(), the same call with its answer
+passed on as bytes, and upload(), the same call with a file from the client as its body.
 
 A name's patch point (tests) is this module's attribute, read at each
 call. Every import at the top: install.sh swaps lib/ under running calls.
@@ -97,24 +97,38 @@ def pinned_tls(pin, name=None, port=None):
     return ctx
 
 
-AUTH_HEADERS = ("authorization", "x-api-key")   # every target's credential header (Target.auth), lower case
+class Redirected(Exception):
+    """A device answered with a redirect that isn't followed; the text says where to, without its query string."""
+
+    def __init__(self, code, to):
+        to = common.clean((to or "nowhere").split("?", 1)[0].split("#", 1)[0], 200)
+        super().__init__(f"HTTP {code}: the device answered with a redirect to {to}, which isn't followed. The call "
+                         "was sent. Is url: in labgate.yaml the address the device itself answers at?")
 
 
-class KeepCredentialsHome(urllib.request.HTTPRedirectHandler):
-    """A redirect to another host goes without the credential headers, and none to plain http: urllib would send
-    the Authorization header along (GitHub sends a job's log, an archive or an artifact to a storage host with a
-    signed URL). The same host over https keeps them, as before."""
+class Redirects(urllib.request.HTTPRedirectHandler):
+    """No redirect is followed: every check was made on the path the caller gave, not on the one a device answers with.
+    But for a request whose redirects is True (Target.redirects: GitHub sends a job's log, an archive or an artifact to
+    a storage host with a signed URL): its GET goes on to another host, over https and with no header but Accept, so
+    no credential leaves home, whatever its name."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None:
-            old_u, new_u = urlparse(req.full_url), urlparse(new.full_url)
-            if (new_u.scheme, new_u.hostname, new_u.port) != (old_u.scheme, old_u.hostname, old_u.port):
-                for h in [k for k in new.headers if k.lower() in AUTH_HEADERS]:
-                    del new.headers[h]
-                for h in [k for k in new.unredirected_hdrs if k.lower() in AUTH_HEADERS]:
-                    del new.unredirected_hdrs[h]
-        return new
+        home = getattr(req, "home", None) or origin(req.full_url)
+        if (getattr(req, "redirects", False) and req.get_method() == "GET" and newurl.lower().startswith("https://")
+                and origin(newurl) != home):
+            new = super().redirect_request(req, fp, code, msg, headers, newurl)
+            if new is not None:
+                new.headers = {k: v for k, v in new.headers.items() if k.lower() == "accept"}
+                new.unredirected_hdrs = {}
+                new.redirects, new.home = True, home   # never back to where the credentials belong
+                return new
+        raise Redirected(code, newurl)
+
+
+def origin(url):
+    """(scheme, host, port) of a URL, the port spelled out."""
+    u = urlparse(url)
+    return u.scheme.lower(), u.hostname, u.port or {"https": 443, "http": 80}.get(u.scheme.lower())
 
 
 def warn_insecure(ctx, host):
@@ -159,10 +173,10 @@ class ConnectionHandler(urllib.request.HTTPSHandler):
 
 
 def open_url(req, ctx, timeout):
-    """urlopen with ctx, warning once per run per host when the override is on; a redirect to another host goes
-    without the credentials (KeepCredentialsHome). req's connect_timeout and reached: Connection's."""
+    """urlopen with ctx, warning once per run per host when the override is on; a redirect raises Redirected, or is
+    followed as Redirects says. req's connect_timeout and reached: Connection's; its redirects: Redirects'."""
     warn_insecure(ctx, req.host)
-    opener = urllib.request.build_opener(ConnectionHandler(ctx), KeepCredentialsHome)
+    opener = urllib.request.build_opener(ConnectionHandler(ctx), Redirects)
     return opener.open(req, timeout=timeout)
 
 
@@ -234,13 +248,14 @@ NODE_TIMEOUT = 8   # s, to open a connection when another node can answer; a GET
 TIMEOUT = 30       # s, each wait on the device, unless the call has its own
 
 
-def _send(base, headers, ctx, method, path, body, read, timeout=None):
+def _send(base, headers, ctx, method, path, body, read, timeout=None, redirects=False):
     """One request to base (a URL, or a list of URLs to try in order when one can't be reached: PVE nodes):
     (status, read(response), True), or (status, the error answer's text, False) for one urllib calls an error.
     body: None, a JSON value, or an uploads.Stream (its caller words an error that came once it had begun).
     timeout: for each wait on the device, in place of TIMEOUT (a GET or HEAD: NODE_TIMEOUT when another node can
     answer). Only a GET or HEAD is ever sent to a second node: any other call goes to the next one only if the
-    connection couldn't be opened, so nothing was sent; after that no answer is WriteUnsure."""
+    connection couldn't be opened, so nothing was sent; after that no answer is WriteUnsure.
+    redirects: the target's (Target.redirects): what Redirects follows; any other redirect raises Redirected."""
     write = method.upper() not in ("GET", "HEAD")
     data = None
     stream = body if isinstance(body, uploads.Stream) else None
@@ -255,11 +270,14 @@ def _send(base, headers, ctx, method, path, body, read, timeout=None):
         last = i == len(bases) - 1
         # Target URLs are https:// only (config.URL)
         req = urllib.request.Request(b + path, data=data, headers=headers, method=method.upper())  # noqa: S310
+        req.redirects = redirects
         req.reached, req.connect_timeout = False, None if last else NODE_TIMEOUT
         try:
             with open_url(req, ctx, timeout or (TIMEOUT if last or write else NODE_TIMEOUT)) as r:
                 return r.status, read(r), True
         except urllib.error.HTTPError as e:
+            if 300 <= e.code < 400:   # one urllib can't follow (no Location): no answer to the call either
+                raise Redirected(e.code, e.headers.get("Location")) from None
             try:
                 return e.code, read_capped(e).decode(errors="replace"), False
             except (OSError, http.client.HTTPException) as lost:   # the status came, the rest of the answer didn't
@@ -281,12 +299,13 @@ def _send(base, headers, ctx, method, path, body, read, timeout=None):
             print(f"{gateway.PROG}: {why}, trying next", file=sys.stderr)
 
 
-def rest(base, headers, unwrap, ctx, method, path, body, timeout=None):
+def rest(base, headers, unwrap, ctx, method, path, body, timeout=None, redirects=False):
     """base is a URL, or a list of URLs to try in order when one can't be reached (PVE nodes).
     timeout overrides the usual wait (_send) for one slow call. A call that isn't a GET or HEAD, sent but not
     answered, raises WriteUnsure. An answer over gateway.max_response_mib raises ResponseTooLarge (read_capped), an
     error answer's body too; one that isn't text raises NotText."""
-    status, raw, _ = _send(base, dict(headers, Accept="application/json"), ctx, method, path, body, _text, timeout)
+    status, raw, _ = _send(base, dict(headers, Accept="application/json"), ctx, method, path, body, _text, timeout,
+                           redirects)
     return status, _answer(status, raw, unwrap)
 
 
@@ -329,7 +348,7 @@ DOWNLOAD_TOTAL = 3600    # s, the whole file, so one that never ends can't hold 
 DOWNLOAD_CHUNK = 64 * 1024
 
 
-def download(base, headers, ctx, method, path, body, sink):
+def download(base, headers, ctx, method, path, body, sink, redirects=False):
     """rest()'s call with the answer passed to sink(bytes) as it comes, never held whole: (status, size, content type,
     sized, None), or (status, 0, "", True, the device's error text). sized: the device marked where the file ends (a
     Content-Length or chunks), so one cut short is
@@ -365,5 +384,6 @@ def download(base, headers, ctx, method, path, body, sink):
             raise DownloadStopped(f"the device's answer broke off: incomplete, {size} of {length} bytes", size, ctype)
         return size, ctype, length is not None or bool(r.chunked)
 
-    status, got, ok = _send(base, dict(headers, Accept="*/*"), ctx, method, path, body, copy, DOWNLOAD_TIMEOUT)
+    status, got, ok = _send(base, dict(headers, Accept="*/*"), ctx, method, path, body, copy, DOWNLOAD_TIMEOUT,
+                            redirects)
     return (status, *got, None) if ok else (status, 0, "", True, got)

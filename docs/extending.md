@@ -207,10 +207,14 @@ What each part does:
 - `TARGET`: where the device is (`base`), how to sign in (`auth`, from the key in secrets.env), how to check its
   certificate (`ctx`), what `check` calls (`probe`), which calls may go on (`allowed`: the reads in `READS`,
   every other read refused; writes go on to `writes:`), and `needs`: the target is off until its key is set.
+  `allowed` is also asked before the body is known (by `classify`, and before a body on stdin is read), with
+  `labgate.writes.UNKNOWN_BODY` as the body: judge the method and path then, and return None for anything the body
+  decides, or a call with a good body is refused.
   `lib/labgate/targets/__init__.py`'s `Target` lists everything else a target can have (extra verbs, more reads,
   `downloads` for `--binary`: a plugin's target returns no files unless it sets that, whatever labgate.yaml's targets
   do; `uploads=True` to take them: its `allowed` and `owner` then get a `labgate.uploads.Upload` as the
-  body, so they must check it.
+  body, so they must check it; `redirects=True` to let a `GET` follow a redirect to another host, over https and
+  without your credentials, where without it any redirect is an error.
   Unless its `writes` is labgate's kind, as in this example, its own `help` must list them. The options' names,
   `--upload` and the rest, are labgate's: a plugin can't take them).
 - `_access`: what `help --json` tells the agent it may read and write, so it matches `_allowed` and `writes:`.

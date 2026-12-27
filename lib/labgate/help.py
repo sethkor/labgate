@@ -26,6 +26,7 @@ PATH_DESC = "relative to the API root; a leading / is added if missing; may carr
 NO_WEBHOOK = "no-webhook-segment"
 GUARDS = ["no-percent", NO_WEBHOOK]   # policy.is_read's (no-percent per rule with read_encoded)
 DOTDOT = "no-dotdot-or-double-slash"
+READ_PATH = r"/[^;\\#]*"   # any path without one of policy.ODD's characters
 EXIT = {"0": "done, HTTP status below 400",
         "1": "HTTP 400 or more (stderr: HTTP <status>), or the device couldn't be reached",
         "2": "usage",
@@ -145,18 +146,18 @@ def uploads_doc(t, role):
 
 
 def default_access(t, role):
-    """A device target's access: policy.is_read's rules (GET and HEAD anywhere, but a GET with one of get_denied's
-    segments; each read_posts regex, guarded against .. and //) and its writes. A target with read_encoded
+    """A device target's access: policy.is_read's rules (GET and HEAD of any READ_PATH, but a GET with one of
+    get_denied's segments; each read_posts regex, guarded against .. and //) and its writes. A target with read_encoded
     (Proxmox Backup Server's task paths): no-percent moves from path_guards onto each read rule and each allowlist
     write rule (writes refuse any %), and each read_encoded regex is a GET and HEAD read rule without it, as is_read
     decides."""
     if t.reads:   # its verbs are all it takes: every REST call to it is refused, so no read rule either
         return {"methods": METHODS, "path_guards": list(GUARDS), "reads": [], "writes": {"mode": "none"}}
     if t.get_denied:
-        reads = [{"methods": ["GET"], "path": "/.*", "deny_segments": sorted(t.get_denied)},
-                 {"methods": ["HEAD"], "path": "/.*"}]
+        reads = [{"methods": ["GET"], "path": READ_PATH, "deny_segments": sorted(t.get_denied)},
+                 {"methods": ["HEAD"], "path": READ_PATH}]
     else:
-        reads = [{"methods": ["GET", "HEAD"], "path": "/.*"}]
+        reads = [{"methods": ["GET", "HEAD"], "path": READ_PATH}]
     reads += [{"methods": ["POST"], "path": p, "guards": [DOTDOT]} for p in t.read_posts]
     if t.writes is None:   # a plugin's target writes: doesn't govern, without its own access entry: a write goes,
         w = {"mode": "announced"}   # posted first (write_refusal lets it by), for every role

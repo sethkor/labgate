@@ -18,6 +18,25 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.14.1 to 0.14.2
+
+Run the new release's `install.sh` soon: this release hardens the gateway. There's nothing to change in `labgate.yaml`, and
+your agent can do nothing it couldn't before.
+
+- **Fewer calls count as reads.** A path with a `;`, a `\` or a `#` in it is now always a write, so a read-only target
+  refuses it. No device labgate knows needs one. A `;` or `#` in the query string, after the `?`, is judged as before.
+- **Home Assistant's answers that never end aren't reads any more:** its event stream, a camera's live stream and a log
+  that is followed. For events, use [listen](design.md#listen-a-devices-events-for-a-while). A camera's still picture is
+  still a read.
+- **Several Proxmox VE nodes: a change is never sent twice.** If a node was slow to answer, the call used to go to the next
+  node too. Now only reads do that.
+- **A clearer error when a change got no answer:** the call fails with `WriteUnsure`, which says that the change may have
+  been made, so check before you repeat it. In the journal it's `status=error:WriteUnsure`, where it was
+  `error:URLError` or `error:TimeoutError`.
+- **A download stops after an hour.**
+
+**Going back to 0.14.1:** nothing to take out.
+
 ## From 0.14.0 to 0.14.1
 
 There's nothing to change in `labgate.yaml`, and the gateway works as before. Only the Claude Code plugin's advice, its

@@ -194,11 +194,12 @@ def caller():
 
 def path_refusal(method, path, s):
     """(why not, None) when no call with this method and path may go, else (None, its WRITES rule; None for a read).
-    No .., // or \\, and no % but in an unlabel's label name; the caller role only; reads of /user and the listed
-    repositories; a write one of WRITES in a listed repository (rerun and dispatch only where set), no query string."""
+    No .., // or one of policy.ODD (; \\ #), and no % but in an unlabel's label name; the caller role only; reads of
+    /user and the listed repositories; a write one of WRITES in a listed repository (rerun and dispatch only where
+    set), no query string."""
     p = path.split("?", 1)[0]
-    if ".." in p.split("/") or "//" in p or "\\" in p:
-        return f"{method} {policy.path_only(path)}: no .., // or \\ in a GitHub path", None
+    if ".." in p.split("/") or "//" in p or any(c in p for c in policy.ODD):
+        return f"{method} {policy.path_only(path)}: no .., //, ;, # or \\ in a GitHub path", None
     if caller() != gateway.CALLER_ROLE:
         return (f"role {policy._clean(caller())[:20]}: gh calls are the {gateway.CALLER_ROLE} role's (the admin key "
                 "runs check, help and setkey)"), None
@@ -622,7 +623,7 @@ def help_access(role):
     s = settings()
     repos = "(?:" + "|".join(re.escape(r) for r in sorted(s["repos"])) + ")" if s["repos"] else "(?!)"
     base = f"(?i:/repos/{repos})"
-    reads = {"methods": ["GET", "HEAD"], "path": f"(?:{'|'.join(map(re.escape, READS))}|{base}(?:/[^\\\\]*)?)",
+    reads = {"methods": ["GET", "HEAD"], "path": f"(?:{'|'.join(map(re.escape, READS))}|{base}(?:/[^;\\\\#]*)?)",
              "guards": ["no-percent"]}
     ours = (role or caller()) == gateway.CALLER_ROLE   # gh calls are the caller role's alone (path_refusal)
     allow = [reads] if ours else []

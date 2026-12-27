@@ -5,7 +5,7 @@ upload(), the same call with a file from the client as its body.
 A name's patch point (tests) is this module's attribute, read at each
 call. Every import at the top: install.sh swaps lib/ under running calls.
 """
-import hashlib, hmac, http.client, ipaddress, json, socket, ssl, sys, urllib.error, urllib.request
+import hashlib, hmac, http.client, ipaddress, json, ssl, sys, time, urllib.error, urllib.request
 from urllib.parse import urlparse
 
 from labgate import common, gateway, uploads
@@ -126,11 +126,43 @@ def warn_insecure(ctx, host):
               file=sys.stderr)
 
 
+class Connection(http.client.HTTPSConnection):
+    """An HTTPS connection for hl_req (a urllib Request): while it's opened, the TLS handshake included, each wait is
+    at most the request's connect_timeout if it has one; and once it's open, before a byte of the request goes, the
+    request's reached is True."""
+    hl_req = None
+
+    def connect(self):
+        usual = self.timeout
+        self.timeout = getattr(self.hl_req, "connect_timeout", None) or usual
+        try:
+            super().connect()
+        finally:
+            self.timeout = usual
+        self.sock.settimeout(usual)
+        self.hl_req.reached = True
+
+
+class ConnectionHandler(urllib.request.HTTPSHandler):
+    """urllib's https handler, with Connection."""
+
+    def __init__(self, ctx):
+        super().__init__(context=ctx)
+        self.hl_ctx = ctx
+
+    def https_open(self, req):
+        def connection(host, **kwargs):
+            c = Connection(host, **kwargs)
+            c.hl_req = req
+            return c
+        return self.do_open(connection, req, context=self.hl_ctx)
+
+
 def open_url(req, ctx, timeout):
     """urlopen with ctx, warning once per run per host when the override is on; a redirect to another host goes
-    without the credentials (KeepCredentialsHome)."""
+    without the credentials (KeepCredentialsHome). req's connect_timeout and reached: Connection's."""
     warn_insecure(ctx, req.host)
-    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), KeepCredentialsHome)
+    opener = urllib.request.build_opener(ConnectionHandler(ctx), KeepCredentialsHome)
     return opener.open(req, timeout=timeout)
 
 
@@ -164,6 +196,17 @@ class NotText(ValueError):
     """An answer that isn't text (UTF-8), to a call without --binary. A ValueError, as UnicodeDecodeError is."""
 
 
+class WriteUnsure(OSError):
+    """A call that isn't a GET or HEAD went out and no whole answer came: the device may have acted on it. why: what
+    failed."""
+
+    def __init__(self, e):
+        r = e.reason if isinstance(e, urllib.error.URLError) and isinstance(e.reason, Exception) else e
+        self.why = f"{type(r).__name__}: {r}"
+        super().__init__(f"{self.why}. The call was sent, and a change may have been made all the same: read the "
+                         "current state before you repeat it")
+
+
 class DownloadStopped(Exception):
     """A download that ended before the whole file was passed on. size: the bytes passed on; ctype: its content type."""
 
@@ -187,12 +230,18 @@ def _text(r):
                       "write without checking") from None
 
 
-def _send(base, headers, ctx, method, path, body, read, timeout=None, probe=False):
+NODE_TIMEOUT = 8   # s, to open a connection when another node can answer; a GET's or HEAD's wait for the answer too
+TIMEOUT = 30       # s, each wait on the device, unless the call has its own
+
+
+def _send(base, headers, ctx, method, path, body, read, timeout=None):
     """One request to base (a URL, or a list of URLs to try in order when one can't be reached: PVE nodes):
     (status, read(response), True), or (status, the error answer's text, False) for one urllib calls an error.
-    body: None, a JSON value, or an uploads.Stream, which can be sent only once: no other node is tried once it has begun.
-    timeout: for each wait on the device, in place of 30 s (8 s when another node can answer). probe: try the other
-    nodes' port first, for 8 s, so a long timeout isn't spent on a node that's down."""
+    body: None, a JSON value, or an uploads.Stream (its caller words an error that came once it had begun).
+    timeout: for each wait on the device, in place of TIMEOUT (a GET or HEAD: NODE_TIMEOUT when another node can
+    answer). Only a GET or HEAD is ever sent to a second node: any other call goes to the next one only if the
+    connection couldn't be opened, so nothing was sent; after that no answer is WriteUnsure."""
+    write = method.upper() not in ("GET", "HEAD")
     data = None
     stream = body if isinstance(body, uploads.Stream) else None
     if stream is not None:   # its length known, so http.client sends it as it comes, not chunked
@@ -206,18 +255,25 @@ def _send(base, headers, ctx, method, path, body, read, timeout=None, probe=Fals
         last = i == len(bases) - 1
         # Target URLs are https:// only (config.URL)
         req = urllib.request.Request(b + path, data=data, headers=headers, method=method.upper())  # noqa: S310
+        req.reached, req.connect_timeout = False, None if last else NODE_TIMEOUT
         try:
-            if probe and not last:
-                u = urlparse(b)
-                socket.create_connection((u.hostname, u.port or 443), timeout=8).close()
-            # Short timeout when there's another node to fall back to.
-            with open_url(req, ctx, timeout or (30 if last else 8)) as r:
+            with open_url(req, ctx, timeout or (TIMEOUT if last or write else NODE_TIMEOUT)) as r:
                 return r.status, read(r), True
         except urllib.error.HTTPError as e:
-            return e.code, read_capped(e).decode(errors="replace"), False
-        except (urllib.error.URLError, OSError) as e:
+            try:
+                return e.code, read_capped(e).decode(errors="replace"), False
+            except (OSError, http.client.HTTPException) as lost:   # the status came, the rest of the answer didn't
+                if write and stream is None:
+                    raise WriteUnsure(lost) from None
+                raise
+        except (OSError, http.client.HTTPException) as e:   # URLError is an OSError
+            sent = write and req.reached
+            if sent and stream is None:
+                raise WriteUnsure(e) from None
+            if not isinstance(e, OSError):
+                raise
             bad = not_verified(b, ctx, e)
-            if last or (stream is not None and stream.begun):
+            if last or sent:
                 if bad:
                     raise CertNotVerified(bad) from None
                 raise
@@ -227,9 +283,9 @@ def _send(base, headers, ctx, method, path, body, read, timeout=None, probe=Fals
 
 def rest(base, headers, unwrap, ctx, method, path, body, timeout=None):
     """base is a URL, or a list of URLs to try in order when one can't be reached (PVE nodes).
-    timeout overrides the usual 30 s (8 s when another node can answer) for one slow call. An answer over
-    gateway.max_response_mib raises ResponseTooLarge (read_capped), an error answer's body too; one that isn't text
-    raises NotText."""
+    timeout overrides the usual wait (_send) for one slow call. A call that isn't a GET or HEAD, sent but not
+    answered, raises WriteUnsure. An answer over gateway.max_response_mib raises ResponseTooLarge (read_capped), an
+    error answer's body too; one that isn't text raises NotText."""
     status, raw, _ = _send(base, dict(headers, Accept="application/json"), ctx, method, path, body, _text, timeout)
     return status, _answer(status, raw, unwrap)
 
@@ -254,7 +310,7 @@ def upload(base, headers, unwrap, ctx, method, path, stream):
     it, or part of it."""
     try:
         status, raw, _ = _send(base, dict(headers, Accept="application/json"), ctx, method, path, stream, _text,
-                               UPLOAD_TIMEOUT, True)
+                               UPLOAD_TIMEOUT)
     except (OSError, http.client.HTTPException) as e:
         if not stream.begun:
             raise
@@ -268,6 +324,8 @@ def upload(base, headers, unwrap, ctx, method, path, stream):
 
 
 DOWNLOAD_TIMEOUT = 120   # s, each wait on the device, not the whole file: Proxmox VE can take a while to open a backup
+DOWNLOAD_TOTAL = 3600    # s, the whole file, so one that never ends can't hold the call open (a client that stops
+                         # reading isn't counted: that's its own connection)
 DOWNLOAD_CHUNK = 64 * 1024
 
 
@@ -276,16 +334,21 @@ def download(base, headers, ctx, method, path, body, sink):
     sized, None), or (status, 0, "", True, the device's error text). sized: the device marked where the file ends (a
     Content-Length or chunks), so one cut short is
     noticed; False: its connection closing was the only end. DownloadStopped when it ends early: over
-    gateway.max_download_mib (before the first byte when the device says the size), the device's connection lost or
-    ended short of its Content-Length, or sink failing (the client went away)."""
+    gateway.max_download_mib (before the first byte when the device says the size), past DOWNLOAD_TOTAL, the device's
+    connection lost or ended short of its Content-Length, or sink failing (the client went away)."""
+    end = time.monotonic() + DOWNLOAD_TOTAL
+
     def copy(r):
         size, ctype, cap, length = 0, content_type(r), gateway.MAX_DOWNLOAD, r.length
         over = f"over {cap // (1024 * 1024)} MiB (gateway.max_download_mib)"
         if cap and length is not None and length > cap:
             raise DownloadStopped(f"the file is {over}: the call was sent, but none of the file is passed on", 0, ctype)
-        while True:
-            try:
-                data = r.read(DOWNLOAD_CHUNK)
+        while length is None or size < length:
+            if time.monotonic() > end:
+                raise DownloadStopped(f"the file took over {DOWNLOAD_TOTAL // 60} minutes: stopped, incomplete after "
+                                      f"{size} bytes", size, ctype)
+            try:   # read1: what has come, not a full chunk, so a slow trickle gets back to the check above
+                data = r.read1(DOWNLOAD_CHUNK)
             except (OSError, http.client.HTTPException) as e:
                 raise DownloadStopped(f"the device's answer broke off ({type(e).__name__}): incomplete, only the first "
                                       f"{size} bytes were passed on", size, ctype) from None
@@ -302,5 +365,5 @@ def download(base, headers, ctx, method, path, body, sink):
             raise DownloadStopped(f"the device's answer broke off: incomplete, {size} of {length} bytes", size, ctype)
         return size, ctype, length is not None or bool(r.chunked)
 
-    status, got, ok = _send(base, dict(headers, Accept="*/*"), ctx, method, path, body, copy, DOWNLOAD_TIMEOUT, True)
+    status, got, ok = _send(base, dict(headers, Accept="*/*"), ctx, method, path, body, copy, DOWNLOAD_TIMEOUT)
     return (status, *got, None) if ok else (status, 0, "", True, got)

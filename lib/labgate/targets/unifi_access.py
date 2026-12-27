@@ -31,12 +31,12 @@ ACCESS_READ_POSTS = (r"/system/logs", r"/system/logs/export")
 
 
 def access_allowed(method, path, body):
-    """None when this UniFi Access call's path may go, else why not: no %, .., // or \\ in any path, a read's too and
-    for every role (Access's API has none; help --json's guards say so). What may be written is writes:'s to say
-    (policy.check_write), as on every device target."""
+    """None when this UniFi Access call's path may go, else why not: no %, .., // or one of policy.ODD (; \\ #) in any
+    path, a read's too and for every role (Access's API has none; help --json's access entry says so). What may be
+    written is writes:'s to say (policy.check_write), as on every device target."""
     p = path.split("?", 1)[0]
-    if "%" in p or ".." in p.split("/") or "//" in p or "\\" in p:
-        return f"{method} {policy.path_only(path)}: no encoded characters, .., // or \\ in an Access path"
+    if "%" in p or ".." in p.split("/") or "//" in p or any(c in p for c in policy.ODD):
+        return f"{method} {policy.path_only(path)}: no encoded characters, .., //, ;, # or \\ in an Access path"
     return None
 
 # Named write rule sets for writes: [<preset>, …] (none yet)
@@ -46,11 +46,11 @@ PRESETS = {}
 def access_doc(w, role):
     """help --json's access entry for a target whose writes: is w (a labgate.writes.Writes): help.default_access's, but
     access_allowed's path checks hold for every call (no-percent and no-dotdot-or-double-slash in path_guards; the read
-    rule's path refuses \\, a write rule's never takes one). no-webhook-segment stays for every rule: Access's
+    rule's path refuses policy.ODD, a write rule's never takes one). no-webhook-segment stays for every rule: Access's
     reference has no such path (its own are webhooks)."""
     return {"methods": helpdoc.METHODS,
             "path_guards": [*helpdoc.GUARDS, helpdoc.DOTDOT],
-            "reads": [{"methods": ["GET", "HEAD"], "path": r"/[^\\]*"}]
+            "reads": [{"methods": ["GET", "HEAD"], "path": helpdoc.READ_PATH}]
                      + [{"methods": ["POST"], "path": p} for p in ACCESS_READ_POSTS],
             "writes": helpdoc.writes_doc(w, role)}
 

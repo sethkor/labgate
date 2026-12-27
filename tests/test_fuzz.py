@@ -473,7 +473,7 @@ class PolicyWriteRefusal(unittest.TestCase):
         self.assertEqual(why is None, policy.is_read("dev", method, path))
         if why is None:
             p = path.split("?", 1)[0]
-            self.assertNotIn("%", p)
+            self.assertNotRegex(p, r"[%;\\#]")
             self.assertFalse(any(s.lower() == "webhook" for s in p.split("/")))
             self.assertIn(method.upper(), ("GET", "HEAD", "POST"))
         self.target(writes.OPEN)

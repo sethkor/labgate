@@ -3,8 +3,8 @@
 # Gateway) against one stub HTTPS device. A file comes back byte for byte, with its type and size on stderr and in the
 # audit line; no downloads: line is open, a read-only target staying read-only; none refuses it before anything is sent,
 # for the admin role too; rules (path, match, query, roles); a download that counts as a write needs writes: as well; the
-# size cap, with and without a Content-Length; an answer cut short; the device's error never on stdout; without --binary
-# a clear error; --binary where it means nothing; help --json, help and classify; bad config lines;
+# size cap, with and without a Content-Length; an answer cut short, and one that never ends; the device's
+# error never on stdout; without --binary a clear error; --binary where it means nothing; help --json, help and classify; bad config lines;
 # every downloads: example in the docs.
 # No network beyond 127.0.0.1. Needs python3-yaml and openssl. Run: tests/test-labgate-downloads.sh
 set -uo pipefail
@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 timeout 600 python3 -I - "$PWD" "$T" <<'PY'
-import glob, json, os, re, sys, textwrap
+import glob, json, os, re, sys, textwrap, time
 sys.dont_write_bytecode = True
 REPO, T = sys.argv[1:3]
 sys.path.insert(0, os.path.join(REPO, "tests"))
@@ -199,6 +199,26 @@ with stubhttp.Stub() as stub:
               ok and "didn't say how big the file is" in r[2], r)
     ok, r = got(small, "hass", "GET", "/bigchunked", "--binary", data=big)
     check("... not said when the end is marked", ok and "how big" not in r[2], r)
+    # --- one that never ends: stopped once the time for a whole file is over, however little comes at a time ---
+    def endless():
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            yield b"x" * 10
+            time.sleep(0.1)
+    stub.answer("GET", r"/api/endless", body=endless, headers={"Content-Length": None})
+    slow = gateway(hass("downloads: open"))
+    src = os.path.join(slow.dir, "lib", "labgate", "http.py")
+    with open(src) as f:
+        text = f.read()
+    check("(the time to shorten is there)", "\nDOWNLOAD_TOTAL = 3600 " in text)
+    with open(src, "w") as f:   # this gateway's own copy
+        f.write(text.replace("\nDOWNLOAD_TOTAL = 3600 ", "\nDOWNLOAD_TOTAL = 2 "))
+    began = time.monotonic()
+    rc, out, err, audit = slow.run("hass", "GET", "/endless", "--binary", stub=stub, binary=True)
+    check("a file that never ends is stopped: exit 1, stderr says incomplete, the audit line has what came",
+          rc == 1 and 0 < len(out) < 1000 and time.monotonic() - began < 15 and "incomplete" in err
+          and "Traceback" not in err and f"status=error:DownloadStopped size={len(out)} " in audit, (rc, len(out), err, audit))
+    check("... within the time, a file goes as before", *got(slow, "hass", "GET", "/unsized", "--binary"))
     rfd, wfd = os.pipe()
     os.close(rfd)
     rc, out, err, audit = gw.run("hass", "GET", "/big", "--binary", stub=stub, binary=True, stdout=wfd)

@@ -144,23 +144,26 @@ its own rules, and a role nothing defines is refused. It never falls back to the
 
 ### The read allowlist
 
-`GET` and `HEAD` are reads, with exceptions per target. For example, a UniFi Network `GET` with a `dl` path segment
-is a write, because such a download can be a backup that contains the console's secrets. A few `POST`s that only
-query are reads (Home Assistant's template render and three of its services that only return data, some UniFi report
-queries, UniFi Access's log fetch and log export),
-and so is a short list of Home Assistant WebSocket message types. Everything else is a write, including:
+`GET` and `HEAD` are reads, with exceptions per target. For example, a UniFi Network `GET` with a `dl` path segment is
+a write, because such a download can be a backup that contains the console's secrets. So is a Home Assistant `GET`
+with a `stream`, `camera_proxy_stream` or `follow` segment: those answers never end
+([listen](#listen-a-devices-events-for-a-while) for events instead). A few `POST`s that only query are reads (Home
+Assistant's template render and three of its services that only return data, some UniFi report queries, UniFi Access's
+log fetch and log export), and so is a short list of Home Assistant WebSocket message types. Everything else is a
+write, including:
 
 - any path with `%`, because encoding could hide the checks below. The one exception is a `GET` or `HEAD` of a Proxmox
   Backup Server task, its `/log` or its `/status`: a task's id can hold an escaped character (`%5Cx3a` for a `:`), so
   a path that matches a task's exact pattern, with no other encoding in it, is a read (send the
   id's colons as they are: a `%3A` makes it a write);
+- any path with `;`, `\` or `#`, whatever the method;
 - any non-GET path with `..` or `//`;
 - any path with a `webhook` segment, whatever the method;
 - unknown WebSocket message types and unknown methods;
 - [listening](#listen-a-devices-events-for-a-while) to Home Assistant for anything but a short list of event types.
 
-UniFi Access is stricter about paths: one with `%`, `..`, `//` or `\` is refused outright, a read's too, for every role
-and whatever `writes:` says. Its API has no such paths.
+UniFi Access is stricter about paths: one with `%`, `..`, `//`, `;`, `#` or `\` is refused outright, a read's too, for
+every role and whatever `writes:` says. Its API has no such paths.
 
 Frigate's reads are a fixed list, for every role and whatever `writes:` says: a `GET` or `HEAD` of any other path is
 refused. Some of its answers hold passwords or stream addresses, some of its `GET`s make it connect to an address the caller
@@ -419,7 +422,7 @@ targets:
   keep another refusal out of Slack.
 - The file is passed on as it arrives and never held whole or kept on the gateway. `gateway.max_download_mib` (default
   1024, 0 for no limit) caps its size; `max_response_mib` doesn't apply. labgate waits up to 2 minutes at a time for
-  the device, however long the whole file takes.
+  the device, and an hour at most for the whole file.
 - **Check the exit code: anything but 0 means the file isn't whole.** If the device's connection drops or the cap is reached
   part-way, the exit code is 1, stderr says `incomplete`, and what was saved is only the first part. A device's error
   goes to stderr, never into the file. A few answers don't say how big the file is or where it ends. labgate can't
@@ -450,6 +453,10 @@ with a worked example, in [extending.md](extending.md).
   posted. If it fails, the call isn't sent: exit 1, and a journal line for `POST /login` with
   `status=error:SignInFailed` (`error:NoUserName` if none is saved, when nothing was sent at all). One that works leaves no
   line of its own.
+- **Several nodes** (Proxmox VE): each call goes to the first node in `url:` that answers. A `GET` or `HEAD` moves on
+  to the next one after 8 seconds without an answer (2 minutes for a file). Any other call moves on only if the
+  connection couldn't be opened, so a change is never sent twice. If one was sent and no answer came, the error says
+  that it may have been made (`WriteUnsure`).
 - **URLs:** from `labgate.yaml` only, and every device URL must be https. A `*_URL` in the secrets file is ignored,
   and `setkey`/`delkey` refuse the name, so a URL changes only by editing `labgate.yaml`.
 - **Redirects** to another host, port or scheme are followed without the credential headers.

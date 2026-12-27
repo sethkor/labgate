@@ -161,6 +161,10 @@ with stubhttp.Stub() as p:
     rc, out, err, _ = gw.run("pve", "GET", "/deep", "--max", "5", stub=p)
     check("an answer nested too deep to parse is its text, not an error", rc == 0 and out == "[[[[[\n"
           and "Traceback" not in err, (rc, out, err[:300]))
+    most, = (o["maximum"] for o in json.loads(gw.run("help", "--json", stub=p)[1])["options"] if o["name"] == "max")
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--max", str(most), stub=p)
+    check("--max: help --json's most goes, one more is refused", rc == 0
+          and gw.run("pve", "GET", "/version", "--max", str(most + 1), stub=p)[0] == 2, (most, rc, out, err))
     for v in ("\u00b2", "1234567890", "-1", "1.5", ""):
         before = len(p.requests)
         rc, out, err, log = gw.run("pve", "GET", "/version", "--max", v, stub=p)

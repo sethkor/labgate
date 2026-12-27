@@ -929,6 +929,16 @@ class Protocol(FakeSSH):
         # after initialize, requests without _meta work
         self.assertIn("tools", self.rpc(s, out, "tools/list", meta=False)["result"])
 
+    def test_instructions_ask_for_local_times(self):
+        """Agents often skip the plugin's skill, so the server itself says to convert times, in both handshakes."""
+        s, out = self.server()
+        found = [self.rpc(s, out, "server/discover")["result"],
+                 self.rpc(s, out, "initialize", {"protocolVersion": "2025-11-25"}, meta=False)["result"]]
+        for r in found:
+            self.assertIn("user's own time zone", r["instructions"])
+            self.assertIn("GET /config has time_zone", r["instructions"])
+            self.assertIn("don't guess: say the times are in UTC", r["instructions"])
+
     def test_legacy_list_changed_after_refresh(self):
         s, out = self.server()
         self.rpc(s, out, "initialize", {"protocolVersion": "2025-11-25"}, meta=False)

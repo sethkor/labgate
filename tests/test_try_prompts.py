@@ -53,6 +53,8 @@ start = {"type": "system", "subtype": "init", "tools": tools + (["Bash"] if mode
                       "version": "0.0.1" if mode == "version" else plugin["version"]}]}
 if mode == "unversioned":
     del start["plugins"][0]["version"]
+if mode == "never-starts":
+    time.sleep(60)
 if mode == "unreadable":
     print("{not json", flush=True)
 elif mode != "no-start":
@@ -261,6 +263,8 @@ class Run(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("stopped after 10 seconds", out)
         self.assertIn("without 1 that reported none", out)
+        # One that never says what it has is refused, like any other missing start line, and the time limit is named
+        self.refused("without a start line, within 2 seconds (--timeout)", "never-starts", "--timeout", "2", *skip)
 
     def test_nothing_is_asked_when_the_release_or_gateway_is_wrong(self):
         for why, args, kw in (

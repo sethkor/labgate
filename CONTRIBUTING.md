@@ -176,8 +176,9 @@ rest. A tag push on its own releases nothing.
    tag and its Read-only setting on, and refuses to go on if a session has another version of the plugin or any tool
    that isn't one of labgate's read tools. It uses your Claude account, and says what the run cost.
 
-   **You check the answers.** The script only fails when a prompt got no answer or a tool call failed (one that the
-   agent then got around counts too, so read what it says). An answer that sounds right isn't a pass: check the main
+   **You check the answers.** The script only fails a prompt that got no answer in time, whose session ended in an
+   error, or that had a tool call fail or not be allowed (one that the agent then got around counts too, so read what
+   it says). An answer that sounds right isn't a pass: check the main
    facts in each against the device's own app. **The answers hold names, addresses and times from your home.** They're
    kept in a private directory under `~/.local/state/labgate-try-prompts`: never put them in this repository, an issue or
    a pull request, and delete them when you've finished.

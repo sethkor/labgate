@@ -259,7 +259,8 @@ class Runner:
             except Refused as e:
                 err.seek(0)
                 said = err.read()[-600:].decode("utf-8", "replace").strip()
-                self.stop(f"{e}{f' ({said})' if said else ''}")
+                limit = f", within {self.timeout} seconds (--timeout)" if late.is_set() else ""
+                self.stop(f"{e}{limit}{f' ({said})' if said else ''}")
             finally:
                 timer.cancel()
                 with self.lock:

@@ -477,7 +477,9 @@ def register(api):
     api.check_line(notes_line)
 ```
 
-- `env` is secrets.env and `ts` the enabled targets. Return one line, or a list of them.
+- `env` is secrets.env, with the keys that come from a [secret source](design.md#secret-sources) too, and `ts` the
+  enabled targets. Return one line, or a list of them.
+- For a key from a secret source that the last fetch didn't get, `env.get` raises an error rather than returning nothing.
 - **Your agent can run `check` too**, so never put a secret in the line.
 - If the function fails, `check` prints `plugin check line error:` and why in its place, and goes on.
 

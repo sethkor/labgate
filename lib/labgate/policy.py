@@ -268,7 +268,8 @@ def is_read(target, method, path, msg=None):
     (POST …/stat/report/…, …/stat/ips/event, …/v2/…/system-log/all), hass WS read types (incl. config/*/list and
     supervisor/api with method get). Anything else, or anything odd (a ;, a backslash or a # in the path, a . or
     .. segment, //, a webhook segment, a % outside read_encoded, an unknown WS type, other methods), is a write, a GET
-    or HEAD too. The generic rules are here; what differs per device is its Target's get_denied, read_posts, read_encoded and ws_read."""
+    or HEAD too. The generic rules are here; what differs per device is its Target's get_denied, read_posts,
+    read_encoded and ws_read."""
     m = str(method).upper()
     t = TARGETS.get(target)   # an unknown name gets only the generic rules (never more reads)
     if t and t.reads and (str(method).lower() in t.methods or str(method).lower() in t.commands):

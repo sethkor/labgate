@@ -48,8 +48,9 @@ Run `install.sh` as root from an unpacked release. Every option can be left out:
 | `--no-auto-updates` | Doesn't install `unattended-upgrades`, which installs Debian's security updates. For a machine you patch or rebuild yourself |
 | `--skip-code` | Leaves the gateway's code out. Only for testing the installer |
 
-**Give `--shared-host` and `--no-auto-updates` again at every run, upgrades included:** the installer doesn't remember
-them. A run without `--shared-host` stops everyone but the gateway's user from logging in to that machine over SSH.
+**If you used `--shared-host` or `--no-auto-updates`, give it again at every run, upgrades included:** the installer
+doesn't remember them. A run without `--shared-host` stops everyone but the gateway's user from logging in to that machine
+over SSH, you included. (`--check-keys`, `--keys-only` and `--dry-run` don't touch SSH's settings.)
 
 ## One gateway per trust domain
 
@@ -639,7 +640,7 @@ caller in 5 minutes), the caps on a device's answer (`max_response_mib`) and on 
 sent (`max_upload_mib`), listening (`max_listeners`, `max_listen_seconds` and `max_listen_events`), the
 notifier, and each target. It holds no
 secrets. A root-owned `max-writes-per-window` file beside it, one number from 0 to 999, sets one gateway's own
-budget over the file's value (a bad file is ignored).
+budget over the file's value (one that's bad or can't be read is ignored).
 
 - **Strict:** an unknown key, a bad value, a key set twice, anchors, aliases, tags, a second document, nesting more
   than 32 deep, or a file over 64 KiB refuses every call, naming the file and line. `tests/test_fuzz.py` checks
@@ -666,7 +667,7 @@ budget over the file's value (a bad file is ignored).
 
 The `hints` are only text: messages and Slack posts show them so that you can copy the command. Change them if your SSH
 alias isn't the gateway's name, for example. labgate fills in `{name}`, the gateway's name, in all four, `{id}` (from the
-`instance` file below) in the two `log` ones, and `{unit}` in `log_unit`. Put a value with a `{` in it in quotes:
+`instance` file below, `-` without one) in the two `log` ones, and `{unit}` in `log_unit`. Put a value with a `{` in it in quotes:
 
 ```yaml
 gateway:
@@ -678,11 +679,12 @@ gateway:
 
 **Several gateways with the same `labgate.yaml`.** Three small files in `/etc/labgate`, beside it, can set one gateway
 apart. Each is optional, one line, and written as root by you or whatever deploys your gateways (`install.sh` doesn't make
-them):
+them). **Make each one root's with mode 0644** (`chmod 0644`), so that the gateway's user can read it. If it can't read
+`targets`, every call stops. It ignores either of the others without a word, so a lower write budget wouldn't apply:
 
 | File | Holds | Without it |
 |---|---|---|
-| `instance` | The gateway's name and a number for it, such as its container's ID: `labgate2 105`. The name is 2 to 16 lower-case letters and digits, starting with a letter; the number has 3 to 9 digits. Slack posts, the log and its ids use the name | `gateway.name`, else the machine's host name. A line that isn't like that is ignored |
+| `instance` | The gateway's name and a number for it, such as its container's ID: `labgate2 105`. The name is 2 to 16 lower-case letters and digits, starting with a letter; the number has 3 to 9 digits and doesn't start with 0. Slack posts, the log and its ids use the name | `gateway.name`, else the machine's host name. A line that isn't like that is ignored |
 | `targets` | The devices this gateway uses, their names separated by spaces, or `none`. `HL_TARGETS` in the secrets file overrides it. A name labgate doesn't know stops every call | Every device in `labgate.yaml` that has a `url:`, and the plugins' (but for one that must be named) |
 | `max-writes-per-window` | Its write budget, 0 to 999 | `gateway.max_writes_per_window` |
 

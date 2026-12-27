@@ -45,18 +45,26 @@ Reads (unless a plugin posts one) and refusals for any other reason, such as a t
   posted to the alerts channel, exit 3, nothing sent, until that window ends. The admin key and runs on the
   gateway's console are exempt. If the budget's state file can't be used, it fails open (writes aren't counted;
   each then posts on its own). One gateway can have its own budget without its own `labgate.yaml` (several
-  gateways sharing one file): a root-owned file `max-writes-per-window` beside `labgate.yaml` holding one number,
-  0 to 999, takes the place of the setting. A file that's there but isn't one such line is ignored, so a bad file
-  never lifts the budget.
+  gateways sharing one file): a file `max-writes-per-window` (root's, mode 0644) beside `labgate.yaml` holding one number,
+  0 to 999, takes the place of the setting. A file that can't be read or isn't one such line is ignored, and the
+  setting counts.
 - **Escaping:** `&`, `<` and `>` in client-supplied text are escaped and backticks are replaced, so a path can't
   mention a channel or a user. Every character that isn't printable but a space (CR and LF included) becomes
   U+FFFD, so a path can't end its code span.
 
 ### Security refusals
 
-A ⛔ post about a refused call names one of these reasons, and the journal has the same word as `reason=`. (Two other
-things post ⛔ in words of their own: a refused [`--import-keys`](admin-keys.md#keys-from-a-secret-source), and a `setkey`
-that turns off a device's certificate check.)
+A ⛔ post about a refused call names one of these reasons, and the journal has the same word as `reason=`. These
+post ⛔ too, in words of their own:
+
+- a `setkey` that turns off a device's certificate check (`<NAME>_TLS_INSECURE`);
+- an [`--import-keys`](admin-keys.md#keys-from-a-secret-source) that was refused, or that stopped because a device didn't
+  accept its new key, and one that worked but turned off a certificate check or changed `HL_TARGETS`, the list of devices
+  in use;
+- the [boot fetch](design.md#the-boot-fetch-and-its-cache)'s copy of your keys being dropped, because no fetch has worked
+  for 48 hours.
+
+The reasons:
 
 | Reason | What was refused |
 |---|---|
@@ -67,7 +75,7 @@ that turns off a device's certificate check.)
 | `not-allowed` | A call the device's rules or labgate's own don't allow: a write outside `writes:`, a file outside `downloads:`, a path that UniFi Access's or Frigate's checks refuse, a method labgate doesn't send, a path with a `#` or over 1000 characters, or an upload over `gateway.max_upload_mib` |
 | `write-budget` | A write past the caller's write budget (above) |
 | `unknown-role` | Any call from a key whose role the gateway doesn't have |
-| `secret-unavailable` | A call that needs a key its secret source didn't give, or any call while a secret reference is somewhere it mustn't be ([design.md](design.md#secret-sources)) |
+| `secret-unavailable` | A call that needs a key its secret source didn't give, or any call while a key is in both the secrets file and the `secret-refs` file, or a secret reference is somewhere it mustn't be ([design.md](design.md#secret-sources)) |
 | `slack-flush-restricted`, `fetch-secrets-restricted`, `import-keys-restricted` | `--slack-flush`, `--fetch-secrets` or `--import-keys` over SSH: they run on the gateway only |
 | `actions-role` | `--actions`, the timed actions, as any role but the caller's |
 | `setup-not-local` | `init` or `allow` over SSH: they run on the gateway only |
@@ -133,16 +141,19 @@ chmod 0640 /etc/labgate/slack-webhook
 The file must hold the URL and nothing else, on one line. A routine webhook goes in its own file the same way,
 `/etc/labgate/slack-webhook-routine`.
 
-Or let the installer do it. Put each URL in a file of its own on the gateway, then, as root, from the unpacked release
-that's installed there:
+Or let the installer do it. **If you installed labgate with `--shared-host`, add `--shared-host` to the command below:**
+without it, nobody but the gateway's user can log in to that machine over SSH any more, you included. If you used
+`--no-auto-updates`, add that too, or automatic updates get installed ([why](design.md#installshs-options)).
+
+Put each URL in a file of its own on the gateway. Download and unpack the release you have installed again if its files
+are gone (the guided installer and cloud-init delete them). Then, as root, in the unpacked release:
 
 ```sh
 ./install.sh --slack-webhook ./alerts-webhook --slack-routine-webhook ./routine-webhook
 ```
 
 Give either option or both. It checks that each file holds one webhook URL, and installs them under the two names above with
-the right owner and mode. Your keys, `labgate.yaml` and secrets stay as they are. If you installed with `--shared-host` or
-`--no-auto-updates`, [give it again](design.md#installshs-options). Then delete your copies of the files.
+the right owner and mode. Your keys, `labgate.yaml` and secrets stay as they are. Then delete your copies of the files.
 
 Either way, then point `labgate.yaml` at the files. `labgate-api init`, as root,
 sets the first one; the rest you add by hand:

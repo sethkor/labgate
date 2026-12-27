@@ -468,7 +468,7 @@ def logged_path(target, method, path, body=None):
 class no_hangup:
     """Ignore hang-up and Ctrl-C while a request is in flight, so a dropped client can't kill labgate-api between
     the request reaching the device and its audit line being written. A request that never finishes (a `hass ws`
-    whose result doesn't come) then outlives its client, bounded by the socket's 30 s idle timeout (`udm backup`:
+    whose result doesn't come) then outlives its client, bounded by home_assistant.WS_WAIT (`udm backup`:
     UDM_BACKUP_TIMEOUT)."""
     def __enter__(self):
         self.saved = [(sig, signal.signal(sig, signal.SIG_IGN)) for sig in (signal.SIGHUP, signal.SIGINT)]

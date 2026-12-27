@@ -93,7 +93,10 @@ class secrets_lock:
 
 
 def _read_secrets():
-    return open(gateway.SECRETS).read().splitlines() if os.path.exists(gateway.SECRETS) else []
+    if not os.path.exists(gateway.SECRETS):
+        return []
+    with open(gateway.SECRETS) as f:
+        return f.read().splitlines()
 
 
 def _unlink(path):
@@ -106,7 +109,7 @@ def _unlink(path):
 def _stage(lines):
     """The new secrets.env written whole beside the old one (fsynced, mode 600, the gateway user's): its path."""
     d = os.path.dirname(gateway.SECRETS)
-    os.makedirs(d, exist_ok=True)
+    os.makedirs(d, mode=0o700, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".secrets.env.")   # random name, mode 600
     try:
         with os.fdopen(fd, "w") as f:
@@ -347,7 +350,7 @@ def _delivered(src):
             except UnicodeDecodeError:
                 value = None
             if (len(data) > secrets.MAX_VALUE or not value or not value.isprintable()
-                    or value[0] in "\"'" or value[-1] in "\"'"):   # secrets.env's reader strips quotes
+                    or value[0] in "\"'" or value[-1] in "\"'"):   # secrets.unquote drops a pair
                 _import_refuse("bad-value", f"{gateway.PROG}: --import-keys {name}: the value must be one line of "
                                             f"printable UTF-8 text, at most {secrets.MAX_VALUE} bytes, not starting "
                                             "or ending with a quote", name)
@@ -425,7 +428,7 @@ def import_keys(src):
             for line in lines:   # as load_env reads them
                 k, sep, v = line.strip().partition("=")
                 if sep and not k.startswith("#"):
-                    have[k.strip()] = v.strip().strip('"').strip("'")   # the last one, as load_env
+                    have[k.strip()] = secrets.unquote(v)   # the last one, as load_env
             changed = {k for k, v in got.items() if have.get(k) != v}
             if changed:
                 new, done = [], set()

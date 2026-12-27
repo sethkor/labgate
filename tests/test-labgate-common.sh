@@ -518,10 +518,94 @@ os.mkdir(sf)
 check("a directory in its place: one line naming it and what to fix, no traceback", loaded(0o700) ==
       f"labgate-api: {sf} can't be read (IsADirectoryError): it must be a file of its user's, chmod 600", loaded(0o700))
 os.rmdir(sf)
-if os.getuid() != 0:   # root can open any file
-    open(sf, "w").close()
-    check("a file this user can't open: the same", "can't be read (PermissionError)" in str(loaded(0o000)), loaded(0o000))
-    os.unlink(sf)
+# A file this user can't open: root can open any, so as root (CI) it's tried as nobody
+import pwd, warnings
+open(sf, "w").close()
+as_root = os.geteuid() == 0
+if as_root:
+    nobody = pwd.getpwnam("nobody").pw_uid
+    os.chmod(T, 0o755); os.chown(sf, nobody, -1); os.seteuid(nobody)
+try:
+    got = loaded(0o000)
+finally:
+    if as_root:
+        os.seteuid(0)
+check("a file this user can't open: the same", "can't be read (PermissionError)" in str(got), got)
+os.unlink(sf)
+
+# Quotes around a value: a pair is dropped, one alone is part of the value
+for text, want in (('"abc"', "abc"), ("'abc'", "abc"), ("abc", "abc"), ("  ' a b '  ", " a b "), ('""', ""), ("''", ""),
+                   ('"\'abc\'"', "abc"), ("'\"abc\"'", '"abc"'), ('""abc""', "abc"),   # as before
+                   ('abc"', 'abc"'), ("'abc", "'abc"), ('"abc\'', '"abc\''), ('"', '"'), ("it's", "it's"), ("", "")):
+    with open(sf, "w") as fh: fh.write(f"FIRST={text}\n")
+    check(f"secrets.env: the value {text!r} is read as {want!r}", loaded(0o600) == {"FIRST": want}, loaded(0o600))
+with open(sf, "w") as fh: fh.write("FIRST='op://vault/item/field\n")
+check("secrets.env: a reference with a stray quote is still refused", "holds a reference" in str(loaded(0o600)), loaded(0o600))
+os.unlink(sf)
+
+# setkey-keys: a list too long to read whole gives no name, never one cut short
+names_file = os.path.join(T, "setkey-keys")
+secrets.SETKEY_KEYS_FILE = names_file
+def names_of(text):
+    with open(names_file, "w") as fh: fh.write(text)
+    return secrets.setkey_names()
+fill = "X\n" * ((secrets.SETKEY_KEYS_MAX - 8) // 2)
+check("setkey-keys: a list of exactly the most characters is read whole", names_of(fill + "PVE_KEY\n")
+      == {"X", "PVE_KEY"})
+check("setkey-keys: one over it gives no name", names_of(fill + "PVE_KEY_TWO\n") == set())
+
+# keys: secrets.env is closed once read, and the directory made for it is its user's alone
+gateway.SECRETS = os.path.join(T, "made", "secrets.env")
+old = os.umask(0o022)
+tmp = keys._stage(["FIRST=one"])
+os.umask(old)
+check("a secrets directory setkey makes is 0700", os.stat(os.path.dirname(gateway.SECRETS)).st_mode & 0o777 == 0o700)
+os.rename(tmp, gateway.SECRETS)
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    lines = keys._read_secrets()
+check("reading secrets.env to change it leaves no file open", lines == ["FIRST=one"] and not seen,
+      [str(w.message) for w in seen])
+
+# init's URL question takes what labgate.yaml does
+from labgate import setup
+def asked(url):
+    try:
+        return setup._urls(False)(url)
+    except ValueError as e:
+        return str(e)
+check("init: a URL with a port over 65535 is asked again", "optional :port" in asked("https://device.example.com:99999")
+      and asked("https://device.example.com:8006") == "https://device.example.com:8006", asked("https://device.example.com:99999"))
+
+# websocket: a header can't add another to the upgrade
+from urllib.parse import urlparse
+from labgate import help as helpdoc
+from labgate import websocket
+class Wire:
+    sent = b""
+    def sendall(self, data): self.sent += data
+for value in ("a\r\nX-Other: b", "a\nX-Other: b", "a\r"):
+    ws = websocket.Socket.__new__(websocket.Socket)
+    ws.sock, ws.deadline, ws.buf = Wire(), None, b""
+    try:
+        ws._upgrade(urlparse("https://device.example.com/feed"), {"X-API-KEY": value})
+        got = "sent"
+    except ValueError as e:
+        got = str(e)
+    check(f"websocket: a line break in a header ({value!r}): refused, nothing sent", "line break" in got
+          and ws.sock.sent == b"", (got, ws.sock.sent))
+
+# help --json: a denied segment holds for read_encoded's GETs too, as is_read has it
+from labgate.targets import Target
+ENC = r"/a%5C/[a-z]+"
+policy.TARGETS["enc"] = Target(base=None, auth=None, ctx=None, probe=None, get_denied=("dl",),
+                               read_encoded=(ENC,))
+rules = [r for r in helpdoc.default_access(policy.TARGETS["enc"], "agent")["reads"] if r["path"] == ENC]
+check("help: read_encoded's GET rule has the denied segments, its HEAD rule none", rules == [
+      {"methods": ["GET"], "deny_segments": ["dl"], "path": ENC}, {"methods": ["HEAD"], "path": ENC}]
+      and not policy.is_read("enc", "GET", "/a%5C/dl") and policy.is_read("enc", "HEAD", "/a%5C/dl")
+      and policy.is_read("enc", "GET", "/a%5C/log"), rules)
+del policy.TARGETS["enc"]
 
 print("All labgate common checks passed" if not fails else f"{fails} labgate common check(s) failed")
 sys.exit(1 if fails else 0)

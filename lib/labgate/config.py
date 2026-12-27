@@ -21,6 +21,7 @@ Plugins' keys go under plugins.<name>; the caller says which exist (plugin_keys)
 import ipaddress, os, re, stat
 from datetime import timedelta, timezone
 from string import Formatter
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -380,11 +381,23 @@ def _timezone(path, node, key):
     raise _err(path, node, f"{key}: an IANA time zone (Europe/Berlin) or an offset (+01:00), not {v[:40]!r}")
 
 
+def url_ok(text):
+    """Whether text is a URL a target may have: URL's shape, and a port that exists (urlparse raises for one over
+    65535, which only a call or the certificate check would meet)."""
+    if not URL.fullmatch(text):
+        return False
+    try:
+        return urlparse(text).port != 0
+    except ValueError:
+        return False
+
+
 def _url(path, node, key):
     v = _scalar(path, node, key)
-    if not URL.fullmatch(v):
-        raise _err(path, node, f"{key}: https:// and a host name or address, with an optional :port and nothing "
-                               f"after it (https://unifi.home.arpa, https://192.0.2.1, https://proxmox.home.arpa:8006)")
+    if not url_ok(v):
+        raise _err(path, node, f"{key}: https:// and a host name or address, with an optional :port (1 to 65535) and "
+                               "nothing after it (https://unifi.home.arpa, https://192.0.2.1, "
+                               "https://proxmox.home.arpa:8006)")
     return v
 
 

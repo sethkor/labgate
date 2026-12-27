@@ -5,12 +5,14 @@ No extension is asked for, so nothing comes compressed. A message over gateway.m
 name's patch point (tests) is this module's attribute, read at each call. Every import at the top: install.sh swaps
 lib/ under running calls.
 """
-import base64, json, os, re, select, socket, ssl, time
+import base64, hashlib, json, os, re, select, socket, ssl, time
 from urllib.parse import urlparse
 
 from labgate import gateway, http
 
 HEAD_MAX = 64 * 1024   # bytes of the device's answer to the upgrade
+CONNECT_WAIT = 30      # s, for each step of opening the connection
+ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"   # RFC 6455's
 
 
 class NotUpgraded(Exception):
@@ -28,13 +30,15 @@ class ReaderGone(Exception):
 class Socket:
     """A connection to url (https://…, its path the feed's), upgraded. ctx: the target's TLS context (a pinned one
     checks its pin before anything is sent); headers: the credential's. deadline (time.monotonic()'s) bounds every read
-    from then on, whatever keeps arriving: TimeoutError past it. None: 30 s for each wait on the device. reader: a file
-    descriptor this run writes to, watched during every read once it's set (ReaderGone)."""
+    from then on, whatever keeps arriving: TimeoutError past it (connecting: CONNECT_WAIT at most). None: 30 s for
+    each wait on the device. reader: a file descriptor this run writes to, watched during every read once it's set
+    (ReaderGone)."""
 
     def __init__(self, url, ctx, headers=None, deadline=None):
         self.deadline, self.buf, self.reader = deadline, b"", None
         u = urlparse(url)
-        raw = socket.create_connection((u.hostname, u.port or 443), timeout=30 if deadline is None else self._left())
+        raw = socket.create_connection((u.hostname, u.port or 443), timeout=(
+            CONNECT_WAIT if deadline is None else min(CONNECT_WAIT, self._left())))
         try:
             # a device that vanishes without closing is noticed in about a minute, not taken for a quiet one
             raw.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
@@ -88,6 +92,10 @@ class Socket:
         m = re.match(rb"HTTP/1\.[01] ([0-9]{3})(?: |\r|$)", head)
         if m is None or m.group(1) != b"101":
             raise NotUpgraded(int(m.group(1)) if m else 0, head)
+        want = base64.b64encode(hashlib.sha1((key + ACCEPT_GUID).encode(), usedforsecurity=False).digest())
+        if want not in re.findall(rb"(?mi)^sec-websocket-accept:[ \t]*(\S+)[ \t]*\r?$", head):
+            raise ConnectionError("the device's answer to the websocket upgrade doesn't match the request (its "
+                                  "Sec-WebSocket-Accept)")
 
     def _exact(self, n):
         self._arm()
@@ -126,6 +134,8 @@ class Socket:
         payload = b""
         while True:
             b1, b2 = self._exact(2)
+            if b2 & 0x80:   # RFC 6455: a server never masks; its key would be read as the start of the message
+                raise ConnectionError("the device sent a masked websocket frame, which no server may")
             n = b2 & 0x7F
             if n == 126:
                 n = int.from_bytes(self._exact(2), "big")

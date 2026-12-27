@@ -263,6 +263,28 @@ check("command, another plugin's role: refused by the core first", rc == 3 and o
 rc, out, err, log = gw.run(*PUSH, role="vm", stdin="")
 check("command, a role with a prefix: its own plugin's command answers (`vm git push`), never the other's", rc == 1
       and "vm: status|start <id>" in out and "target=git" not in log, (rc, out, err, log))
+for role in ("agent", "admin", "scoped"):
+    rc, out, err, log = gw.run("vm", "status", "110", role=role, stdin="")
+    check(f"another role's prefix from role {role}: refused, its command not run", rc == 3 and out == ""
+          and "vm is only for the vm key" in err and "reason=vm-role" in log, (rc, out, err, log))
+rc, out, err, log = gw.run("status", "110", role="vm", stdin="")
+check("... and from its own it runs", rc == 0 and json.loads(out) == {"vm": "status", "id": "110"}, (rc, out, err))
+boxed = gw_with({"boxes.py": """
+from labgate.targets import Target
+PLUGIN_API = 1
+def box(value, args):
+    raise RuntimeError("s3cret detail")
+def register(api):
+    api.target("boxes", Target(base=lambda env: "https://192.0.2.9", auth=lambda env: {}, ctx=lambda env: None,
+                               probe=("GET", "/"), options={"--box": box}))
+"""})
+rc, out, err, log = boxed.run("boxes", "GET", "/x", "--box", "1", stdin="")
+check("a target's option that raises: its call refused, nothing sent, only the error's type said", rc == 3 and out == ""
+      and "boxes's --box option failed (RuntimeError; refused, nothing sent)" in err and "s3cret" not in err + log
+      and "target=boxes" in log and "reason=plugin-error" in log, (rc, out, err, log))
+rc, out, err, log = boxed.run("nosuch", "GET", "/x", stdin="")
+check("... another call isn't stopped by it", rc == 2 and "reason=usage" in log and "plugin-error" not in log,
+      (rc, err[:200], log))
 rc, out, err, log = gw.run(*PUSH, role="nobody", stdin="")
 check("command, an unknown role: refused by the core first", rc == 3 and out == "" and "reason=unknown-role" in log, (rc, err, log))
 rc, out, err, log = gw.run(*PUSH, "--jq", "env", stdin="")

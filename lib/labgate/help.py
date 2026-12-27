@@ -23,6 +23,7 @@ FORMAT, VERSION = "labgate-help", 1
 # A path word as a client should send it: no space, and no leading - (a gateway older than can't take --)
 PATH_PATTERN = r"(?!-)\S{1,2000}"
 PATH_DESC = "relative to the API root; a leading / is added if missing; may carry a query string"
+BODY_DESC = "JSON request body; none on a GET or HEAD"
 NO_WEBHOOK = "no-webhook-segment"
 GUARDS = ["no-percent", NO_WEBHOOK]   # policy.is_read's (no-percent per rule with read_encoded)
 DOTDOT = "no-dotdot-or-double-slash"
@@ -32,7 +33,8 @@ EXIT = {"0": "done, HTTP status below 400",
         "1": "HTTP 400 or more (stderr: HTTP <status>), or the device couldn't be reached",
         "2": "usage",
         "3": "refused by the gateway, nothing sent (journal event=refused)",
-        "5": "the call was made, but --jq failed on its answer (stderr says why): don't repeat a write",
+        "5": "the call was made, but --jq failed on its answer or it isn't JSON (stderr says why): don't repeat a "
+             "write",
         "255": "ssh itself failed, not the gateway"}
 OPTIONS = [{"name": "jq", "flag": "--jq", "type": "string", "description": "jq filter on the JSON before printing"},
            {"name": "max", "flag": "--max", "type": "integer", "minimum": 0, "default": gateway.DEFAULT_MAX,
@@ -171,7 +173,9 @@ def default_access(t, role):
     if t.read_encoded:
         guards.remove("no-percent")
         reads = [dict(r, guards=["no-percent"] + r.get("guards", [])) for r in reads]
-        reads += [{"methods": ["GET", "HEAD"], "path": p} for p in t.read_encoded]
+        reads += [dict(r, path=p) for p in t.read_encoded for r in (   # get_denied is for these GETs too
+            [{"methods": ["GET"], "deny_segments": sorted(t.get_denied)}, {"methods": ["HEAD"]}] if t.get_denied else
+            [{"methods": ["GET", "HEAD"]}])]
         if w["mode"] == "allowlist":
             w = dict(w, **{k: [dict(r, guards=["no-percent"] + r["guards"]) for r in w[k]]
                            for k in ("allow", "allow_query") if k in w})
@@ -185,7 +189,7 @@ def call_verb(name, methods, description):
                        {"name": "path", "type": "string", "position": 1, "required": True,
                         "pattern": PATH_PATTERN, "description": PATH_DESC},
                        {"name": "body", "type": "json", "position": 2, "required": False,
-                        "encoding": "stdin-json"}]}
+                        "encoding": "stdin-json", "description": BODY_DESC}]}
 
 
 def call_text(t):

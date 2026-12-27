@@ -490,6 +490,8 @@ J = [
     line(26, "agent", "pve", "PUT", "/nodes/pve-1/qemu/111/config?digest_…", "200"),
     line(27, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/112?purge", "200"),       # not as labgate logs one
     line(17, "agent", "other", "DELETE", "/x", "200"),
+    line(33, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/115", "\u00b2"),           # no status labgate logs (forged)
+    line(34, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/115", "2000"),
     line(20, "agent", "hass", "WS", "type:call_service", "200"),
     line(21, "agent", "hass", "WS", "type:get_states", "200"),                      # a read
     line(22, "agent", "hass", "WS", "type:supervisor/api", "200"),                  # maybe a read (method get)
@@ -528,6 +530,8 @@ check("suggest pve: a path with _ says the audit log may have rewritten it",
 check("suggest pve: no read, admin call, failed-only, unanswered, other target's or vm verb as a rule",
       not any(w in out for w in ("/version", "999", "/qemu/107", '"/x"', "/vms/110", "rollback"))
       and "snapshot/bad: every one failed" in out, out)
+check("suggest pve: a line whose status isn't three digits is passed over, not a crash", "/qemu/115" not in out
+      and "Traceback" not in err, (out, err))
 check("suggest pve: admin and a role the gateway hasn't are left out and said, not a failed run",
       "1 admin call(s) left out" in out and "1 call(s) as role root left out" in out and "/qemu/108" not in out, out)
 check("suggest pve: a cut path and a redacted query string each said, neither a rule",

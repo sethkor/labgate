@@ -16,7 +16,7 @@ Every import at the top (install.sh swaps lib/ under running calls).
 import contextlib, fcntl, json, os, re, signal, sys, time
 from urllib.parse import urlparse
 
-from labgate import gateway, http, policy, websocket
+from labgate import common, gateway, http, policy, websocket
 
 OPTIONS = ("seconds", "events", "match")
 DEFAULT_SECONDS = 30
@@ -76,7 +76,7 @@ def parse(target, arg):
             bad(f"{name} is a whole number from 1 to {most}; gateway.{key} in {gateway.CONFIG_FILE} sets the most")
         return n
     try:
-        msg = json.loads(arg)
+        msg = common.load_json(arg)
     except ValueError:
         msg = None
     if not isinstance(msg, dict):
@@ -201,7 +201,7 @@ def collect(ws, event, seconds, events, match, answer):
         while True:
             text = ws.recv()
             try:
-                obj = json.loads(text)
+                obj = common.load_json(text)
             except ValueError:   # a keep-alive that isn't JSON
                 continue
             got = event(obj) if isinstance(obj, dict) else None

@@ -18,6 +18,17 @@ def clean(v, limit=200):
     return (v[:limit] + "…") if len(v) > limit else (v or "-")
 
 
+def load_json(text):
+    """json.loads for text from outside: whatever it can't read is a json.JSONDecodeError, too deeply nested
+    (RecursionError) or with a number too long (a plain ValueError) included."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        raise
+    except (RecursionError, ValueError) as e:
+        raise json.JSONDecodeError(f"can't be read ({type(e).__name__})", "", 0) from None
+
+
 def next_id(prefix, seq_file, boot_file=BOOT_ID_FILE):
     """"<prefix>-<boot id's first 8>-<seq>": seq counts from 1 each boot, flocked in seq_file (made 0600, its directory
     0700). The boot id unreadable: "noboot"; the file unusable: seq "?" (an id is still returned, gaps show in the

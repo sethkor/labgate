@@ -21,10 +21,10 @@ November 2026. Slack moves its UI now and then, so follow their page if a label 
 | 🔑 `setkey` / `delkey` | Alerts | "starting" before it prompts, then the outcome | **Refused** if "starting" can't post (fail closed). A lost outcome is spooled |
 | 👤 admin call | Routine | Before it acts, grouped | Goes ahead, spooled, posted late |
 | ✏️ caller-role write | Routine | Before it is sent, grouped | Goes ahead, spooled, posted late |
-| ⛔ security refusal | Alerts | `setkey`/`delkey` from a non-admin key, a reserved key name, an unknown role, a client trying the Slack flush or the secrets fetch, setup run over SSH, a credential a secret source couldn't give, a write outside a target's `writes:`, a write past the caller's write budget (`write-budget`), a `--jq` filter naming a module, file or environment word (`bad-jq`), `--binary` where it can't be used (`bad-binary`), an upload option that can't be used (`bad-upload`) | Spooled |
+| ⛔ security refusal | Alerts | When a call is refused for one of [these reasons](#security-refusals), grouped | Spooled |
 | 🔒 certificates, credential and plugin warnings | Alerts | Certificates daily while there's a problem, then once when it's fixed; the others when they happen | Spooled |
 
-Reads (unless a plugin posts one), typos and usage errors other than `bad-jq`, `bad-binary` and `bad-upload` stay in the journal only. Every post ends with the id of its journal line.
+Reads (unless a plugin posts one) and refusals for any other reason, such as a typo, stay in the journal only. Every post ends with the id of its journal line.
 
 - **Routine posts fail loud, never quiet.** The routine channel is used only when `notify.slack.routine_webhook_file`
   is set and the file exists. Without it, writes and admin calls post to the alerts channel. A routine post the
@@ -45,12 +45,46 @@ Reads (unless a plugin posts one), typos and usage errors other than `bad-jq`, `
   posted to the alerts channel, exit 3, nothing sent, until that window ends. The admin key and runs on the
   gateway's console are exempt. If the budget's state file can't be used, it fails open (writes aren't counted;
   each then posts on its own). One gateway can have its own budget without its own `labgate.yaml` (several
-  gateways sharing one file): a root-owned file `max-writes-per-window` beside `labgate.yaml` holding one number,
-  0 to 999, takes the place of the setting. A file that's there but isn't one such line is ignored, so a bad file
-  never lifts the budget.
+  gateways sharing one file): a file `max-writes-per-window` (root's, mode 0644) beside `labgate.yaml` holding one number,
+  0 to 999, takes the place of the setting. A file that can't be read or isn't one such line is ignored, and the
+  setting counts.
 - **Escaping:** `&`, `<` and `>` in client-supplied text are escaped and backticks are replaced, so a path can't
   mention a channel or a user. Every character that isn't printable but a space (CR and LF included) becomes
   U+FFFD, so a path can't end its code span.
+
+### Security refusals
+
+A ⛔ post about a refused call names one of these reasons, and the journal has the same word as `reason=`. These
+post ⛔ too, in words of their own:
+
+- a `setkey` that turns off a device's certificate check (`<NAME>_TLS_INSECURE`);
+- an [`--import-keys`](admin-keys.md#keys-from-a-secret-source) that was refused, or that stopped because a device didn't
+  accept its new key, and one that worked but turned off a certificate check or changed `HL_TARGETS`, the list of devices
+  in use;
+- the [boot fetch](design.md#the-boot-fetch-and-its-cache)'s copy of your keys being dropped, because no fetch has worked
+  for 48 hours.
+
+The reasons:
+
+| Reason | What was refused |
+|---|---|
+| `setkey-not-admin`, `delkey-not-admin` | `setkey` or `delkey` from any key but the admin one |
+| `setkey-reserved`, `delkey-reserved` | `setkey` or `delkey` of a name ending in `_URL` or containing `SLACK` |
+| `setkey-from-source`, `delkey-from-source` | `setkey` or `delkey` of a key your deploy delivers ([admin-keys.md](admin-keys.md#keys-from-a-secret-source)) |
+| `setkey-not-allowed` | `setkey` of a name that isn't in the gateway's `setkey-keys` file, if it has one |
+| `not-allowed` | A call the device's rules or labgate's own don't allow: a write outside `writes:`, a file outside `downloads:`, a path that UniFi Access's or Frigate's checks refuse, a method labgate doesn't send, a path with a `#` or over 1000 characters, or an upload over `gateway.max_upload_mib` |
+| `write-budget` | A write past the caller's write budget (above) |
+| `unknown-role` | Any call from a key whose role the gateway doesn't have |
+| `secret-unavailable` | A call that needs a key its secret source didn't give, or any call while a key is in both the secrets file and the `secret-refs` file, or a secret reference is somewhere it mustn't be ([design.md](design.md#secret-sources)) |
+| `slack-flush-restricted`, `fetch-secrets-restricted`, `import-keys-restricted` | `--slack-flush`, `--fetch-secrets` or `--import-keys` over SSH: they run on the gateway only |
+| `actions-role` | `--actions`, the timed actions, as any role but the caller's |
+| `setup-not-local` | `init` or `allow` over SSH: they run on the gateway only |
+| `bad-jq` | A `--jq` filter that names a module, a file or the environment |
+| `bad-binary`, `bad-upload` | `--binary`, or an option that sends a file, on a call that can't use it |
+| `git-role`, `git-key-cap` | Nothing in labgate: these are kept for a plugin that takes a `git push` |
+
+A plugin can post reasons of its own, as the [AWS](aws.md) and [GitHub](github.md) ones do. If a plugin that adds roles
+is left out, a call from a key with such a role posts too, as `plugin-` and the plugin's name, or `plugin-left-out`.
 
 ## 1. Channels
 
@@ -104,10 +138,24 @@ chown root:labgate /etc/labgate/slack-webhook
 chmod 0640 /etc/labgate/slack-webhook
 ```
 
-The file must hold the URL and nothing else, on one line. `/etc/labgate/slack-webhook` and the group `labgate` are
-the defaults these docs use. The installer sets the real ones (`install.sh --slack-webhook FILE` installs the alerts
-webhook this way). A routine webhook goes in its own file the same way, for example
-`/etc/labgate/slack-webhook-routine`. Then point `labgate.yaml` at the files. `labgate-api init`, as root,
+The file must hold the URL and nothing else, on one line. A routine webhook goes in its own file the same way,
+`/etc/labgate/slack-webhook-routine`.
+
+Or let the installer do it. **If you installed labgate with `--shared-host`, add `--shared-host` to the command below:**
+without it, nobody but the gateway's user can log in to that machine over SSH any more, you included. If you used
+`--no-auto-updates`, add that too, or automatic updates get installed ([why](design.md#installshs-options)).
+
+Put each URL in a file of its own on the gateway. Download and unpack the release you have installed again if its files
+are gone (the guided installer and cloud-init delete them). Then, as root, in the unpacked release:
+
+```sh
+./install.sh --slack-webhook ./alerts-webhook --slack-routine-webhook ./routine-webhook
+```
+
+Give either option or both. It checks that each file holds one webhook URL, and installs them under the two names above with
+the right owner and mode. Your keys, `labgate.yaml` and secrets stay as they are. Then delete your copies of the files.
+
+Either way, then point `labgate.yaml` at the files. `labgate-api init`, as root,
 sets the first one; the rest you add by hand:
 
 ```yaml
@@ -117,7 +165,11 @@ notify:
     routine_webhook_file: /etc/labgate/slack-webhook-routine   # optional: writes and admin calls
     alerts_label: "#labgate-alerts"     # how messages name each channel
     routine_label: "#labgate"
+    webhook_source: "the installer's webhook file"   # optional: where your webhooks come from
 ```
+
+`webhook_source` is only text, at most 120 characters. When someone tries to save a Slack webhook with `setkey`, the refusal
+says that it's deployed separately and shows this, so say where you'd change it, such as "the deploy repository".
 
 ## 4. Test it
 

@@ -139,3 +139,15 @@ Name only workflows that check code, never ones that deploy or release: a re-run
 whoever started it, and `dispatch` runs the copy of the workflow file on the branch the agent names, which the agent
 may have changed. `dispatch` takes a branch only, never a tag. An invitation with Admin access is never accepted; you
 accept that one yourself.
+
+**GitHub at another address.** The gateway talks to `https://api.github.com`. If your GitHub is your company's own
+(GitHub Enterprise), set `api_url` to its API's address, with no `/` at the end:
+
+```yaml
+plugins:
+  gh:
+    api_url: https://github.example.com/api/v3
+```
+
+labgate is tested only against a stand-in for github.com's API, never a GitHub Enterprise server, so try it on a test
+repository first. The bot's token goes to whatever address this names, and that server's certificate is always checked.

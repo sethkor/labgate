@@ -8,6 +8,7 @@ cat >&2 <<'WARN'
 * keys. For real use install it on a dedicated guest: README.md, "Install".                    *
 ************************************************************************************************
 WARN
+# LABGATE_KEYS and LABGATE_CONFIG (docker run -e): where the two files are mounted, if not at these paths
 keys=${LABGATE_KEYS:-/run/labgate/authorized_keys}
 [[ -r $keys ]] || { echo "labgate: mount your authorized_keys at $keys (see README.md, Try it)" >&2; exit 1; }
 ssh-keygen -A >/dev/null

@@ -87,6 +87,15 @@ def _bool(path, node, key):
     return v in ("true", "yes")
 
 
+def _api_url(path, node, key):
+    """GitHub's API's address; its port, when it names one, 1 to 65535."""
+    v = config._matching(API_URL, "https://<host>[:port][/path], no trailing /")(path, node, key)
+    port = re.match(r"https://[^:/]+:([0-9]+)", v)
+    if port and not 1 <= int(port.group(1)) <= 65535:
+        raise config._err(path, node, f"{key}: the port must be 1 to 65535")
+    return v
+
+
 def _repo_key(path, node, key, name):
     owner, _, repo = name.partition("/")
     if not (LOGIN.fullmatch(owner) and REPO.fullmatch(repo)):
@@ -647,7 +656,7 @@ def register(api):
     api.config_key("repos", _repos, {})
     api.config_key("protected_labels", _labels, frozenset())
     api.config_key("denylist", lambda p, n, k: config._file_path(p, n, k, home=False), None)
-    api.config_key("api_url", config._matching(API_URL, "https://<host>[:port][/path], no trailing /"), API)
+    api.config_key("api_url", _api_url, API)
     api.config_key("rerun", _workflows, {})
     api.config_key("dispatch", _workflows, {})
     api.config_key("accept_invitations", _bool, False)

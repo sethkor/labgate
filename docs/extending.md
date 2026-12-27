@@ -223,8 +223,8 @@ What each part does:
 - `_url` and `_writes`: the checks for its two settings. A bad value stops every call and names the file and line,
   as a bad `labgate.yaml` does.
 - `register(api)`: what labgate calls to load it. `api.target` adds the target; `api.config_key` the settings.
-  `lib/labgate/plugins.py` lists the rest a plugin can add (roles, check lines, timed actions,
-  [commands and `--help` lines](#a-command-that-isnt-a-call-to-a-device)).
+  `lib/labgate/plugins.py` lists the rest a plugin can add (roles, [lines in `check`](#a-line-of-your-own-in-check), timed
+  actions, [commands and `--help` lines](#a-command-that-isnt-a-call-to-a-device)).
 
 **3. Put it on the gateway**, as root, owned by root and not writable by anyone else (from the unpacked
 release or a clone; or save the file above):
@@ -368,6 +368,12 @@ the timer on:
 systemctl enable --now labgate-actions.timer
 ```
 
+The service is locked down: an action can use the network and write to labgate's own directory
+(`/var/lib/labgate`), but it can't reach the machine's hardware (a USB or serial device, say), change kernel settings
+or use Bluetooth. If yours needs hardware or Bluetooth, run `systemctl edit labgate-actions.service` and add only the
+line it needs under `[Service]`: `PrivateDevices=no` for hardware, `RestrictAddressFamilies=AF_BLUETOOTH` for
+Bluetooth (it adds to the list that's there). An upgrade doesn't overwrite this.
+
 Each run's results go to the journal: `journalctl -u labgate-actions`. The Docker try container
 ([README](../README.md#try-it-in-10-minutes-docker-try-only)) runs no timers, so actions don't run there.
 
@@ -459,6 +465,29 @@ def register(api):
 - **`api.usage(call, note)`** adds a line to `labgate-api --help`, after labgate's own: up to 20 lines a plugin, 60
   characters for the call and 100 for the note, on one line each. `help` and `help --json` don't list
   a plugin's commands.
+
+### A line of your own in `check`
+
+`ssh labgate check` prints a line for each device. A plugin can add its own after them with `api.check_line(fn)`, to say
+whether what it needs is there. This whole plugin, `/etc/labgate/lib/plugins/notesbox.py`, does only that:
+
+```python
+PLUGIN_API = 1
+
+
+def notes_line(env, ts):
+    return "notesbox: " + ("its token is set" if env.get("NOTES_BOX_TOKEN") else "no NOTES_BOX_TOKEN yet")
+
+
+def register(api):
+    api.check_line(notes_line)
+```
+
+- `env` is secrets.env, with the keys that come from a [secret source](design.md#secret-sources) too, and `ts` the
+  enabled targets. Return one line, or a list of them.
+- For a key from a secret source that the last fetch didn't get, `env.get` raises an error rather than returning nothing.
+- **Your agent can run `check` too**, so never put a secret in the line.
+- If the function fails, `check` prints `plugin check line error:` and why in its place, and goes on.
 
 ### Keep the plugin's secret its own
 

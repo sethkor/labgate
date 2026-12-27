@@ -4,6 +4,7 @@ lib/plugins/. Every refused call must leave the stand-in unrun. The renewal runs
 from the gateway through role aws-renew, the certificate signed and installed, and the CLI's config naming the new
 pair. Needs python3-yaml and openssl (OpenSSL 3), as the other suites."""
 
+import fcntl
 import fnmatch
 import json
 import os
@@ -45,6 +46,8 @@ elif args[:2] == ["ec2", "describe-regions"] and "--max-items" in args:
     sys.exit(252)
 elif args[:2] == ["s3api", "list-buckets"] and "--query" in args and "BIG" in args:
     sys.stdout.write("x" * (1024 * 1024 + 10))
+elif args[:2] == ["s3", "ls"] and "s3://big" in args:
+    sys.stdout.write("x" * (1024 * 1024 + 10))
 elif args[:2] == ["s3", "ls"]:
     print("2026-01-01 00:00:00 a-bucket")
 else:
@@ -63,15 +66,6 @@ def have_openssl3():
     except OSError:
         return False
     return out.startswith("OpenSSL 3")
-
-
-def have_not_before():
-    """openssl x509 -not_before (OpenSSL 3.4 or later), wherever the build prints its help."""
-    try:
-        p = subprocess.run(["openssl", "x509", "-help"], capture_output=True, text=True, check=False)
-    except OSError:
-        return False
-    return "-not_before" in p.stdout + p.stderr
 
 
 class AwsPlugin(unittest.TestCase):
@@ -200,6 +194,16 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("a-bucket", out)
         self.assertNotIn("--max-items", self.runs()[0]["argv"])
+        rc, _, err, _ = gw.run("aws", "prod", "s3", "ls", "--output", "text")   # what it answers in anyway
+        self.assertEqual(rc, 0, err)
+
+    def test_s3_ls_refuses_what_it_would_drop(self):
+        gw = self.gateway()
+        self.pair(gw)
+        for words, why in ((("--query", "Buckets[].Name"), "takes no --query"),
+                           (("--output", "json"), "answers in text only"),
+                           (("--max-items", "5"), "takes no --max-items")):
+            self.refused(gw, "prod", "s3", "ls", *words, code=2, why=why)
 
     def test_versions_one_s3_page(self):
         """list-object-versions with S3's own page size: --no-paginate in place of --max-items, the rest as given."""
@@ -289,6 +293,12 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(len(cut), 1, audit)
         self.assertIn("path=prod/s3api/list-buckets_--query_BIG", calls[cut[0]])
         self.assertTrue(refused and cut[0] < refused[0], audit)
+        self.assertIn("--query, --max-items or a prefix", err)
+        rc, _, err, _ = gw.run("aws", "prod", "s3", "ls", "s3://big")   # never told to use an option it refuses
+        self.assertEqual(rc, 3, err)
+        self.assertIn("a narrower prefix", err)
+        self.assertNotIn("--query", err)
+        self.assertNotIn("--max-items", err)
 
     # --- calls that are refused, nothing run ---------------------------------------------------------------------
 
@@ -335,9 +345,59 @@ class AwsPlugin(unittest.TestCase):
 
     def test_no_certificate_yet(self):
         gw = self.gateway()
-        self.refused(gw, "whoami", why="no certificate yet")
+        _, audit = self.refused(gw, "whoami", why="no certificate yet")
+        self.assertIn("reason=aws-not-configured", audit)
         _, out, _, _ = gw.run("check", role="admin")
         self.assertIn("no certificate yet", out)
+
+    def test_not_configured(self):
+        """An ARN missing from labgate.yaml, or a CLI home others can read: refused before the CLI runs."""
+        for key in ("trust_anchor_arn", "profile_arn", "role_arn"):
+            with self.subTest(key=key):
+                gw = self.gateway()
+                self.pair(gw)
+                text, n = re.subn(rf"(?m)^    {key}: .*\n", "", read(gw.config))
+                self.assertEqual(n, 1)
+                with open(gw.config, "w") as f:
+                    f.write(text)
+                _, audit = self.refused(gw, "prod", "iam", "list-roles", why=f"no plugins.aws.{key} in ")
+                self.assertIn("reason=aws-not-configured", audit)
+        gw = self.gateway()
+        self.pair(gw)
+        home = os.path.join(gw.home, ".local", "state", "labgate", "aws", "cli-home")
+        os.mkdir(home)
+        os.chmod(home, 0o755)
+        _, audit = self.refused(gw, "prod", "iam", "list-roles", why="isn't the gateway user's own and 0700")
+        self.assertIn("reason=aws-not-configured", audit)
+        os.chmod(home, 0o700)
+        rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
+        self.assertEqual(rc, 0, err)
+
+    def test_two_calls_at_once_then_busy(self):
+        """The cap: with one of the two slots held a call goes; with both it's refused, nothing run."""
+        gw = self.gateway()
+        self.pair(gw)
+        plugin = os.path.join(gw.dir, "lib", "plugins", "aws.py")
+        text, n = re.subn(r"(?m)^BUSY_WAIT = 30 ", "BUSY_WAIT = 0 ", read(plugin))   # not 30 s of the suite's time
+        self.assertEqual(n, 1)
+        with open(plugin, "w") as f:
+            f.write(text)
+        held = []
+        for n in (0, 1):
+            fd = os.open(os.path.join(gw.home, ".local", "state", "labgate", f"aws-slot-{n}"),
+                         os.O_RDWR | os.O_CREAT, 0o600)
+            self.addCleanup(os.close, fd)
+            held.append(fd)
+        fcntl.flock(held[0], fcntl.LOCK_EX)
+        rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
+        self.assertEqual(rc, 0, err)
+        os.unlink(self.log)
+        fcntl.flock(held[1], fcntl.LOCK_EX)
+        _, audit = self.refused(gw, "prod", "iam", "list-roles", why="2 calls already running")
+        self.assertIn("reason=aws-busy", audit)
+        fcntl.flock(held[0], fcntl.LOCK_UN)
+        rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
+        self.assertEqual(rc, 0, err)
 
     def test_not_with_device_targets(self):
         gw = self.gateway(targets="targets:\n  unifi-network:\n    url: https://unifi.example.com\n")
@@ -383,6 +443,11 @@ class AwsPlugin(unittest.TestCase):
         (t,) = [t for t in json.loads(out)["targets"] if t["name"] == "aws"]
         self.assertEqual(sorted(v["name"] for v in t["verbs"]), ["accounts", "read", "whoami"])
         self.assertTrue(all(v["effect"] == "read" for v in t["verbs"]))
+        (verb,) = [v for v in t["verbs"] if v["name"] == "read"]
+        self.assertIn("s3 ls (text only: it takes no query, max_items or output json)", verb["description"])
+        # the MCP adapter doesn't send a value that's the default, so output json would never reach s3 ls's refusal
+        (output,) = [p for p in verb["params"] if p["name"] == "output"]
+        self.assertNotIn("default", output)
 
     # --- the hardened option: plugins.aws.reads_file -----------------------------------------------------------
 
@@ -617,7 +682,7 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(got["posted"], "unnotified")   # notify: none: it went to the journal
         self.assertEqual(self.runs(), [])
 
-    @unittest.skipUnless(have_not_before(), "needs openssl x509 -not_before (OpenSSL 3.4 or later)")
+    @unittest.skipUnless(have_openssl3(), "needs OpenSSL 3")
     def test_install_refuses_a_certificate_not_valid_yet(self):
         gw = self.gateway()
         ca = os.path.join(self.tmp, "ca")
@@ -630,10 +695,20 @@ class AwsPlugin(unittest.TestCase):
             f.write(p.stdout)
         with open(ext, "w") as f:
             f.write("extendedKeyUsage = clientAuth\n")
-        start = time.strftime("%Y%m%d%H%M%SZ", time.gmtime(time.time() + 3600))   # an hour ahead
-        subprocess.run(["openssl", "x509", "-req", "-in", csr, "-CA", os.path.join(ca, "ca.crt"), "-CAkey",
-                        os.path.join(ca, "ca.key"), "-not_before", start, "-days", "1", "-extfile", ext, "-out",
-                        cert], capture_output=True, check=True)
+        # openssl ca sets the dates in every OpenSSL 3 (x509 -not_before needs 3.4, and Debian 12 has 3.0)
+        conf, serial, index = (os.path.join(self.tmp, n) for n in ("ca.cnf", "serial", "index"))
+        with open(conf, "w") as f:
+            f.write(f"[ca]\ndefault_ca = c\n[c]\ndatabase = {index}\nserial = {serial}\nnew_certs_dir = {self.tmp}\n"
+                    "default_md = sha256\npolicy = p\n[p]\ncommonName = supplied\n")
+        with open(serial, "w") as f:
+            f.write("02\n")
+        open(index, "w").close()
+        start, end = (time.strftime("%Y%m%d%H%M%SZ", time.gmtime(time.time() + h * 3600)) for h in (1, 25))
+        p = subprocess.run(["openssl", "ca", "-batch", "-notext", "-config", conf, "-in", csr, "-cert",
+                            os.path.join(ca, "ca.crt"), "-keyfile", os.path.join(ca, "ca.key"), "-startdate", start,
+                            "-enddate", end, "-extfile", ext, "-out", cert], capture_output=True, text=True,
+                           check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
         with open(cert) as crt:
             p = subprocess.run([ssh, "gw", "install"], stdin=crt, capture_output=True, text=True, check=False)
         self.assertEqual(p.returncode, 3, p.stderr)
@@ -722,6 +797,13 @@ class Pins(unittest.TestCase):
         for name in ("AWS_CLI_VERSION", "HELPER_VERSION"):
             self.assertRegex(text, rf"(?m)^{name}=[0-9]+\.[0-9]+\.[0-9]+$")
         self.assertNotRegex(text, r"curl[^\n]*\|\s*(ba)?sh")
+
+    def test_every_setting_is_in_the_docs(self):
+        keys = re.findall(r'api\.config_key\("([a-z_]+)"', read(PLUGIN))
+        self.assertIn("session_name", keys)
+        text = read(os.path.join(ROOT, "docs", "aws.md"))
+        for k in keys:   # in a table, or in an example's labgate.yaml
+            self.assertRegex(text, rf"(?m)^\| `{k}` \||^ +{k}:", k)
 
     def test_deny_list_is_the_docs(self):
         """docs/aws.md's sample policy denies the plugin's DENY_IAM, action for action."""

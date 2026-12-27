@@ -11,8 +11,8 @@ Thanks for your interest. labgate starts with a narrow front door, and this page
 
 ## Pull requests
 
-For now, **pull requests are limited to collaborators**. Outside pull requests will open up later, after the first
-integration's release; until then, an integration request or a discussion is the way to propose a change.
+For now, **pull requests are limited to collaborators**. Outside pull requests will open up later, once the review
+setup described below is settled; until then, an integration request or a discussion is the way to propose a change.
 
 Why: changes here are reviewed with the help of an AI agent, and an outside diff is untrusted input to that
 reviewer (prompt injection) until its review setup is settled. labgate holds device keys, so the review has to be
@@ -130,21 +130,26 @@ rest. A tag push on its own releases nothing.
 2. On your own machine, tag `main`'s head (that merge, with nothing merged after it) with an SSH key listed in
    `.github/allowed_signers`, and push the tag:
    `git -c gpg.format=ssh -c user.signingkey=<your key> tag -s vX.Y.Z -m "labgate vX.Y.Z" -m "<summary>" <merge>`,
-   then `git push origin vX.Y.Z`. The summary, everything in the tag's message after its first line and a blank line,
-   says in a few plain sentences what changed since the last release; it becomes the top of the release notes, and a
-   tag without one is refused. For a longer one in Markdown, write the whole message to a file and tag with
-   `-F <file> --cleanup=whitespace` instead of the `-m`s (the default cleanup drops lines starting with `#` as
-   comments), and leave a blank line after the first: git reads every line before the first blank one as the subject.
+   then run the site-data scan again ([above](#pull-requests)), since CI scans a tag only after it's public, and read
+   the lines that start with `tags/vX.Y.Z:`. If your denylist has your own name, the scan always reports it, in commits
+   and in the tagger line of each tag (once for each pattern that line matches): those are expected, and any other for
+   the new tag means delete it and tag again. Then `git push origin vX.Y.Z`. The summary, everything in the tag's
+   message after its first line and a blank line, says in a few plain sentences what changed since the last release; it
+   becomes the top of the release notes, and a tag without one is refused. For a longer one in Markdown, write the whole
+   message to a file and tag with `-F <file> --cleanup=whitespace` instead of the `-m`s (the default cleanup drops lines
+   starting with `#` as comments), and leave a blank line after the first: git reads every line before the first blank
+   one as the subject.
    Keep that key off GitHub, protected by a passphrase, and out of any ssh-agent an automated session (CI, a coding
    agent) can reach: a signature is the one thing a consumer checks that a stolen GitHub login alone can't make.
 3. **Actions → Release → Run workflow**, branch `main`, version `vX.Y.Z`. The workflow refuses unless you started it, on
    `main`, and `tools/verify-release-tag.sh` passes (vX.Y.Z, matching `VERSION`, signed by an allowed key, with a
    summary, on `main`'s first-parent history) with the tag on the commit the run is for. The CI checks
    aren't run a second time: it waits for the run that commit had on `main` after its merge, and refuses unless that
-   run passed (`tools/main-ci-passed.sh`). If a check failed there only because a download did, say, re-run its failed
-   jobs, then run the workflow again. If that run was cancelled before it started, because a newer push to `main`
-   arrived while it waited, it has no failed jobs: use "Re-run all jobs" on it, and once it has passed, "Re-run failed
-   jobs" on the Release run that refused (a new Release run would be for `main`'s newer head, and refuse the tag).
+   run passed (`tools/main-ci-passed.sh`). If a check failed there only because a download did, say, use "Re-run failed
+   jobs" on that run. If it was cancelled before it started, because a newer push to `main` arrived while it waited, it
+   has no failed jobs: use "Re-run all jobs" on it. Either way, once it has passed, use "Re-run failed jobs" on the
+   Release run that refused, which keeps its commit (if `main` has moved since, a new Release run would be for the
+   newer head, and refuse the tag).
    It then publishes the tarball (without CI, tests or the dev tooling), the guided installer
    `labgate-install.sh` with the version and the tarball's sha256 built in (`tools/pin-installer.sh`), the Claude
    Desktop extension `labgate-vX.Y.Z.mcpb` (`tools/build-mcpb.py`, which takes its version from `VERSION`), `SHA256SUMS`

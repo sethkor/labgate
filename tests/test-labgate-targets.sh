@@ -510,7 +510,8 @@ with stubhttp.Stub() as a, stubhttp.Stub() as b:
         a.requests.clear(); b.requests.clear()
         rc, out, err, log = gw.run(name, m, path, env=bundle(a, b), stub=a)
         check(f"redirect, {name} {m} {path}: an error, nothing else is called", rc == 1 and not out and not b.requests
-              and len(a.requests) == 1 and "Redirected: HTTP 307" in err and "status=error:Redirected" in log,
+              and len(a.requests) == 1 and "Redirected: HTTP 307" in err and "in labgate.yaml (url:" in err
+              and "status=error:Redirected" in log,
               (rc, out, err, log, a.requests, b.requests))
         check("... which says where to, without the query string", "s3cret" not in err + log
               and (path.endswith("nowhere") or "/there" in err or "/x" in err), err)

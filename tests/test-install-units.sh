@@ -3,9 +3,10 @@
 # functions called with a temporary HOME_DIR, so these run anywhere, as any user, and test install.sh itself, not
 # the labgate.yaml loader that refuses most of the same paths first. Each refusal must be install.sh's own message.
 # check_own_path and check_paths (the early refusals), conf_paths (it refuses when it can't check), put (root's
-# writes: only into a directory only root can write, where a stale .labgate-new is removed, never followed) and fix_own
-# (owner and mode through descriptors, never through a link). own_paths runs as root with a real gateway user: CI's
-# install job covers it.
+# writes: only into a directory only root can write, where a stale .labgate-new is removed, never followed, and a
+# write that fails stops the run), install_sshd when sshd -t refuses, reload_services, and fix_own (owner and mode
+# through descriptors, never through a link). own_paths runs as root with a real gateway user: CI's install job
+# covers it.
 # The functions under test read globals install.sh defines (HOME_DIR, USER_NAME, DRY_RUN, CONFIG), set here; and
 # some of install.sh's are replaced by stand-ins, called from inside it.
 # shellcheck disable=SC1091,SC2034,SC2329
@@ -51,6 +52,14 @@ stdin_help() {
   bash -s -- --help < "$here/../install.sh" > "$t/out" 2>&1 && grep -q '^Usage: ' "$t/out" && grep -q -- '--check-keys' "$t/out"
 }
 verdict "fed on stdin (bash -s -- --help < install.sh): it runs and prints the usage" stdin_help
+options_documented() {   # docs/design.md's table of options: --help's, no more and no fewer
+  bash "$here/../install.sh" --help | grep -oE '^  --[a-z-]+' | tr -d ' ' | sort > "$t/said"
+  # shellcheck disable=SC2016  # Markdown's backticks
+  sed -n '/^### `install.sh`/,/^## /p' "$here/../docs/design.md" |
+    grep -oE '^[|] `--[a-z-]+' | tr -d '|` ' | sort > "$t/listed"
+  [[ -s $t/said ]] && diff "$t/said" "$t/listed" > "$t/out"
+}
+verdict "docs/design.md lists the options --help does" options_documented
 sourced_quiet() {
   # shellcheck disable=SC2016  # expanded by the inner bash
   bash -c 'source "$1" --help --check-keys; declare -F check_keys >/dev/null && declare -F main >/dev/null && echo SOURCED' \
@@ -281,6 +290,47 @@ if [[ $(uname) == Linux && $(id -u) == 0 ]]; then
   done
   verdict "  the link's directory target untouched" test -z "$(ls -A "$t/target-dir")"
   verdict "  the link's file target untouched" test "$(cat "$t/target-file") $(stat -c %a "$t/target-file")" = "keep 640"
+
+  # put, called as install.sh calls it (in an ||, so set -e is off inside it), when a step fails: the run stops, the
+  # file is as it was, "wrote" isn't said, and no temporary file is left
+  mkdir "$t/tmp"
+  put_with() {  # put_with <cat|install|mv>: that command fails, cat and install after writing a part of the file
+    export TMPDIR=$t/tmp
+    case $1 in
+      cat) cat() { printf 'par'; return 1; } ;;
+      install) install() { printf 'par' > "${!#}"; return 1; } ;;
+      mv) mv() { return 1; } ;;
+    esac
+    put 0644 root:root "$t/rootonly/c" <<<"new-c" || true
+  }
+  for step in cat install mv; do
+    printf 'old-c\n' > "$t/rootonly/c"
+    check "$t/rootonly/c not written" "put: $step fails: the run stops" put_with "$step"
+    verdict_not "  and it doesn't say it wrote it" grep -q "wrote" "$t/out"
+    verdict "  the file is as it was" test "$(cat "$t/rootonly/c")" = "old-c"
+    verdict "  no temporary file left" test -z "$(ls -A "$t/tmp")" -a ! -e "$t/rootonly/c.labgate-new"
+  done
+
+  # install_sshd when sshd -t refuses (sshd is a stand-in): only what this run did is undone
+  sshd_run() {  # sshd_run <sshd -t's exit status>
+    SSHD_VERDICT=$1 SHARED_HOST=0
+    sshd() { return "$SSHD_VERDICT"; }
+    install_sshd
+  }
+  mkdir -m 0755 "$t/sshd.d"; SSHD_DROPIN=$t/sshd.d/50-labgate.conf
+  check "removed it, sshd's config is as before" "install_sshd: refused, no drop-in before" sshd_run 1
+  verdict "  the new drop-in removed" test -z "$(ls -A "$t/sshd.d")"
+  printf '# an older release\n' > "$SSHD_DROPIN"
+  check "put the previous one back, sshd's config is as before" "install_sshd: refused, a drop-in replaced" sshd_run 1
+  verdict "  the previous drop-in is back" test "$(cat "$SSHD_DROPIN")" = "# an older release"
+  verdict "  and nothing else is there" test "$(ls -A "$t/sshd.d")" = 50-labgate.conf
+  check ok "install_sshd: accepted" sshd_run 0
+  verdict "  the new drop-in in place" grep -qx "Match User $USER_NAME" "$SSHD_DROPIN"
+  verdict "  and nothing else is there" test "$(ls -A "$t/sshd.d")" = 50-labgate.conf
+  cp "$SSHD_DROPIN" "$t/dropin"
+  check "didn't change $SSHD_DROPIN, so it's left as it was" "install_sshd: refused, the drop-in unchanged" sshd_run 1
+  verdict "  the drop-in is still there" cmp "$t/dropin" "$SSHD_DROPIN"
+  verdict "  and nothing else is there" test "$(ls -A "$t/sshd.d")" = 50-labgate.conf
   DRY_RUN=1
 
   script -qec "bash $here/as-user-probe.sh $here/../install.sh nobody" /dev/null 2>&1 | tr -d '\r' > "$t/out"
@@ -296,16 +346,17 @@ if [[ $(uname) == Linux && $(id -u) == 0 ]]; then
     grep -qx $'ctl:a\\[2Jbcde\tf' "$t/out"
   verdict "as_user: the exit status carried" grep -qx 'status: 3' "$t/out"
 elif [[ -n ${CI:-} ]]; then
-  echo "FAIL: the root_only_dir and as_user cases need Linux and root, which CI's tests-part job has"; fails=$((fails + 1))
+  echo "FAIL: the cases that need Linux and root didn't run, and CI's tests-part job has both"; fails=$((fails + 1))
 else
-  echo "skipped: root_only_dir and as_user (need Linux and root)"
+  echo "skipped: root_only_dir, put's writes, install_sshd and as_user (need Linux and root)"
 fi
 
-# --- reload_services: sshd restarted, never reloaded; through ssh.socket's port when sshd is socket-activated (Debian 13)
+# --- reload_services: journald and sshd restarted at every run (an earlier one may have stopped after writing a
+# drop-in, before its restart), sshd never reloaded; through ssh.socket's port when sshd is socket-activated (Debian 13)
 # systemctl is a stand-in that logs its arguments; is-active ssh.socket answers as the case says
-services() {  # services <socket: yes|no> <sshd changed: 0|1>
+services() {  # services <socket: yes|no>
   mkdir -p "$t/systemd"; : > "$t/calls"
-  SYSTEMD_RUN=$t/systemd SKIP_CODE=0 JOURNAL_CHANGED=0 SSHD_CHANGED=$2 DRY_RUN=0
+  SYSTEMD_RUN=$t/systemd SKIP_CODE=0 DRY_RUN=0
   SOCKET=$1
   systemctl() {
     echo "$*" >> "$t/calls"
@@ -314,15 +365,14 @@ services() {  # services <socket: yes|no> <sshd changed: 0|1>
   reload_services
 }
 calls_are() { diff <(printf '%s\n' "$@") "$t/calls" > "$t/out"; }
-check ok "reload_services: socket-activated sshd, drop-in changed" services yes 1
-verdict "reload_services: socket-activated: ssh.service restarted, ssh.socket enabled, no reload" \
-  calls_are "daemon-reload" "enable --now labgate-slack.timer" "-q is-active ssh.socket" "try-restart ssh.service" "enable ssh.socket"
-check ok "reload_services: socket-activated sshd, drop-in unchanged" services yes 0
-verdict "reload_services: socket-activated, unchanged: sshd not restarted" \
-  calls_are "daemon-reload" "enable --now labgate-slack.timer" "-q is-active ssh.socket" "enable ssh.socket"
-check ok "reload_services: plain sshd, drop-in changed" services no 1
-verdict "reload_services: plain sshd: restarted and enabled, no reload" \
-  calls_are "daemon-reload" "enable --now labgate-slack.timer" "-q is-active ssh.socket" "try-restart ssh" "enable --now ssh"
+check ok "reload_services: socket-activated sshd" services yes
+verdict "reload_services: socket-activated: journald and ssh.service restarted, ssh.socket enabled, no reload" \
+  calls_are "daemon-reload" "enable --now labgate-slack.timer" "restart systemd-journald" "-q is-active ssh.socket" \
+  "try-restart ssh.service" "enable ssh.socket"
+check ok "reload_services: plain sshd" services no
+verdict "reload_services: plain sshd: journald and ssh restarted, ssh enabled, no reload" \
+  calls_are "daemon-reload" "enable --now labgate-slack.timer" "restart systemd-journald" "-q is-active ssh.socket" \
+  "try-restart ssh" "enable --now ssh"
 verdict_not "reload_services: never 'reload ssh'" grep -q "reload ssh" "$t/calls"
 unset -f systemctl
 
@@ -397,5 +447,38 @@ if python3 -c 'import yaml' 2>/dev/null; then
   verdict_not "upgrade_config: 0.8.0 again: says nothing" grep -q . "$t/out"
   verdict "upgrade_config: 0.8.0 again: changes nothing" same
 elif [[ -n ${CI:-} ]]; then echo "FAIL: no python3-yaml under CI"; fails=$((fails + 1)); fi
+
+# --- The two services' sandbox: the same in both, nothing dropped. A check of the text only: no systemd here to run them
+units_sandboxed() {
+  local u d
+  for u in systemd/labgate-slack.service aws/labgate-actions.service; do
+    for d in NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes ReadWritePaths=/var/lib/labgate PrivateTmp=yes \
+             PrivateDevices=yes ProtectKernelTunables=yes ProtectKernelModules=yes ProtectKernelLogs=yes \
+             "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"; do
+      [[ $(sed -n '/^\[Service\]/,$p' "$here/../packaging/$u" | grep -cxF -- "$d") == 1 ]] ||
+        { echo "packaging/$u: not one line $d" > "$t/out"; return 1; }
+    done
+  done
+}
+verdict "labgate-slack.service and labgate-actions.service: every sandbox setting, once" units_sandboxed
+
+# --- .dockerignore: what README.md's try steps write in the checkout never goes into the image
+try_files_ignored() {
+  local f p hit files
+  files=$(sed -n '/^## Try it in 10 minutes/,/^## Related/p' "$here/../README.md" |
+          grep -oE '(\./|> |-i )try[-.][a-z]+' | sed 's/^.*try/try/' | sort -u)
+  for f in try-agent try-admin try-keys try.yaml; do
+    grep -qx -- "$f" <<<"$files" || { echo "README.md's try steps no longer write $f: $files" > "$t/out"; return 1; }
+  done
+  for f in $files try-agent.pub try-admin.pub; do
+    hit=0
+    while IFS= read -r p; do
+      # shellcheck disable=SC2053  # each line of .dockerignore is a pattern
+      if [[ -n $p && $p != '#'* && $f == $p ]]; then hit=1; fi
+    done < "$here/../.dockerignore"
+    (( hit )) || { echo ".dockerignore lets $f into the image" > "$t/out"; return 1; }
+  done
+}
+verdict ".dockerignore keeps the try steps' files out of the image" try_files_ignored
 
 (( fails == 0 )) || { echo "$fails failure(s)"; exit 1; }

@@ -50,7 +50,6 @@ WRAPPER=$BIN_DIR/labgate-ssh   # TODO(contract): the wrapper's installed path (t
 ROLE_RE='^[a-z][a-z0-9-]{0,31}$'
 
 DRY_RUN=0 KEYS="" CONFIG="" WEBHOOK="" ROUTINE_WEBHOOK="" SKIP_CODE=0 KEYS_ONLY=0 CHECK_KEYS=0 SHARED_HOST=0 ANY_SOURCE=0 AUTO_UPDATES=1
-SSHD_CHANGED=0 JOURNAL_CHANGED=0
 
 usage() {
   cat <<EOF
@@ -112,11 +111,13 @@ root_only_dir() {
 # Only root can have put anything there, so a DEST.labgate-new already there is what an interrupted run of ours
 # left: it's removed (rm -f unlinks a link, never follows it), said so, and the write goes on. Never written
 # through either way (install -T: a file, never into a directory).
+# Every caller has put in an || or an if, where set -e is off inside it, so each step that can fail (a full disk, an
+# immutable file) stops the run itself, its temporary files removed: DEST then still is what it was.
 put() {
   local mode=$1 owner=$2 dest=$3 tmp dir
   dir=$(dirname "$dest")
-  tmp=$(mktemp)
-  cat > "$tmp"
+  tmp=$(mktemp) || die "can't make a temporary file (above): $dest not written"
+  cat > "$tmp" || { rm -f "$tmp"; die "can't write a temporary file (above): $dest not written"; }
   if [[ -f $dest && ! -L $dest ]] && cmp -s "$tmp" "$dest" &&
      [[ $(stat -c '%a %U:%G' "$dest" 2>/dev/null) == "${mode#0} $owner" ]]; then
     rm -f "$tmp"; return 1
@@ -129,8 +130,10 @@ put() {
     rm -f "$dest.labgate-new" || { rm -f "$tmp"; die "can't remove a stale $dest.labgate-new: refusing to write $dest"; }
     say "removed a stale $dest.labgate-new (an interrupted run's)"
   fi
-  install -T -m "$mode" -o "${owner%%:*}" -g "${owner##*:}" "$tmp" "$dest.labgate-new"
-  mv -fT "$dest.labgate-new" "$dest"
+  install -T -m "$mode" -o "${owner%%:*}" -g "${owner##*:}" "$tmp" "$dest.labgate-new" ||
+    { rm -f "$tmp" "$dest.labgate-new"; die "can't write $dest.labgate-new (above): $dest not written"; }
+  mv -fT "$dest.labgate-new" "$dest" ||
+    { rm -f "$tmp" "$dest.labgate-new"; die "can't put the new $dest in place (above): $dest not written"; }
   rm -f "$tmp"
   say "wrote $dest"
 }
@@ -727,8 +730,12 @@ install_config() {
   own_paths
 }
 
+# install_sshd: write the drop-in, then sshd -t. If that refuses, only what this run did is undone: a drop-in it
+# replaced is put back, a new one removed, and one it found already right is left (what's wrong is then elsewhere, or
+# an interrupted run wrote it). The copy to put back is beside the drop-in, so putting it back is a rename, which a
+# full disk can't stop; sshd doesn't read it (sshd_config includes *.conf), and an interrupted run's is removed.
 install_sshd() {
-  local tmp limits global="" match_limit=""
+  local tmp limits global="" match_limit="" wrote=0 old=$SSHD_DROPIN.labgate-old
   if (( SHARED_HOST )); then
     # Other people log in here too: nothing global that would reach them. The gateway user's own cap is in its
     # Match block (sshd applies Match User once the client names the user, with its first authentication attempt,
@@ -770,14 +777,30 @@ AllowUsers $USER_NAME
 Match all
 EOF
   } > "$tmp"
-  if put 0644 root:root "$SSHD_DROPIN" < "$tmp"; then SSHD_CHANGED=1; else say "$SSHD_DROPIN unchanged"; fi
+  if (( ! DRY_RUN )) && root_only_dir "$(dirname "$SSHD_DROPIN")"; then   # put refuses any other directory
+    rm -f "$old"
+    if [[ -e $SSHD_DROPIN || -L $SSHD_DROPIN ]]; then
+      cp -dp "$SSHD_DROPIN" "$old" || { rm -f "$tmp" "$old"; die "can't keep a copy of $SSHD_DROPIN (above): not changed"; }
+    fi
+  fi
+  if put 0644 root:root "$SSHD_DROPIN" < "$tmp"; then wrote=1; else say "$SSHD_DROPIN unchanged"; fi
   rm -f "$tmp"
   (( DRY_RUN )) && return 0
   install -d -m 0755 /run/sshd
   if ! sshd -t; then
-    rm -f "$SSHD_DROPIN"
-    die "sshd -t refused the drop-in: removed it, sshd's config is as before"
+    if (( ! wrote )); then
+      rm -f "$old"
+      die "sshd -t refused sshd's config (above). This run didn't change $SSHD_DROPIN, so it's left as it was, and sshd isn't restarted: fix what sshd -t says, then run this again"
+    elif [[ -e $old || -L $old ]]; then
+      mv -fT "$old" "$SSHD_DROPIN" ||
+        die "sshd -t refused sshd's config with the new $SSHD_DROPIN (above), and the previous one couldn't be put back: it's $old"
+      die "sshd -t refused sshd's config with the new $SSHD_DROPIN (above): put the previous one back, sshd's config is as before"
+    fi
+    rm -f "$SSHD_DROPIN" ||
+      die "sshd -t refused sshd's config with $SSHD_DROPIN (above), and it couldn't be removed: remove it by hand"
+    die "sshd -t refused sshd's config with $SSHD_DROPIN (above): removed it, sshd's config is as before"
   fi
+  rm -f "$old"
 }
 
 install_units() {
@@ -785,16 +808,17 @@ install_units() {
   put 0644 root:root "$UNIT_DIR/labgate-slack.service" < "$SRC/packaging/systemd/labgate-slack.service" || true
   put 0644 root:root "$UNIT_DIR/labgate-slack.timer" < "$SRC/packaging/systemd/labgate-slack.timer" || true
   run install -d -m 0755 "$(dirname "$JOURNAL_DROPIN")"
-  if put 0644 root:root "$JOURNAL_DROPIN" <<'EOF'
+  put 0644 root:root "$JOURNAL_DROPIN" <<'EOF' || true
 # Managed by labgate install.sh: the audit lines survive a reboot, in bounded space.
 [Journal]
 Storage=persistent
 SystemMaxUse=100M
 RuntimeMaxUse=16M
 EOF
-  then JOURNAL_CHANGED=1; fi
 }
 
+# reload_services: journald and sshd are restarted at every run, whether or not this run changed their drop-ins: an
+# earlier run may have written one and stopped before its restart, and nothing here could tell.
 reload_services() {
   if [[ ! -d ${SYSTEMD_RUN:-/run/systemd/system} ]]; then
     say "no systemd running (a container image build?): sshd and the timer start with the container's entrypoint"
@@ -806,16 +830,16 @@ reload_services() {
   else
     run systemctl enable --now labgate-slack.timer
   fi
-  if (( JOURNAL_CHANGED )); then run systemctl restart systemd-journald; fi
+  run systemctl restart systemd-journald
   # The drop-in has already passed sshd -t (install_sshd). Debian 13's template socket-activates sshd (ssh.socket
   # holds port 22): a reload's SIGHUP makes sshd re-exec and bind the port itself, which fails ("Cannot bind any
   # address"), so ssh.service is restarted instead, and ssh.socket, when that is how it runs, keeps holding the port.
   # Sessions already open stay up either way (the unit's KillMode=process).
   if systemctl -q is-active ssh.socket 2>/dev/null; then
-    if (( SSHD_CHANGED )); then run systemctl try-restart ssh.service; fi
+    run systemctl try-restart ssh.service
     run systemctl enable ssh.socket
   else
-    if (( SSHD_CHANGED )); then run systemctl try-restart ssh; fi
+    run systemctl try-restart ssh
     run systemctl enable --now ssh
   fi
 }

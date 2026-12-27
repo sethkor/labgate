@@ -59,6 +59,27 @@ class Extension(unittest.TestCase):
         plugins = self.plugin["mcpServers"]["labgate"]["args"]
         self.assertEqual(mine[mine.index("server/labgate_mcp.py") + 1:], plugins[1:])
 
+    def test_it_describes_itself_as_the_plugin_does(self):
+        for mine, plugins in (("name", "name"), ("display_name", "displayName"), ("description", "description"),
+                              ("license", "license"), ("keywords", "keywords"), ("documentation", "documentationUrl"),
+                              ("support", "supportUrl")):
+            self.assertEqual(self.manifest[mine], self.plugin[plugins], mine)
+        self.assertEqual(self.manifest["privacy_policies"], [self.plugin["privacyPolicyUrl"]])
+        # the check it tells you to run first names the host the setting starts with
+        self.assertIn(f"ssh -o BatchMode=yes {self.manifest['user_config']['gateway_host']['default']} help",
+                      self.manifest["long_description"])
+
+    def test_its_links_lead_somewhere(self):
+        links = re.findall(r"https://github\.com/sethkor/labgate/blob/main/([\w./-]+)(?:#([\w-]+))?",
+                           json.dumps(self.manifest))
+        self.assertGreaterEqual(len(links), 3)
+        for path, heading in links:
+            with self.subTest(link=path, heading=heading):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                if heading:
+                    headings = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
+                    self.assertIn(heading, [re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings])
+
     def test_a_text_or_number_setting_cannot_be_left_empty(self):
         # Desktop would pass an empty one on as the literal ${user_config.…}, and the server would exit
         for name, setting in self.manifest["user_config"].items():

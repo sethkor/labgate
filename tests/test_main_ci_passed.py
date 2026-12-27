@@ -67,6 +67,8 @@ class MainCiPassed(unittest.TestCase):
                 code, out = self.check([run(conclusion=conclusion)], start_wait=300, wait=300)
                 self.assertEqual(code, 1, out)
                 self.assertIn("not success", out)
+                # Never "release again": a new Release run is for main's newer head, if main has moved
+                self.assertIn("use 'Re-run failed jobs' on this Release run", out)
 
     def test_the_newest_run_decides(self):
         old, new = run(run_number=7), run(run_number=8, conclusion="failure")

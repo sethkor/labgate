@@ -84,6 +84,15 @@ class GhPlugin(unittest.TestCase):
         self.assertEqual(new if nothing else [s for s in new if s[0] != "GET"], [], words)
         return err, audit
 
+    def test_every_setting_is_in_the_docs(self):
+        with open(PLUGIN, encoding="utf-8") as f:
+            keys = re.findall(r'api\.config_key\("([a-z_]+)"', f.read())
+        self.assertIn("api_url", keys)
+        with open(os.path.join(ROOT, "docs", "github.md"), encoding="utf-8") as f:
+            text = f.read()
+        for k in keys:   # in an example's labgate.yaml
+            self.assertRegex(text, rf"(?m)^ +{k}:", k)
+
     # --- reads and writes that go ------------------------------------------------------------------------------
 
     def test_reads_go_with_the_token(self):
@@ -128,6 +137,8 @@ class GhPlugin(unittest.TestCase):
                 rc, out, err, audit = gw.run("gh", "GET", f"{R}/{name}", env=env, stub=self.stub)
                 self.assertEqual((rc, out, len(self.stub.requests)), (1, "", 1), (name, err))
                 self.assertIn("Redirected", err)
+                self.assertIn("api_url: for the gh plugin", err)
+                self.assertIn("a renamed or moved repository", err)
                 self.assertNotIn("s3cret", err + audit)
 
     def test_writes_that_go_are_announced(self):
@@ -230,6 +241,14 @@ class GhPlugin(unittest.TestCase):
             rc, _, err, _ = self.run_gh(gw, "GET", "/user")
             self.assertNotEqual(rc, 0, extra)
             self.assertIn(why, err, extra)
+
+    def test_api_url_port_in_range(self):
+        for port, ok in ((0, False), (1, True), (65535, True), (65536, False), (99999, False)):
+            with self.subTest(port=port):
+                gw = self.gateway(gh=f"    api_url: https://github.example.com:{port}/api/v3\n")
+                rc, _, err, _ = self.run_gh(gw, "GET", "/user")   # no bot or repos: nothing is ever sent
+                self.assertNotEqual(rc, 0)
+                self.assertIn("needs bot and repos" if ok else "plugins.gh.api_url: the port must be 1 to 65535", err)
 
     # --- the second check: whose text, read from GitHub first ---------------------------------------------------
 

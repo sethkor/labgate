@@ -390,7 +390,7 @@ def announce_admin(target, method="", path=""):
 # 1 HTTP 400 or more, a device that couldn't be reached or a failed read, 2 usage (bad words, a body or WebSocket
 # message that isn't JSON, a key name that isn't one), 3 refused by the gateway, nothing sent (its journal
 # event=refused line; posted when it's a security refusal), 5 the call was made but --jq failed on its
-# answer (cli.EXIT_JQ). A client tells a refusal from an HTTP error by the code.
+# answer, or the answer isn't JSON (cli.EXIT_JQ). A client tells a refusal from an HTTP error by the code.
 EXIT_USAGE, EXIT_REFUSED = 2, 3
 # The refusals that are usage (exit 2): labgate-ssh reads this set too (through the entry), with its own fallback
 USAGE_REASONS = frozenset({"usage", "bad-body", "bad-ws-message", "setkey-bad-name", "delkey-bad-name",

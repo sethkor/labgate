@@ -103,7 +103,7 @@ def _ws_read(f):
 class Stub:
     def __init__(self):
         self.requests, self.routes, self.ws_auth, self.ws_messages = [], [], [], []
-        self.ws_control, self.ws_pongs = None, []   # what to send before the reply ("masked": as it); each pong's payload
+        self.ws_control, self.ws_pongs = None, []   # sent before the reply ("masked": as it); each pong's payload
         self.ws_hold, self.ws_left, self.feeds = False, threading.Event(), {}
         # a wrong Sec-WebSocket-Accept to answer the upgrade with; what the client's token is answered with
         self.ws_accept, self.ws_auth_reply = None, {"type": "auth_ok"}

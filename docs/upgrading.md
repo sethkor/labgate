@@ -35,8 +35,7 @@ Run the new release's `install.sh` soon: this release hardens the gateway. Your 
 - **The plugins for GitHub and AWS:** after `install.sh`, run
   [`packaging/gh/install-gh.sh`](github.md) or [`packaging/aws/install-aws.sh`](aws.md) again on a gateway that has one.
   Without it, the GitHub plugin's downloads of logs and artifacts fail with `Redirected`.
-- **`--shared-host` and `--no-auto-updates`:** if you installed with one of them,
-  [give it again](design.md#installshs-options), as at every upgrade.
+- **`--no-auto-updates`:** if you installed with it, [give it again](design.md#installshs-options), as at every upgrade.
 
 **Which calls are refused, or count as writes**
 
@@ -54,6 +53,8 @@ Run the new release's `install.sh` soon: this release hardens the gateway. Your 
   still a read.
 - **The AWS plugin's `s3 ls` refuses `--query` and `--output json`**, which it used to ignore. Use
   `s3api list-buckets` or `s3api list-objects-v2`.
+- **The AWS plugin refuses a value that starts with `-`** for `--query`, `--region`, `--output` and `--max-items`. A new
+  certificate that isn't marked for client use is refused at its install.
 - **The GitHub plugin finds more** addresses and MACs in text for a public repository, and refuses it.
 
 **What happens after a call is sent**
@@ -70,6 +71,9 @@ Run the new release's `install.sh` soon: this release hardens the gateway. Your 
 
 **On the gateway**
 
+- **An upgrade keeps `--shared-host`.** Leaving the option out used to lock everyone but the gateway's user out of SSH on
+  that machine. Now `install.sh` sees that you used it, keeps it and says so. To give the machine over to the gateway,
+  use the new `--dedicated-host`. Going back to 0.14.1 or older, give `--shared-host` again.
 - **The journal shows the whole path of a call.** `path=` can now be about 2,000 characters long, where it was cut at 200.
 - **`install.sh` restarts sshd and journald at every full run.** Open SSH sessions stay up. It also stops at the first
   file it can't write, and puts the old sshd settings back if sshd refuses the new ones.

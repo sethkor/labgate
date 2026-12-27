@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -327,6 +328,115 @@ class ToolGeneration(FakeSSH):
         for known in (*m.SHORT_TEXTS, m.PATH_PATTERN):
             self.assertIn(known, text)
 
+    def test_refuses_wrong_types(self):
+        """Each of these once parsed, and failed later: in tools/list, for every gateway, or in a call."""
+        doc = json.loads(FIXTURE.read_text())
+        param = doc["options"][0]
+        for bad in ({"description": {"en": "x"}}, {"description": None}, {"required": "yes"}, {"enum": [["a"]]},
+                    {"enum": [1.5]}, {"default": 5}, {"default": None}, {"type": "integer", "default": True},
+                    {"type": "boolean", "default": "no"}):
+            with self.subTest(param=bad), self.assertRaises(m.HelpError):
+                m.parse_help(dict(doc, options=[dict(param, **bad)]))
+        for bad in ({"field": ["type"]}, {"field": "type", "pattern": 5}, {"field": "type", "equals": 5},
+                    {"field": "type", "equals_ci": 5}):
+            d = copy.deepcopy(doc)
+            d["targets"][2]["verbs"][1]["read_when"] = [bad]
+            with self.subTest(rule=bad), self.assertRaises(m.HelpError):
+                m.parse_help(d)
+        for allow in (5, None, [{"methods": ["GET"], "path": "a{99999999999999999999}"}],
+                      [{"methods": ["GET"], "path": "(" * 20_000 + ")" * 20_000}]):
+            d = copy.deepcopy(doc)
+            d["targets"][0]["access"]["writes"] = {"mode": "allowlist", "allow": allow}
+            with self.subTest(allow=str(allow)[:60]), self.assertRaises(m.HelpError):
+                m.parse_help(d)
+
+    def test_the_refresh_tool_says_whatever_is_wrong_with_a_help(self):
+        text = FIXTURE.read_text()
+        for bad, why in ((text.replace('"version": 1,', '"version": NaN,', 1), "NaN isn't JSON"),
+                         ("[" * 200_000, "RecursionError")):
+            with self.subTest(why=why):
+                self.help.write_text(bad)
+                s, out = self.server(refresh=False)
+                self.assertIn(why, self.text(self.call(s, out, "labgate_refresh_tools")))
+                self.assertIn(why, self.rpc(s, out, "tools/list")["result"]["tools"][0]["description"])
+
+    def test_a_json_default_isnt_shown(self):
+        """It can hold what isn't JSON, or hidden text at any depth. The call still knows it."""
+        doc = json.loads(FIXTURE.read_text())
+        ws = doc["targets"][2]["verbs"][1]
+        for value in ({"a": float("inf")}, {"a": ["x\u202e"]}):
+            d = copy.deepcopy(doc)
+            d["targets"][2]["verbs"][1]["params"] = [*ws["params"], {
+                "name": "more", "type": "json", "flag": "--more", "encoding": "json-word", "default": value}]
+            tool = self.listing(d)["gw_home-assistant_ws"]
+            self.assertNotIn("default", tool["inputSchema"]["properties"]["more"])
+            json.dumps(tool, allow_nan=False)
+
+    def test_hidden_characters(self):
+        for c in ("\u061c", "\u00ad", "\u180e", "\u3164", "\ufe00", "\ufe0f", "\U000e0100", "\U000e01ef", "\u200b"):
+            self.assertEqual(m.shown(f"a{c}b"), "a b", ascii(c))
+        self.assertEqual(m.shown("a\u200cb\u200dc é 日本"), "a\u200cb\u200dc é 日本")
+
+    def listing(self, doc):
+        return {t.name: m.tool_listing(t) for t in m.build_tools(m.parse_help(doc))}
+
+    def test_gateway_texts_are_cleaned_and_cut(self):
+        doc = json.loads(FIXTURE.read_text())
+        odd = "a\x1b[2J\r\nb\u202ec\u200bd\U000e0041e\ud800f"
+        pve = next(t for t in doc["targets"] if t["name"] == "pve")
+        pve["title"] = odd + "t" * 5000
+        pve["verbs"][0]["description"] = odd + "v" * 5000
+        doc["options"][0]["description"] = odd + "p" * 5000
+        pve["access"]["reads"] += [{"methods": ["GET"], "path": f"/{odd[4:]}/{n}/" + "r" * 500} for n in range(100)]
+        tool = self.listing(doc)["gw_pve_call"]
+        texts = (tool["title"], tool["description"], tool["inputSchema"]["properties"]["jq"]["description"])
+        for text, most in zip(texts, (200, 15_000, 2_001), strict=True):
+            self.assertIn("a [2J b c d e f", text)
+            self.assertIsNone(m.UNSHOWN_RE.search(text))
+            self.assertLessEqual(len(text), most)
+        self.assertRegex(tool["description"], r"; and \d+ more\)")
+
+    def test_what_cant_be_shown_is_left_out_but_still_checked(self):
+        doc = json.loads(FIXTURE.read_text())
+        jq = doc["options"][0]
+        for key, value, good, bad in (("pattern", "a{1,3}|" + "b" * 3000, "aa", "c"),
+                                      ("pattern", "a|\x1b", "a", "c"),
+                                      ("enum", ["a", "b" * 3000], "a", "c"),
+                                      ("enum", [f"v{n}" for n in range(5000)], "v7", "c")):
+            d = copy.deepcopy(doc)
+            d["options"][0] = dict(jq, **{key: value})
+            self.assertNotIn(key, self.listing(d)["gw_pve_call"]["inputSchema"]["properties"]["jq"])
+            parsed = m.parse_help(d)
+            tool = next(t for t in m.build_tools(parsed) if t.name == "gw_pve_call")
+            args = {"method": "GET", "path": "/x"}
+            self.assertIn(good, m.build_call(parsed, tool, dict(args, jq=good), 60).words)
+            with self.assertRaises(m.ArgError):
+                m.build_call(parsed, tool, dict(args, jq=bad), 60)
+
+    def test_a_long_error_is_cut_everywhere(self):
+        s, out = self.server(refresh=False)
+        doc = json.loads(FIXTURE.read_text())
+        doc["x\x1b" * 5000] = 1
+        self.help.write_text(json.dumps(doc))
+        said = self.text(self.call(s, out, "labgate_refresh_tools"))
+        listed = self.rpc(s, out, "tools/list")["result"]["tools"][0]["description"]
+        waiting = self.text(self.call(s, out, "gw_pve_call", {"method": "GET", "path": "/x"}))
+        for text in (said, listed, waiting):
+            self.assertIn("unknown keys", text)
+            self.assertLess(len(text), 1200)
+
+    def test_no_method_to_write_with_no_write_tool(self):
+        doc = json.loads(FIXTURE.read_text())
+        pve = next(t for t in doc["targets"] if t["name"] == "pve")
+        pve["access"]["methods"] = ["GET", "HEAD"]
+        pve["verbs"][0]["params"][0]["enum"] = ["POST"]
+        pve["access"]["reads"].append({"methods": ["POST"], "path": "/query"})
+        pve["access"]["downloads"] = {"flag": "--binary", "mode": "allowlist", "allow": [
+            {"methods": ["HEAD"], "path": "/x"}]}
+        tools = self.listing(doc)
+        self.assertEqual([n for n in tools if n.startswith("gw_pve_")], ["gw_pve_call"])
+        self.assertIn("Anything else is refused", tools["gw_pve_call"]["description"])
+
     def test_help_fetched_with_help_json_words(self):
         self.server()
         (c,) = self.calls()
@@ -488,6 +598,14 @@ class Validation(FakeSSH):
         self.refused("gw_pve_call", {"method": "GET", "path": "/x", "jq": ".a\n.b"}, "control characters")
         self.refused("gw_pve_call", {"method": "GET", "path": "/x", "jq": ".a\x00"}, "control characters")
 
+    def test_half_a_character(self):
+        for name, args in (("gw_pve_call", {"method": "GET", "path": "/x\ud800"}),
+                           ("gw_pve_call", {"method": "GET", "path": "/x", "jq": "\udc80"}),
+                           ("gw_home-assistant_ws", {"message": {"type": "get_states", "x": "\ud800"}}),
+                           ("gw_pve_call_write", {"method": "PUT", "path": "/x", "body": {"a": "\ud800"}})):
+            with self.subTest(args=args):
+                self.refused(name, args, "half a character")
+
     def test_allowlist_writes(self):
         doc = json.loads(FIXTURE.read_text())
         doc["targets"][1]["access"]["writes"] = {"mode": "allowlist", "allow": [
@@ -564,6 +682,20 @@ class Argv(FakeSSH):
         self.assertEqual(w[:5], ["home-assistant", "ws", "--jq", ".[]|.entity_id", "--"])
         self.assertEqual(json.loads(w[5]), msg)
         self.assertEqual(len(w), 6)
+
+    def test_json_is_written_one_way(self):
+        """In an option, a word and a body: characters as they are, not as \\u escapes."""
+        doc = json.loads(FIXTURE.read_text())
+        ws = next(t for t in doc["targets"] if t["name"] == "home-assistant")["verbs"][1]
+        ws["params"].append({"name": "more", "type": "json", "flag": "--more", "encoding": "json-word"})
+        self.help.write_text(json.dumps(doc))
+        s, out = self.server()
+        value = {"type": "get_states", "name": "Küche"}
+        self.call(s, out, "gw_home-assistant_ws", {"message": value, "more": value})
+        text = '{"type":"get_states","name":"Küche"}'
+        self.assertEqual(self.calls()[-1]["words"], ["home-assistant", "ws", "--more", text, "--", text])
+        self.call(s, out, "gw_pve_call_write", {"method": "PUT", "path": "/x", "body": value})
+        self.assertEqual(self.calls()[-1]["stdin"], text + "\n")
 
     def test_verb_timeout_extends_call_timeout(self):
         s, _ = self.server()
@@ -854,6 +986,20 @@ class Errors(FakeSSH):
         r = self.call(s, out, "gw_check")
         self.assertTrue(r["content"][0]["text"].startswith("x" * 10 + "\n[labgate-mcp: output cut"))
 
+    def test_a_huge_answer_isnt_held(self):
+        big = Path(self.tmp.name) / "big"
+        with open(big, "wb") as f:
+            f.truncate(30_000_000)
+        os.environ["FAKE_SSH_STDOUT_FILE"], os.environ["FAKE_SSH_EXIT"] = str(big), "1"
+        os.environ["FAKE_SSH_STDERR"] = "e" * 30_000
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        res = m.Gateway(HOST, "ssh", 30, max_output=10).run(["x"])
+        self.assertLess(tracemalloc.get_traced_memory()[1], 5_000_000)
+        # read to its end all the same: the exit code and stderr are the call's own
+        self.assertEqual((res.code, len(res.stderr)), (1, m.ERR_MAX))
+        self.assertTrue(res.stdout.startswith("\0" * 10 + "\n[labgate-mcp: output cut at 10 bytes]"))
+
     def test_help_failure_leaves_only_refresh(self):
         os.environ["FAKE_SSH_HELP_EXIT"] = "1"
         s, out = self.server(refresh=False)
@@ -880,9 +1026,9 @@ class Errors(FakeSSH):
         self.assertIn("gw_check", s.gws[0].tools)
 
     def test_bad_host_refused(self):
-        for host in ("-oProxyCommand=x", "a b", "", "x;y"):
-            with self.subTest(host=host), self.assertRaises(SystemExit):
-                m.Gateway(host)
+        for host in ("-oProxyCommand", "", "x;y"):
+            with self.subTest(host=host), self.assertRaises(ValueError):
+                m.parse_hosts([host])
 
 
 class Protocol(FakeSSH):
@@ -946,8 +1092,10 @@ class Protocol(FakeSSH):
 
     def test_jsonrpc_errors(self):
         s, out = self.server()
-        s.handle_line("{not json")
-        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["error"]["code"], -32700)
+        for line in ("{not json", "[" * 200_000):
+            s.handle_line(line)
+            self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["error"]["code"], -32700)
+        self.assertEqual(len(out.getvalue().splitlines()), 2)
         s.handle_line("[]")
         self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["error"]["code"], -32600)
         self.assertEqual(self.rpc(s, out, "nope/nope")["error"]["code"], -32601)
@@ -955,6 +1103,47 @@ class Protocol(FakeSSH):
         n = len(out.getvalue().splitlines())
         s.handle_line(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         self.assertEqual(len(out.getvalue().splitlines()), n, "a notification got an answer")
+
+    def batch(self, s, out, *msgs):
+        """The lines sent for one array of messages."""
+        before = len(out.getvalue().splitlines())
+        s.handle_line(json.dumps([{"jsonrpc": "2.0", **x} for x in msgs]))
+        return [json.loads(x) for x in out.getvalue().splitlines()[before:]]
+
+    def test_batches_on_the_one_revision_that_has_them(self):
+        s, out = self.server()
+        self.rpc(s, out, "initialize", {"protocolVersion": "2025-03-26"}, meta=False)
+        (got,) = self.batch(s, out, {"id": 1, "method": "ping"}, {"method": "notifications/initialized"},
+                            {"id": 2, "method": "tools/call", "params": {"name": "gw_check"}},
+                            {"id": 3, "method": "nope"}, {"id": 4, "method": "initialize"}, {"id": 5},
+                            {"id": 6, "method": "tools/list"})
+        self.assertEqual({x["id"]: x.get("error", {}).get("code") for x in got},
+                         {1: None, 2: None, 3: -32601, 4: -32600, 5: -32600, 6: None})
+        self.assertFalse(next(x for x in got if x["id"] == 2)["result"]["isError"])
+        self.assertEqual(self.batch(s, out, {"method": "notifications/initialized"}), [])   # nothing to answer
+        s.handle_line("[1]")
+        self.assertEqual([x["error"]["code"] for x in json.loads(out.getvalue().splitlines()[-1])], [-32600])
+        s.handle_line("[]")
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["error"]["code"], -32600)
+        self.rpc(s, out, "initialize", {"protocolVersion": "2025-06-18"}, meta=False)
+        (got,) = self.batch(s, out, {"id": 1, "method": "ping"})
+        self.assertEqual(got["error"]["code"], -32600)
+
+    def test_half_a_character_is_answered(self):
+        """A name or path that UTF-8 can't write, over the real stdout: each request still gets its answer."""
+        reqs = [{"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+                {"id": 2, "method": "tools/call", "params": {"name": "x\ud800"}},
+                {"id": 3, "method": "tools/call", "params": {"name": "gw_pve_call", "arguments": {
+                    "method": "GET", "path": "/../\ud800"}}},
+                {"id": "\ud800", "method": "ping"}]
+        p = subprocess.run([sys.executable, str(MCP_DIR / "labgate_mcp.py"), "--host", HOST],
+                           input="".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in reqs),
+                           capture_output=True, text=True, timeout=30, check=False, env=os.environ.copy())
+        self.assertEqual(p.returncode, 0, p.stderr)
+        got = {x["id"]: x for x in map(json.loads, p.stdout.splitlines())}
+        self.assertEqual(set(got), {1, 2, 3, "\ud800"})
+        self.assertEqual(got[2]["error"]["code"], -32602)
+        self.assertTrue(got[3]["result"]["isError"])
 
     def test_end_to_end_over_stdio(self):
         reqs = [
@@ -1535,6 +1724,23 @@ class Several(Serving):
 
     # ----- one of them away
 
+    def test_one_bad_help_hides_nothing_of_the_other(self):
+        self.start()
+        self.initialize()
+        self.load(self.a, help_from("one"))
+        # A surprise the checks don't know: it must stay that gateway's own, whatever it is
+        real = m.tool_listing
+        def listing(t, gateway=""):
+            if t.name.startswith("two_"):
+                raise TypeError("a surprise")
+            return real(t, gateway)
+        with unittest.mock.patch.object(m, "tool_listing", listing):
+            self.load(self.b, help_from("two"))
+            names = self.names(10)
+        self.assertEqual(len(names), 19)
+        self.assertEqual({n.partition("_")[0] for n in names}, {"one", "labgate"})
+        self.assertIsNone(self.b.doc)   # so it's fetched again
+
     def test_one_away_hides_nothing_of_the_other(self):
         with unittest.mock.patch.object(m, "LIST_WAIT", 0):
             self.start()
@@ -1742,6 +1948,66 @@ class Cancel(Serving):
         self.assertNotIn(11, self.answers())
         self.assertEqual(len(self.gw.calls), 2)
         self.assertIn("cancelled gw_pve_call_write ('changed my mind'): it hadn't been sent", self.err.getvalue())
+
+    def test_in_a_batch(self):
+        """The others' answers still come, as one array, without the cancelled one's."""
+        self.send(2, "initialize", {"protocolVersion": "2025-03-26"})
+        self.out.answer(2)
+        self.stdin.put(json.dumps([{"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {
+            "name": "gw_pve_call", "arguments": {"method": "GET", "path": f"/proxy/{rid}"}}} for rid in (10, 11)]))
+        self.taken(10, 11)
+        first, second = self.gw.wait_call(0), self.gw.wait_call(1)
+        next(c for c in (first, second) if c.words[-1] == "/proxy/10").end()
+        with self.s.turn:
+            self.assertTrue(self.s.turn.wait_for(lambda: [r.rid for r in self.s.requests] == [11], 20))
+        self.assertFalse([x for x in self.out.msgs() if isinstance(x, list)])   # held until all are over
+        self.cancel(11)
+        with self.out.changed:
+            self.assertTrue(self.out.changed.wait_for(
+                lambda: any(isinstance(x, list) for x in self.out.msgs()), 20))
+        (got,) = [x for x in self.out.msgs() if isinstance(x, list)]
+        self.assertEqual([x["id"] for x in got], [10])
+
+    def arrays(self, n):
+        """The arrays sent, once there are n of them."""
+        with self.out.changed:
+            self.assertTrue(self.out.changed.wait_for(
+                lambda: sum(isinstance(x, list) for x in self.out.msgs()) >= n, 20))
+        return [x for x in self.out.msgs() if isinstance(x, list)]
+
+    def test_in_the_same_array_as_its_request(self):
+        self.send(2, "initialize", {"protocolVersion": "2025-03-26"})
+        self.out.answer(2)
+        read = {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {
+            "name": "gw_pve_call", "arguments": {"method": "GET", "path": "/proxy/10"}}}
+        cancel = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 10}}
+        self.stdin.put(json.dumps([read, cancel, {"jsonrpc": "2.0", "id": 11, "method": "ping"}]))
+        self.assertEqual([x["id"] for x in self.arrays(1)[0]], [11])
+        self.stdin.put(json.dumps([read, cancel]))   # nothing left to answer
+        self.stdin.put(json.dumps([{"jsonrpc": "2.0", "id": 12, "method": "ping"}]))
+        self.assertEqual([[x["id"] for x in a] for a in self.arrays(2)], [[11], [12]])
+
+    def test_a_list_held_in_a_batch_past_a_refresh(self):
+        """The old list goes out after the refresh's list_changed, so the change is announced again after it."""
+        self.send(2, "initialize", {"protocolVersion": "2025-03-26"})
+        self.out.answer(2)
+        self.stdin.put(json.dumps([
+            {"jsonrpc": "2.0", "id": 10, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {
+                "name": "gw_pve_call", "arguments": {"method": "GET", "path": "/proxy/11"}}}]))
+        call = self.gw.wait_call(0)
+        self.gw.answers.put(help_from("gw", targets=json.loads(FIXTURE.read_text())["targets"][:1]))
+        self.send(12, "tools/call", {"name": "gw_refresh_tools"})
+        self.out.answer(12)
+        call.end()
+        def changes():
+            return [n for n, x in enumerate(self.out.msgs())
+                    if isinstance(x, dict) and x.get("method") == "notifications/tools/list_changed"]
+        with self.out.changed:
+            self.assertTrue(self.out.changed.wait_for(lambda: len(changes()) == 2, 20))
+        (held,) = [n for n, x in enumerate(self.out.msgs()) if isinstance(x, list)]
+        self.assertLess(changes()[0], held)
+        self.assertGreater(changes()[1], held)
 
     def test_before_it_is_checked(self):
         # The scheduler waits behind a refresh, so 11 isn't checked yet

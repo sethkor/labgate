@@ -51,7 +51,9 @@ SERVER_NAME = "labgate-mcp"
 SERVER_VERSION = "0.14.1"
 
 MODERN_VERSIONS = ["2026-07-28"]
-LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"]
+# The only revision whose clients may send several messages as one array
+BATCH_VERSION = "2025-03-26"
+LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", BATCH_VERSION]
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_CAPS = "io.modelcontextprotocol/clientCapabilities"
 META_SERVER = "io.modelcontextprotocol/serverInfo"
@@ -81,6 +83,19 @@ HOST_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._@:%+-]{0,252}$")
 # What may follow a host in --host: this gateway's tools are its reads only
 READ_ONLY_MARK = "=read-only"
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+# Half of a character: JSON can spell one ("\ud800"), but no text sent to a gateway can hold it
+SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+# What a gateway's texts are shown without: control characters, half characters, and marks a person wouldn't see or that
+# reorder the text around them. U+200C and U+200D (joiners) stay: some languages and emoji need them
+UNSHOWN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f"
+                        r"\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ud800-\udfff"
+                        r"\U000e0000-\U000e0fff]+")
+# The most characters shown of a gateway's texts: a target's title, one text or pattern, a whole list of rules, and an
+# error, which can quote any of them. Only what's shown is cut: a call is still checked against all of it
+TITLE_MAX = 100
+TEXT_MAX = 2_000
+LIST_MAX = 10_000
+ERROR_MAX = 600
 
 # The texts every tool repeats, as the gateway's help words them, and what a tool definition says instead: each one is
 # paid for in every tool, and some clients load them all up front. A text not listed here goes out as it came.
@@ -117,6 +132,8 @@ MAX_CALLS = 4
 # Seconds between the progress notifications of a call whose request has a progress token
 PROGRESS_EVERY = 5.0
 
+# Bytes of a call's stderr kept
+ERR_MAX = 20_000
 # Seconds a download may take in all: a big file over a slow link, or a backup the device has to open first
 DOWNLOAD_TIMEOUT = 3600
 # An image at most this big is returned as one; model APIs refuse bigger ones (5 MB as base64). By its first bytes,
@@ -148,6 +165,34 @@ def log(msg: str) -> None:
     print(f"{SERVER_NAME}: {msg}", file=sys.stderr, flush=True)
 
 
+def shown(text: str, most: int = TEXT_MAX) -> str:
+    """A gateway's text as it goes into tool definitions and messages: one line, nothing hidden in it, cut at most."""
+    text = UNSHOWN_RE.sub(" ", text).strip()
+    return text if len(text) <= most else text[:most] + "…"
+
+
+def not_json(name: str) -> None:
+    """json.loads's parse_constant: Python takes NaN and Infinity, which aren't JSON."""
+    raise ValueError(f"{name} isn't JSON")
+
+
+def showable(value: Any, most: int = TEXT_MAX) -> bool:
+    """Whether a pattern, a plain default or allowed values can be shown just as it is. Cut short, it would be wrong."""
+    text = value if isinstance(value, str) else json.dumps(value)
+    return len(text) <= most and not UNSHOWN_RE.search(text)
+
+
+def listed(items: list[str], sep: str = "; ") -> str:
+    """A gateway's rules or names as one text: the first ones, and how many more there are, when it's too long."""
+    out, size = [], 0
+    for item in map(shown, items):
+        size += len(item) + len(sep)
+        if size > LIST_MAX:
+            return sep.join(out) + f"{sep}and {len(items) - len(out)} more"
+        out.append(item)
+    return sep.join(out)
+
+
 # --------------------------------------------------------------------------- help --json
 
 
@@ -170,7 +215,7 @@ def _str_list(val, where: str) -> list[str]:
 def _compile(pattern: str, where: str) -> re.Pattern:
     try:
         return re.compile(pattern)
-    except re.error as e:
+    except (re.error, OverflowError, RecursionError) as e:  # the last two: a huge {number}, or too many brackets
         raise HelpError(f"{where}: bad pattern: {e}") from None
 
 
@@ -262,6 +307,8 @@ class HelpDoc:
 
 PARAM_KEYS = {"name", "type", "flag", "position", "required", "pattern", "enum", "minimum", "maximum", "default",
               "encoding", "description"}
+# The Python type of a param's default, by the param's own type
+DEFAULT_TYPES: dict[str, Any] = {"string": str, "integer": int, "boolean": bool, "json": (dict, list)}
 PATH_GUARDS = {"no-percent", "no-webhook-segment", "no-dotdot-or-double-slash"}
 MSGRULE_KEYS = {"field", "in", "pattern", "equals", "equals_ci", "all"}
 METHOD_RE = re.compile(r"[A-Z]+")
@@ -306,17 +353,20 @@ def _param(p, where: str) -> Param:
             raise HelpError(f"{where}: negative position")
     if (out.flag is None) == (out.position is None):
         raise HelpError(f"{where}: needs exactly one of flag and position")
-    out.required = bool(p.get("required", False))
+    if "required" in p:
+        out.required = _req(p, "required", bool, where)
     if "pattern" in p:
         out.pattern = _compile(_req(p, "pattern", str, where), where)
     if "enum" in p:
         out.enum = _req(p, "enum", list, where)
+        if not all(isinstance(x, (str, int)) for x in out.enum):  # true and false are ints here
+            raise HelpError(f"{where}.enum: must be a list of strings, whole numbers, true or false")
     if "minimum" in p:
         out.minimum = _req(p, "minimum", int, where)
     if "maximum" in p:
         out.maximum = _req(p, "maximum", int, where)
     if "default" in p:
-        out.default, out.has_default = p["default"], True
+        out.default, out.has_default = _req(p, "default", DEFAULT_TYPES[typ], where), True
     out.encoding = p.get("encoding", "word")
     if out.encoding not in ("word", "json-word", "stdin-json"):
         raise HelpError(f"{where}: bad encoding {out.encoding!r}")
@@ -328,7 +378,8 @@ def _param(p, where: str) -> Param:
         raise HelpError(f"{where}: stdin-json needs a position for the stdin token")
     if typ == "boolean" and out.flag is None:
         raise HelpError(f"{where}: a boolean must be a flag")
-    out.description = p.get("description", "")
+    if "description" in p:
+        out.description = shown(_req(p, "description", str, where))
     return out
 
 
@@ -353,6 +404,9 @@ def _msgrule(r, where: str) -> dict:
     extra = set(r) - MSGRULE_KEYS
     if extra:
         raise HelpError(f"{where}: unknown keys {sorted(extra)}")
+    for key in ("field", "pattern", "equals", "equals_ci"):
+        if key in r:
+            _req(r, key, str, where)
     if "pattern" in r:
         _compile(r["pattern"], where)
     if "in" in r:
@@ -378,7 +432,8 @@ def _access(a, where: str) -> Access:
     mode = _req(writes, "mode", str, where + ".writes")
     if mode not in ("announced", "allowlist", "none"):
         raise HelpError(f"{where}.writes: bad mode {mode!r}")
-    allow = [_rule(r, f"{where}.writes.allow[{i}]") for i, r in enumerate(writes.get("allow", []))]
+    rules = _req(writes, "allow", list, where + ".writes") if "allow" in writes else []
+    allow = [_rule(r, f"{where}.writes.allow[{i}]") for i, r in enumerate(rules)]
     asks = writes.get("allow_query")
     if asks is not None:
         asks = _query_rules(_req(writes, "allow_query", list, where + ".writes"), where + ".writes.allow_query")
@@ -458,7 +513,7 @@ def _verb(v, where: str) -> Verb:
         output=output,
         jq=_req(v, "jq", bool, where),
         timeout_s=timeout,
-        description=_req(v, "description", str, where),
+        description=shown(_req(v, "description", str, where)),
         interactive=interactive,
         write_messages=(_str_list(v["write_messages"], where + ".write_messages")
                         if v.get("write_messages") is not None else None),
@@ -515,20 +570,20 @@ def parse_help(doc: Any) -> HelpDoc:
             raise HelpError(f"{where}: bad name {tname!r}")
         targets.append(Target(
             name=tname,
-            title=_req(t, "title", str, where),
+            title=shown(_req(t, "title", str, where), TITLE_MAX),
             access=_access(_req(t, "access", dict, where), where + ".access"),
             verbs=[_verb(v, f"{where}.verbs[{j}]") for j, v in enumerate(_req(t, "verbs", list, where))],
         ))
     commands = [_verb(v, f"commands[{i}]") for i, v in enumerate(_req(doc, "commands", list, "help"))]
     return HelpDoc(
         gateway=gname,
-        labgate=str(gw.get("labgate", "")),
+        labgate=shown(str(gw.get("labgate", "")), TITLE_MAX),
         role=role,
         posts=posts,
         argv_prefix=_str_list(_req(inv, "argv_prefix", list, "invocation"), "invocation.argv_prefix"),
         end_of_options="--",
         stdin_token=token,
-        exit={str(k): str(v) for k, v in exit_map.items()},
+        exit={k: shown(str(v), ERROR_MAX) for k, v in exit_map.items()},
         options=options,
         targets=targets,
         commands=commands,
@@ -666,7 +721,7 @@ def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
         tool = Tool(name=name, verb=verb, target=target, variant=variant, params=with_options(verb),
                     method_enum=method_enum, doc_posts_all=doc.posts == "all", download=download)
         if variant == "read":
-            if not takes_writes(verb, target) or not has_write:
+            if not has_write:
                 tool.no_write = ("there's no download tool for writes here" if download else
                                  "this role has no write tool for it")
             elif read_only:
@@ -683,8 +738,8 @@ def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
         reads = [m for m in methods if any(m in r.methods for r in t.access.reads)]
         fetch = replace(v, name="fetch", jq=False, timeout_s=DOWNLOAD_TIMEOUT, description="a call that returns a file")
         # With rules that only GET, and no GET that's a write here, there is nothing for a second tool to do
-        others = t.access.write_mode != "none" and (allow is None or methods != ["GET"] or
-                                                    any(r.deny_segments for r in t.access.reads))
+        others = bool(methods) and t.access.write_mode != "none" and (
+            allow is None or methods != ["GET"] or any(r.deny_segments for r in t.access.reads))
         if reads:
             add(base, fetch, t, "read", reads, download=True, has_write=others)
         if others:
@@ -699,26 +754,26 @@ def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
                 add(base, v, t, "plain")
                 continue
             # "Reads and writes as separate tools": the read tool takes only calls the rules call reads.
+            mp, pp = _method_param(v), _path_param(v)
+            can_write, write_methods = takes_writes(v, t), None
+            if mp is not None and v.read_when == "access":
+                # A method outside access.methods is refused by the gateway: don't offer it. None left, no write tool.
+                write_methods = [m for m in (mp.enum or t.access.methods) if m in t.access.methods]
+                can_write = can_write and bool(write_methods)
             if v.read_when == "access":
-                mp, pp = _method_param(v), _path_param(v)
                 if mp is None or pp is None:
                     raise HelpError(f"{base}: read_when access needs method and path params")
                 read_methods = sorted({m for r in t.access.reads for m in r.methods})
                 if mp.enum is not None:
                     read_methods = [m for m in mp.enum if m in read_methods]
                 if read_methods:
-                    add(base, v, t, "read", read_methods)
+                    add(base, v, t, "read", read_methods, has_write=can_write)
             elif isinstance(v.read_when, list):
                 if _message_param(v) is None:
                     raise HelpError(f"{base}: read_when rules need a required json-word message param")
-                add(base, v, t, "read")
+                add(base, v, t, "read", has_write=can_write)
             # depends with no read_when: every call is treated as a write here.
-            if takes_writes(v, t):
-                mp = _method_param(v)
-                write_methods = None
-                if mp is not None and v.read_when == "access":
-                    # A method outside access.methods is refused by the gateway: don't offer it.
-                    write_methods = [m for m in (mp.enum or t.access.methods) if m in t.access.methods]
+            if can_write:
                 add(base + "_write", v, t, "write", write_methods)
             if t.access.downloads is not None and v.read_when == "access":
                 add_downloads(f"{doc.gateway}_{t.name}_fetch", v, t)
@@ -747,6 +802,8 @@ def gateway_part(tool: Any) -> str:
 
 
 def _param_schema(p: Param, method_enum=None) -> dict:
+    """A param for a tool definition. A pattern, list or default that can't be shown as it is stays out of it, and
+    build_call checks the call all the same. So does an object or array as default: it can hold anything at all."""
     s: dict[str, Any] = {}
     if p.type == "json":
         s["type"] = ["object", "array"]
@@ -757,15 +814,16 @@ def _param_schema(p: Param, method_enum=None) -> dict:
     elif p.encoding == "stdin-json":
         s["description"] = "JSON request body"  # the gateway's help publishes it without a description
     enum = method_enum if method_enum is not None else p.enum
-    if enum is not None:
+    if enum is not None and all(map(showable, enum)) and showable(enum, LIST_MAX):
         s["enum"] = list(enum)
-    if p.pattern is not None and p.pattern.pattern != PATH_PATTERN:
+    if p.pattern is not None and p.pattern.pattern != PATH_PATTERN and showable(p.pattern.pattern):
         s["pattern"] = p.pattern.pattern
     if p.minimum is not None:
         s["minimum"] = p.minimum
     if p.maximum is not None:
         s["maximum"] = p.maximum
-    if p.has_default and p.default is not False:  # an optional flag is off unless given: no need to say so
+    # An optional flag is off unless given: no need to say so
+    if p.has_default and p.default is not False and p.type != "json" and showable(p.default):
         s["default"] = p.default
     return s
 
@@ -776,9 +834,9 @@ def download_description(t: Tool) -> str:
               f"{IMAGE_MAX / 1e6:g} MB is shown to you; any other file is saved on the user's machine and the answer "
               "is its path")]
     if allow is not None:
-        parts.append("Only these can be downloaded (" + "; ".join(
+        parts.append("Only these can be downloaded (" + listed([
             f"{'/'.join(r.methods)} {r.path.pattern}" + (f" with query {', '.join(r.query)}" if r.query else "")
-            for r in allow) + ")")
+            for r in allow]) + ")")
     if t.variant == "read":
         parts.append("Read-only: calls that the call tool also takes")
         if t.write_tool:
@@ -797,10 +855,10 @@ def tool_description(t: Tool) -> str:
     parts = [f"{t.target.title}: {v.description}" if t.target is not None else v.description]
     if t.variant == "read":
         if v.read_when == "access":
-            rules = "; ".join(
+            rules = listed([
                 f"{'/'.join(r.methods)} {r.path.pattern}" + (f" (not segments {', '.join(r.deny_segments)})"
                                                             if r.deny_segments else "")
-                for r in t.target.access.reads)
+                for r in t.target.access.reads])
             parts.append(f"Read-only ({rules})")
         else:
             parts.append("Read-only (messages the gateway treats as reads)")
@@ -808,12 +866,12 @@ def tool_description(t: Tool) -> str:
     elif t.variant == "write":
         parts.append("Changes the device")
         if v.write_messages is not None:
-            parts.append(f"Only these message types are allowed ({', '.join(v.write_messages)})")
+            parts.append(f"Only these message types are allowed ({listed(v.write_messages, ', ')})")
         elif t.target.access.write_mode == "allowlist":
-            rules = "; ".join(f"{'/'.join(r.methods)} {r.path.pattern}" for r in t.target.access.allow)
+            rules = listed([f"{'/'.join(r.methods)} {r.path.pattern}" for r in t.target.access.allow])
             parts.append(f"Only these writes are allowed ({rules})")
-            asks = "; ".join(f"{'/'.join(r.methods)} {r.path.pattern}: {', '.join(r.query)}"
-                             for r in t.target.access.allow_query or ())
+            asks = listed([f"{'/'.join(r.methods)} {r.path.pattern}: {', '.join(r.query)}"
+                           for r in t.target.access.allow_query or ()])
             if asks:
                 parts.append(f"Query parameters allowed ({asks})")
     elif v.effect == "write":
@@ -862,7 +920,14 @@ def tool_listing(t: Tool, gateway: str = "") -> dict:
 # --------------------------------------------------------------------------- argument checks and argv
 
 
+def _check_text(name: str, text: str) -> str:
+    if SURROGATE_RE.search(text):
+        raise ArgError(f"{name}: holds half a character (a lone \\ud800 to \\udfff), which can't be sent")
+    return text
+
+
 def _check_word(name: str, word: str, positional: bool) -> str:
+    _check_text(name, word)
     if CONTROL_RE.search(word):
         raise ArgError(f"{name}: control characters (newline, tab, NUL...) aren't allowed")
     if not positional and word.startswith("-"):
@@ -908,6 +973,11 @@ def _check_value(p: Param, val: Any, method_enum=None) -> Any:
     if not isinstance(val, (dict, list)):
         raise ArgError(f"{name}: must be a JSON object or array")
     return val
+
+
+def compact(val: Any) -> str:
+    """A JSON argument as it's sent, in an option, a word or a body alike."""
+    return json.dumps(val, separators=(",", ":"), ensure_ascii=False)
 
 
 @dataclass
@@ -972,7 +1042,7 @@ def build_call(doc: HelpDoc, t: Tool, args: Any, default_timeout: int) -> Call:
             if val:
                 words.append(p.flag)
         elif p.encoding == "json-word":
-            words += [p.flag, _check_word(p.name, json.dumps(val, separators=(",", ":")), False)]
+            words += [p.flag, _check_word(p.name, compact(val), False)]
         else:
             words += [p.flag, _check_word(p.name, str(val), False)]
     if t.download:
@@ -991,10 +1061,10 @@ def build_call(doc: HelpDoc, t: Tool, args: Any, default_timeout: int) -> Call:
             raise ArgError(f"{p.name} needs {gap} too")
         val = values[p.name]
         if p.encoding == "stdin-json":
-            stdin = (json.dumps(val, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+            stdin = (_check_text(p.name, compact(val)) + "\n").encode()
             words.append(doc.stdin_token)
         elif p.encoding == "json-word":
-            words.append(_check_word(p.name, json.dumps(val, separators=(",", ":"), ensure_ascii=False), True))
+            words.append(_check_word(p.name, compact(val), True))
         else:
             words.append(_check_word(p.name, str(val), True))
     timeout = default_timeout
@@ -1071,13 +1141,25 @@ class Control:
     file: str | None = None  # the file its answer is being saved in (a download)
 
 
+def read_first(pipe: BinaryIO, most: int, got: bytearray) -> None:
+    """Read a pipe to its end and close it, with its first bytes, most of them at the most, put in got. The rest is
+    dropped as it comes: ssh isn't held up, and a huge answer never sits in memory."""
+    with contextlib.suppress(OSError), pipe:
+        while chunk := pipe.read1(65536):
+            got += chunk[:most - len(got)]
+
+
+def write_all(pipe: BinaryIO, data: bytes) -> None:
+    """Send data and close the pipe. An ssh that has ended takes no more of it: its exit code says why."""
+    with contextlib.suppress(OSError), pipe:
+        pipe.write(data)
+
+
 class Gateway:
-    """One gateway from --host: how to run ssh to it, and what its help said."""
+    """One gateway: how to run ssh to it, and what its help said. host is one parse_hosts took."""
 
     def __init__(self, host: str, ssh: str = "ssh", timeout: int = 60, max_output: int = 1_000_000,
                  read_only: bool = False, download_dir: str | None = None):
-        if not HOST_RE.fullmatch(host):
-            raise SystemExit(f"{SERVER_NAME}: --host {host!r} isn't an ssh host alias or user@host")
         self.host, self.ssh, self.timeout, self.max_output = host, ssh, timeout, max_output
         self.read_only = read_only  # offer only its read tools
         self.download_dir = download_dir  # None: a private temporary one, made when it's first needed
@@ -1115,39 +1197,49 @@ class Gateway:
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE if sink is None else sink,
                     stderr=subprocess.PIPE,
-                    shell=False,
-                    env=os.environ.copy(),
                 )
                 ctl.proc, ctl.started = proc, True
                 self.running.add(ctl)
         except OSError as e:
             return Result(None, "", "", f"can't run {self.ssh}: {e.strerror or e}")
-        with proc:  # closes the pipes and reaps ssh on every way out
-            try:
-                # One call with the whole timeout: on older Pythons (3.12, say) a second communicate() after a timeout
-                # never sends what's left of a big body.
-                # A cancel's kill ends it, unless something ssh started (a ProxyCommand) keeps the pipes open.
-                got = proc.communicate(stdin if stdin is not None else b"", timeout=timeout)
-            except subprocess.TimeoutExpired:
+        out, err, late = bytearray(), bytearray(), False
+        try:
+            # A thread for each pipe, which it closes: ssh may stop taking its input until its output is read. One byte
+            # over max_output is kept, to know there was more.
+            pipes = [threading.Thread(target=write_all, args=(proc.stdin, stdin or b""), daemon=True),
+                     threading.Thread(target=read_first, args=(proc.stderr, ERR_MAX, err), daemon=True)]
+            if sink is None:
+                pipes.append(threading.Thread(target=read_first, args=(proc.stdout, self.max_output + 1, out),
+                                              daemon=True))
+            end = time.monotonic() + timeout
+            for t in pipes:
+                t.start()
+            # A cancel's kill ends them, unless something ssh started (a ProxyCommand) keeps the pipes open
+            for t in pipes:
+                t.join(max(0, end - time.monotonic()))
+            late = any(t.is_alive() for t in pipes)
+            if not late:
+                proc.wait(max(0, end - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            late = True
+        except BaseException:
+            proc.kill()
+            raise
+        finally:
+            if late:
                 proc.kill()
-                got = None
-            except BaseException:
-                proc.kill()
-                raise
-            finally:
-                with self.lock:
-                    self.running.discard(ctl)
-                    ctl.proc = None
+            with self.lock:
+                self.running.discard(ctl)
+                ctl.proc = None
+            proc.wait()  # reaps it
         if ctl.cancelled:
             return Result(None, "", "", "stopped before it ended")
-        if got is None:
+        if late:
             return Result(None, "", "", f"no answer from {self.host} within {timeout} s", timed_out=True)
-        stdout, stderr = got[0] or b"", got[1]
-        out = stdout[: self.max_output].decode("utf-8", "replace")
-        if len(stdout) > self.max_output:
-            out += f"\n[labgate-mcp: output cut at {self.max_output} bytes]"
-        err = stderr[:20000].decode("utf-8", "replace")
-        return Result(proc.returncode, out, err)
+        stdout = out[:self.max_output].decode("utf-8", "replace")
+        if len(out) > self.max_output:
+            stdout += f"\n[labgate-mcp: output cut at {self.max_output} bytes]"
+        return Result(proc.returncode, stdout, err.decode("utf-8", "replace"))
 
     def new_file(self, name: str) -> tuple[int, str]:
         """(descriptor, path) of a new file for a download, readable by this user only. Its name is made here, ending
@@ -1179,6 +1271,29 @@ class Gateway:
 # --------------------------------------------------------------------------- the server
 
 
+class Batch:
+    """The answers to one array of messages: they go out as one array too, once every request in it has its answer or
+    was cancelled."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.left = 1  # the reading of the array itself: done() when all of it is read
+        self.answers: list[dict] = []
+        self.listed: list[str] | None = None  # the tools its (first) tools/list answer names
+
+    def expect(self) -> None:
+        with self.lock:
+            self.left += 1
+
+    def done(self, answer: dict | None = None) -> list[dict]:
+        """One is over, with its answer or (cancelled) without. The answers to send when it was the last, else []."""
+        with self.lock:
+            if answer is not None:
+                self.answers.append(answer)
+            self.left -= 1
+            return self.answers if self.left == 0 else []
+
+
 @dataclass(eq=False)
 class Request:
     """One request. Its lock makes "cancelled" and "answered" exclude each other: after a cancel nothing more is
@@ -1188,6 +1303,7 @@ class Request:
     method: str
     params: dict = field(default_factory=dict)
     modern: bool = False
+    batch: Batch | None = None  # the array it came in
     lock: threading.Lock = field(default_factory=threading.Lock)
     cancelled: bool = False
     answered: bool = False
@@ -1204,6 +1320,10 @@ class Request:
     progress_id: str | int | None = None  # the client's progressToken
     since: float = field(default_factory=time.monotonic)
     told: float = 0.0  # the last progress value sent
+
+    def __post_init__(self):
+        if self.batch is not None:
+            self.batch.expect()
 
     def after(self, earlier: Request) -> bool:
         """Must this call wait for that earlier one? Not when they go to different gateways. On one gateway writes go
@@ -1232,8 +1352,10 @@ class Server:
         self.out = out or sys.stdout
         self.lock = threading.Lock()  # one line at a time on stdout
         # What the gateways' help said (their doc, tools and help_error, and names) changes under this lock, and a
-        # tools/list is answered under it, so its answer can't come after the list_changed that replaces it
-        self.state = threading.Lock()
+        # tools/list is answered under it, so its answer can't come after the list_changed that replaces it. In a batch
+        # it can, and then another list_changed follows (see recheck, which list_tools can reach with the lock held).
+        # Never take it while holding a request's lock: list_tools takes them the other way round
+        self.state = threading.RLock()
         # Each gateway name seen, and the first gateway that had it. It stays that gateway's until this program ends,
         # so a tool name a client holds can't come to mean another gateway
         self.names: dict[str, Gateway] = {}
@@ -1258,9 +1380,10 @@ class Server:
                 try:
                     gw.outcome = (True, self._fetch(gw))
                 except HelpError as e:
+                    why = shown(str(e), ERROR_MAX)  # it may quote anything the help holds
                     with self.state:
-                        gw.help_error = str(e)
-                    gw.outcome = (False, str(e))
+                        gw.help_error = why
+                    gw.outcome = (False, why)
                 gw.fetches += 1
             ok, text = gw.outcome
         if not ok:
@@ -1273,12 +1396,16 @@ class Server:
             why = res.note or (res.stderr.strip().splitlines() or [f"exit {res.code}"])[-1]
             raise HelpError(f"help --json from {gw.host} failed: {why[:300]}")
         try:
-            doc = parse_help(json.loads(res.stdout))
+            doc = parse_help(json.loads(res.stdout, parse_constant=not_json))
             tools = {t.name: t for t in build_tools(doc, gw.read_only)}
+            for t in tools.values():
+                tool_listing(t)  # what can't be listed must fail here: in listing() it would hide every gateway's tools
         except ValueError as e:
             raise HelpError(f"help --json from {gw.host} isn't JSON: {e}") from None
         except HelpError as e:
             raise HelpError(f"help --json from {gw.host}: {e}") from None
+        except Exception as e:  # noqa: BLE001 (whatever is wrong with it, the refresh tool can then say so)
+            raise HelpError(f"help --json from {gw.host} can't be used: {e!r}") from None
         long = sorted(n for n in tools if len(n) > TOOL_NAME_BUDGET)
         if long:
             log(f"warning: {len(long)} tool name(s) over {TOOL_NAME_BUDGET} characters, which a client's prefix can "
@@ -1407,8 +1534,9 @@ class Server:
 
     # ----- output
 
-    def send(self, msg: dict) -> None:
-        line = json.dumps(msg, separators=(",", ":"), ensure_ascii=False)
+    def send(self, msg: dict | list) -> None:
+        # ASCII only: a request's name or path can hold half a character, which UTF-8 can't, and its answer repeats it
+        line = json.dumps(msg, separators=(",", ":"))
         with self.lock:
             if self.gone:
                 return
@@ -1424,7 +1552,28 @@ class Server:
             if req.cancelled or req.answered:
                 return
             req.answered = True
-            self.send({"jsonrpc": "2.0", "id": req.rid, **msg})
+            if req.batch is None:
+                return self.send({"jsonrpc": "2.0", "id": req.rid, **msg})
+            sent = self.send_batch(req.batch, {"jsonrpc": "2.0", "id": req.rid, **msg})
+        if sent:
+            self.recheck(req.batch)
+        return None
+
+    def send_batch(self, batch: Batch, msg: dict | None = None) -> bool:
+        """One part of a batch is over (see Batch.done): send its answers if it was the last. True: sent, so recheck()
+        it once no request's lock is held."""
+        answers = batch.done(msg)
+        if answers:
+            self.send(answers)
+        return bool(answers)
+
+    def recheck(self, batch: Batch) -> None:
+        """A batch holds its tools/list answer until its other answers are there. If the tools changed meanwhile, their
+        list_changed came before that old list: say it again."""
+        if batch.listed is not None:
+            with self.state:
+                if batch.listed != self.offered():
+                    self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
 
     def result(self, req: Request, result: dict, ttl_ms: int | None = None) -> None:
         """Send a result. ttl_ms: the cache hint a modern client needs on server/discover and tools/list."""
@@ -1444,8 +1593,8 @@ class Server:
             err["data"] = data
         self.answer(req, {"error": err})
 
-    def bad_message(self, rid, code: int, message: str) -> None:
-        self.error(Request(rid, ""), code, message)
+    def bad_message(self, rid, code: int, message: str, batch: Batch | None = None) -> None:
+        self.error(Request(rid, "", batch=batch), code, message)
 
     def send_progress(self) -> None:
         """One progress notification for each unfinished request that gave a token: the seconds since it came."""
@@ -1473,16 +1622,28 @@ class Server:
             return
         try:
             msg = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # not JSON, or nested too deep to read
             self.bad_message(None, PARSE_ERROR, "Parse error")
             return
+        if isinstance(msg, list) and msg and self.legacy == BATCH_VERSION:
+            batch = Batch()
+            for one in msg:
+                self.handle_message(one, batch)
+            if self.send_batch(batch):
+                self.recheck(batch)
+            return
+        self.handle_message(msg)
+
+    def handle_message(self, msg: Any, batch: Batch | None = None) -> None:
+        """One message. batch: the array it came in."""
         if not isinstance(msg, dict):
-            self.bad_message(None, INVALID_REQUEST, "Invalid request: one JSON-RPC object per line (no batches)")
+            self.bad_message(None, INVALID_REQUEST, "Invalid request: not a JSON-RPC object (only a client on protocol "
+                                                    f"{BATCH_VERSION} can send several in one array)", batch)
             return
         if msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
             if "id" in msg and ("result" in msg or "error" in msg):
                 return  # a response to nothing we sent: ignore
-            self.bad_message(msg.get("id"), INVALID_REQUEST, "Invalid request")
+            self.bad_message(msg.get("id"), INVALID_REQUEST, "Invalid request", batch)
             return
         method = msg["method"]
         params = msg.get("params", {})
@@ -1494,12 +1655,15 @@ class Server:
             return  # a notification needs no answer
         rid = msg["id"]
         if rid is None or isinstance(rid, bool) or not isinstance(rid, (str, int)):
-            self.bad_message(None, INVALID_REQUEST, "Invalid request: id must be a string or integer")
+            self.bad_message(None, INVALID_REQUEST, "Invalid request: id must be a string or integer", batch)
             return
         if not isinstance(params, dict):
-            self.bad_message(rid, INVALID_PARAMS, "params must be an object")
+            self.bad_message(rid, INVALID_PARAMS, "params must be an object", batch)
             return
-        req = Request(rid, method, params)
+        if batch is not None and method == "initialize":
+            self.bad_message(rid, INVALID_REQUEST, "Invalid request: initialize can't be in a batch", batch)
+            return
+        req = Request(rid, method, params, batch=batch)
         self.guarded(req, lambda: self.dispatch(req))
 
     def guarded(self, req: Request, act: Callable[[], None]) -> None:
@@ -1657,9 +1821,12 @@ class Server:
             if req.answered or req.cancelled:
                 return
             req.cancelled = True
+            sent = req.batch is not None and self.send_batch(req.batch)
             # None yet: prepare() sees the cancel. A refresh's fetch is left to end: others may share it, and its tools
             # are good
             gw = req.gws[0] if req.gws and not req.refresh else None
+        if sent:
+            self.recheck(req.batch)
         started = gw is not None and gw.cancel(req.ctl)
         with self.turn:
             if not req.running and req in self.requests:
@@ -1675,6 +1842,8 @@ class Server:
     def list_tools(self, req: Request) -> None:
         with self.state:
             self.legacy_listed = self.legacy_listed or not req.modern
+            if req.batch is not None and req.batch.listed is None:
+                req.batch.listed = self.offered()
             missing = any(gw.doc is None for gw in self.gws)
             self.result(req, {"tools": self.listing()}, TTL_NO_TOOLS_MS if missing else TTL_TOOLS_MS)
 
@@ -1721,7 +1890,7 @@ class Server:
         try:
             call = build_call(doc, tool, req.params.get("arguments"), gw.timeout)
         except ArgError as e:
-            return self.result(req, tool_error(f"refused before sending: {e}"))
+            return self.result(req, tool_error(f"refused before sending: {shown(str(e), LIST_MAX)}"))
         with req.lock:
             if req.cancelled:
                 return None

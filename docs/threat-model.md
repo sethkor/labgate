@@ -183,7 +183,7 @@ client, or anything else that ends in the same forced command.
    caller's burst is capped by its write budget (`gateway.max_writes_per_window`).
 5. **Anything unusual is never a quiet read.** Unknown methods, unknown WebSocket message types, encoded characters
    (`%`) in any path (except a read of a Proxmox Backup Server task, whose id can hold one: the path must match a
-   task's exact pattern), `;`, `\`, `.`, `..` or `//` in any path, and any path with a `webhook`
+   task's exact pattern), `;`, `\`, `//` or a `.` or `..` segment in any path, and any path with a `webhook`
    segment (a Home Assistant webhook can run an automation on a GET) are posted as writes or refused. A path with a `#`, or one too
    long to log whole, is refused for every role. A new read is
    added to the allowlist with a test, never guessed.

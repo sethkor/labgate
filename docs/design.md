@@ -165,7 +165,7 @@ A REST path with a `#` (what follows it would never be sent), or over 1000 chara
 refused on every target, for every role and whatever `writes:` says, so the log and Slack show exactly what the device
 gets.
 
-UniFi Access is stricter about paths: one with `%`, `..`, `.`, `//`, `;` or `\` is refused outright, a read's too, for
+UniFi Access is stricter about paths: one with `%`, `//`, `;`, `\`, or a `.` or `..` segment is refused outright, a read's too, for
 every role and whatever `writes:` says. Its API has no such paths.
 
 Frigate's reads are a fixed list, for every role and whatever `writes:` says: a `GET` or `HEAD` of any other path is
@@ -278,7 +278,7 @@ targets:
 - Presets are for the caller role, and for ordinary calls: a WebSocket `call_service` still needs a `ws:` rule. The log
   shows which service an ordinary call used, and only the message type of a WebSocket one.
 - `{name}` is one whole path segment, and `match:` narrows it with a pattern that must match in full.
-- With rules, a path with `..`, `.`, `//`, `%` or `\` is refused before any rule is looked at.
+- With rules, a path with `//`, `%`, `\`, or a `.` or `..` segment is refused before any rule is looked at.
 - No `query:` means the call may have no query string. `query:` lists the parameters it may have, by name. Their values
   aren't checked, so list only those you'd accept any value for. A `;` in a query string is refused. A name can't be in
   both `query:` and `body:`: Proxmox VE, for one, takes the query's value over the body's, which would get round
@@ -567,7 +567,7 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
 - **A query string is logged as `?…`**, with one exception: when a `writes:` rule allows the call, the log and the Slack
   post name its parameters, so you can tell a delete with `purge` from one without. You listed those names in `query:`,
   so they give nothing away. The post says `DELETE /nodes/pve-a/qemu/901?purge=…`, and the journal `?purge_…`, as `=`
-  becomes `_` there. With `writes: open`, for the admin key, for reads and for refused calls the names are the caller's
+  becomes `_` there. Very many names are cut after a whole one, and `&…` says so. With `writes: open`, for the admin key, for reads and for refused calls the names are the caller's
   own text, so they stay out.
 - Writes and admin calls log a `status=start` line before acting and a result line after. Hang-up and Ctrl-C are
   ignored while a request is in flight, so the result line is written. With `notify: none` the start line

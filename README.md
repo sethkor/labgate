@@ -627,9 +627,9 @@ model](docs/threat-model.md#assets).
 
 ### Upgrading and checking a release
 
-**Before you upgrade:** if you installed with `--shared-host`, give it again, or nobody but the gateway's user can log in to
-that machine over SSH any more, you included. The same goes for `--no-auto-updates`, or automatic updates get installed
-([why](docs/design.md#installshs-options)).
+**Before you upgrade:** if you installed with `--no-auto-updates`, give it again, or automatic updates get installed. You
+don't need to give `--shared-host` again: the new release's `install.sh` sees that you used it, keeps it and says so
+([more](docs/design.md#installshs-options)).
 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
 you made it). It keeps your config, keys and secrets. If a version since yours changed what a line in your

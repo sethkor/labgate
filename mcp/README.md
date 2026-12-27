@@ -348,6 +348,8 @@ With [several gateways](#several-gateways), all of this is for each one separate
   the network can set. The adapter returns output as plain text content and never acts on it; the server's
   instructions tell the model the same. The defence against prompt injection is the gateway's allowlist and its
   write announcements, and your permission prompts on `_write` tools.
+- **Times come back in the user's own time zone:** devices mostly give them in UTC, so the server's instructions tell
+  the model to convert them, and to say so if it can't find the zone.
 - **A gateway chooses its own name**, so with several gateways one could answer with another's. Once both have
   answered, both are refused. While the real one hasn't answered since the adapter started, the other can't be told
   apart from it: don't put a gateway you don't trust in the same adapter as one you do.

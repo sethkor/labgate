@@ -86,9 +86,10 @@ CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 # Half of a character: JSON can spell one ("\ud800"), but no text sent to a gateway can hold it
 SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 # What a gateway's texts are shown without: control characters, half characters, and marks a person wouldn't see or that
-# reorder the text around them
-UNSHOWN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff"
-                        r"\U000e0000-\U000e007f]+")
+# reorder the text around them. U+200C and U+200D (joiners) stay: some languages and emoji need them
+UNSHOWN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f"
+                        r"\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ud800-\udfff"
+                        r"\U000e0000-\U000e0fff]+")
 # The most characters shown of a gateway's texts: a target's title, one text or pattern, a whole list of rules, and an
 # error, which can quote any of them. Only what's shown is cut: a call is still checked against all of it
 TITLE_MAX = 100
@@ -170,8 +171,13 @@ def shown(text: str, most: int = TEXT_MAX) -> str:
     return text if len(text) <= most else text[:most] + "…"
 
 
+def not_json(name: str) -> None:
+    """json.loads's parse_constant: Python takes NaN and Infinity, which aren't JSON."""
+    raise ValueError(f"{name} isn't JSON")
+
+
 def showable(value: Any, most: int = TEXT_MAX) -> bool:
-    """Whether a pattern, a default or an allowed value can be shown just as it is. Cut short, it would be wrong."""
+    """Whether a pattern, a plain default or allowed values can be shown just as it is. Cut short, it would be wrong."""
     text = value if isinstance(value, str) else json.dumps(value)
     return len(text) <= most and not UNSHOWN_RE.search(text)
 
@@ -209,7 +215,7 @@ def _str_list(val, where: str) -> list[str]:
 def _compile(pattern: str, where: str) -> re.Pattern:
     try:
         return re.compile(pattern)
-    except re.error as e:
+    except (re.error, OverflowError, RecursionError) as e:  # the last two: a huge {number}, or too many brackets
         raise HelpError(f"{where}: bad pattern: {e}") from None
 
 
@@ -426,7 +432,8 @@ def _access(a, where: str) -> Access:
     mode = _req(writes, "mode", str, where + ".writes")
     if mode not in ("announced", "allowlist", "none"):
         raise HelpError(f"{where}.writes: bad mode {mode!r}")
-    allow = [_rule(r, f"{where}.writes.allow[{i}]") for i, r in enumerate(writes.get("allow", []))]
+    rules = _req(writes, "allow", list, where + ".writes") if "allow" in writes else []
+    allow = [_rule(r, f"{where}.writes.allow[{i}]") for i, r in enumerate(rules)]
     asks = writes.get("allow_query")
     if asks is not None:
         asks = _query_rules(_req(writes, "allow_query", list, where + ".writes"), where + ".writes.allow_query")
@@ -796,7 +803,7 @@ def gateway_part(tool: Any) -> str:
 
 def _param_schema(p: Param, method_enum=None) -> dict:
     """A param for a tool definition. A pattern, list or default that can't be shown as it is stays out of it, and
-    build_call checks the call all the same."""
+    build_call checks the call all the same. So does an object or array as default: it can hold anything at all."""
     s: dict[str, Any] = {}
     if p.type == "json":
         s["type"] = ["object", "array"]
@@ -816,7 +823,7 @@ def _param_schema(p: Param, method_enum=None) -> dict:
     if p.maximum is not None:
         s["maximum"] = p.maximum
     # An optional flag is off unless given: no need to say so
-    if p.has_default and p.default is not False and showable(p.default):
+    if p.has_default and p.default is not False and p.type != "json" and showable(p.default):
         s["default"] = p.default
     return s
 
@@ -1272,6 +1279,7 @@ class Batch:
         self.lock = threading.Lock()
         self.left = 1  # the reading of the array itself: done() when all of it is read
         self.answers: list[dict] = []
+        self.listed: list[str] | None = None  # the tools its (first) tools/list answer names
 
     def expect(self) -> None:
         with self.lock:
@@ -1344,8 +1352,10 @@ class Server:
         self.out = out or sys.stdout
         self.lock = threading.Lock()  # one line at a time on stdout
         # What the gateways' help said (their doc, tools and help_error, and names) changes under this lock, and a
-        # tools/list is answered under it, so its answer can't come after the list_changed that replaces it
-        self.state = threading.Lock()
+        # tools/list is answered under it, so its answer can't come after the list_changed that replaces it. In a batch
+        # it can, and then another list_changed follows (see recheck, which list_tools can reach with the lock held).
+        # Never take it while holding a request's lock: list_tools takes them the other way round
+        self.state = threading.RLock()
         # Each gateway name seen, and the first gateway that had it. It stays that gateway's until this program ends,
         # so a tool name a client holds can't come to mean another gateway
         self.names: dict[str, Gateway] = {}
@@ -1386,7 +1396,7 @@ class Server:
             why = res.note or (res.stderr.strip().splitlines() or [f"exit {res.code}"])[-1]
             raise HelpError(f"help --json from {gw.host} failed: {why[:300]}")
         try:
-            doc = parse_help(json.loads(res.stdout))
+            doc = parse_help(json.loads(res.stdout, parse_constant=not_json))
             tools = {t.name: t for t in build_tools(doc, gw.read_only)}
             for t in tools.values():
                 tool_listing(t)  # what can't be listed must fail here: in listing() it would hide every gateway's tools
@@ -1394,6 +1404,8 @@ class Server:
             raise HelpError(f"help --json from {gw.host} isn't JSON: {e}") from None
         except HelpError as e:
             raise HelpError(f"help --json from {gw.host}: {e}") from None
+        except Exception as e:  # noqa: BLE001 (whatever is wrong with it, the refresh tool can then say so)
+            raise HelpError(f"help --json from {gw.host} can't be used: {e!r}") from None
         long = sorted(n for n in tools if len(n) > TOOL_NAME_BUDGET)
         if long:
             log(f"warning: {len(long)} tool name(s) over {TOOL_NAME_BUDGET} characters, which a client's prefix can "
@@ -1540,13 +1552,28 @@ class Server:
             if req.cancelled or req.answered:
                 return
             req.answered = True
-            self.over(req, {"jsonrpc": "2.0", "id": req.rid, **msg})
+            if req.batch is None:
+                return self.send({"jsonrpc": "2.0", "id": req.rid, **msg})
+            sent = self.send_batch(req.batch, {"jsonrpc": "2.0", "id": req.rid, **msg})
+        if sent:
+            self.recheck(req.batch)
+        return None
 
-    def over(self, req: Request, msg: dict | None = None) -> None:
-        """Send a request's answer, or keep it until its batch is complete. None: it was cancelled."""
-        out = msg if req.batch is None else req.batch.done(msg)
-        if out:
-            self.send(out)
+    def send_batch(self, batch: Batch, msg: dict | None = None) -> bool:
+        """One part of a batch is over (see Batch.done): send its answers if it was the last. True: sent, so recheck()
+        it once no request's lock is held."""
+        answers = batch.done(msg)
+        if answers:
+            self.send(answers)
+        return bool(answers)
+
+    def recheck(self, batch: Batch) -> None:
+        """A batch holds its tools/list answer until its other answers are there. If the tools changed meanwhile, their
+        list_changed came before that old list: say it again."""
+        if batch.listed is not None:
+            with self.state:
+                if batch.listed != self.offered():
+                    self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
 
     def result(self, req: Request, result: dict, ttl_ms: int | None = None) -> None:
         """Send a result. ttl_ms: the cache hint a modern client needs on server/discover and tools/list."""
@@ -1595,15 +1622,15 @@ class Server:
             return
         try:
             msg = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # not JSON, or nested too deep to read
             self.bad_message(None, PARSE_ERROR, "Parse error")
             return
         if isinstance(msg, list) and msg and self.legacy == BATCH_VERSION:
             batch = Batch()
             for one in msg:
                 self.handle_message(one, batch)
-            if answers := batch.done():
-                self.send(answers)
+            if self.send_batch(batch):
+                self.recheck(batch)
             return
         self.handle_message(msg)
 
@@ -1794,10 +1821,12 @@ class Server:
             if req.answered or req.cancelled:
                 return
             req.cancelled = True
-            self.over(req)
+            sent = req.batch is not None and self.send_batch(req.batch)
             # None yet: prepare() sees the cancel. A refresh's fetch is left to end: others may share it, and its tools
             # are good
             gw = req.gws[0] if req.gws and not req.refresh else None
+        if sent:
+            self.recheck(req.batch)
         started = gw is not None and gw.cancel(req.ctl)
         with self.turn:
             if not req.running and req in self.requests:
@@ -1813,6 +1842,8 @@ class Server:
     def list_tools(self, req: Request) -> None:
         with self.state:
             self.legacy_listed = self.legacy_listed or not req.modern
+            if req.batch is not None and req.batch.listed is None:
+                req.batch.listed = self.offered()
             missing = any(gw.doc is None for gw in self.gws)
             self.result(req, {"tools": self.listing()}, TTL_NO_TOOLS_MS if missing else TTL_TOOLS_MS)
 

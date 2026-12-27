@@ -352,8 +352,9 @@ With [several gateways](#several-gateways), all of this is for each one separate
   write announcements, and your permission prompts on `_write` tools.
 - **What a gateway says about itself is shown, tidied.** Titles, descriptions and rules from its `help --json` go into
   the tool definitions your agent reads. Control characters and invisible ones are taken out, and very long texts and
-  lists are cut, which is said there ("and 12 more"). A pattern or list of values that can't be shown whole is left out
-  of the definition. Only what's shown is cut: calls are still checked against all of it. A help document with a
+  lists are cut, which is said there ("…", "and 12 more"). So a long or odd path rule in a description may not be shown
+  exactly. An argument's pattern or list of values that can't be shown exactly is left out of the definition instead.
+  This is only about what's shown: calls are still checked against all of it. A help document with a
   mistake in it is refused as a whole: only that gateway's tools are missing or, after a refresh, stay as they were.
 - **A gateway's patterns run on your machine**, to check a call before it's sent. A badly written one can take so long
   that the adapter stops answering, for every gateway it has.

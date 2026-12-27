@@ -343,6 +343,39 @@ class ToolGeneration(FakeSSH):
             d["targets"][2]["verbs"][1]["read_when"] = [bad]
             with self.subTest(rule=bad), self.assertRaises(m.HelpError):
                 m.parse_help(d)
+        for allow in (5, None, [{"methods": ["GET"], "path": "a{99999999999999999999}"}],
+                      [{"methods": ["GET"], "path": "(" * 20_000 + ")" * 20_000}]):
+            d = copy.deepcopy(doc)
+            d["targets"][0]["access"]["writes"] = {"mode": "allowlist", "allow": allow}
+            with self.subTest(allow=str(allow)[:60]), self.assertRaises(m.HelpError):
+                m.parse_help(d)
+
+    def test_the_refresh_tool_says_whatever_is_wrong_with_a_help(self):
+        text = FIXTURE.read_text()
+        for bad, why in ((text.replace('"version": 1,', '"version": NaN,', 1), "NaN isn't JSON"),
+                         ("[" * 200_000, "RecursionError")):
+            with self.subTest(why=why):
+                self.help.write_text(bad)
+                s, out = self.server(refresh=False)
+                self.assertIn(why, self.text(self.call(s, out, "labgate_refresh_tools")))
+                self.assertIn(why, self.rpc(s, out, "tools/list")["result"]["tools"][0]["description"])
+
+    def test_a_json_default_isnt_shown(self):
+        """It can hold what isn't JSON, or hidden text at any depth. The call still knows it."""
+        doc = json.loads(FIXTURE.read_text())
+        ws = doc["targets"][2]["verbs"][1]
+        for value in ({"a": float("inf")}, {"a": ["x\u202e"]}):
+            d = copy.deepcopy(doc)
+            d["targets"][2]["verbs"][1]["params"] = [*ws["params"], {
+                "name": "more", "type": "json", "flag": "--more", "encoding": "json-word", "default": value}]
+            tool = self.listing(d)["gw_home-assistant_ws"]
+            self.assertNotIn("default", tool["inputSchema"]["properties"]["more"])
+            json.dumps(tool, allow_nan=False)
+
+    def test_hidden_characters(self):
+        for c in ("\u061c", "\u00ad", "\u180e", "\u3164", "\ufe00", "\ufe0f", "\U000e0100", "\U000e01ef", "\u200b"):
+            self.assertEqual(m.shown(f"a{c}b"), "a b", ascii(c))
+        self.assertEqual(m.shown("a\u200cb\u200dc é 日本"), "a\u200cb\u200dc é 日本")
 
     def listing(self, doc):
         return {t.name: m.tool_listing(t) for t in m.build_tools(m.parse_help(doc))}
@@ -1059,8 +1092,10 @@ class Protocol(FakeSSH):
 
     def test_jsonrpc_errors(self):
         s, out = self.server()
-        s.handle_line("{not json")
-        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["error"]["code"], -32700)
+        for line in ("{not json", "[" * 200_000):
+            s.handle_line(line)
+            self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["error"]["code"], -32700)
+        self.assertEqual(len(out.getvalue().splitlines()), 2)
         s.handle_line("[]")
         self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["error"]["code"], -32600)
         self.assertEqual(self.rpc(s, out, "nope/nope")["error"]["code"], -32601)
@@ -1080,9 +1115,10 @@ class Protocol(FakeSSH):
         self.rpc(s, out, "initialize", {"protocolVersion": "2025-03-26"}, meta=False)
         (got,) = self.batch(s, out, {"id": 1, "method": "ping"}, {"method": "notifications/initialized"},
                             {"id": 2, "method": "tools/call", "params": {"name": "gw_check"}},
-                            {"id": 3, "method": "nope"}, {"id": 4, "method": "initialize"}, {"id": 5})
+                            {"id": 3, "method": "nope"}, {"id": 4, "method": "initialize"}, {"id": 5},
+                            {"id": 6, "method": "tools/list"})
         self.assertEqual({x["id"]: x.get("error", {}).get("code") for x in got},
-                         {1: None, 2: None, 3: -32601, 4: -32600, 5: -32600})
+                         {1: None, 2: None, 3: -32601, 4: -32600, 5: -32600, 6: None})
         self.assertFalse(next(x for x in got if x["id"] == 2)["result"]["isError"])
         self.assertEqual(self.batch(s, out, {"method": "notifications/initialized"}), [])   # nothing to answer
         s.handle_line("[1]")
@@ -1931,6 +1967,47 @@ class Cancel(Serving):
                 lambda: any(isinstance(x, list) for x in self.out.msgs()), 20))
         (got,) = [x for x in self.out.msgs() if isinstance(x, list)]
         self.assertEqual([x["id"] for x in got], [10])
+
+    def arrays(self, n):
+        """The arrays sent, once there are n of them."""
+        with self.out.changed:
+            self.assertTrue(self.out.changed.wait_for(
+                lambda: sum(isinstance(x, list) for x in self.out.msgs()) >= n, 20))
+        return [x for x in self.out.msgs() if isinstance(x, list)]
+
+    def test_in_the_same_array_as_its_request(self):
+        self.send(2, "initialize", {"protocolVersion": "2025-03-26"})
+        self.out.answer(2)
+        read = {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {
+            "name": "gw_pve_call", "arguments": {"method": "GET", "path": "/proxy/10"}}}
+        cancel = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 10}}
+        self.stdin.put(json.dumps([read, cancel, {"jsonrpc": "2.0", "id": 11, "method": "ping"}]))
+        self.assertEqual([x["id"] for x in self.arrays(1)[0]], [11])
+        self.stdin.put(json.dumps([read, cancel]))   # nothing left to answer
+        self.stdin.put(json.dumps([{"jsonrpc": "2.0", "id": 12, "method": "ping"}]))
+        self.assertEqual([[x["id"] for x in a] for a in self.arrays(2)], [[11], [12]])
+
+    def test_a_list_held_in_a_batch_past_a_refresh(self):
+        """The old list goes out after the refresh's list_changed, so the change is announced again after it."""
+        self.send(2, "initialize", {"protocolVersion": "2025-03-26"})
+        self.out.answer(2)
+        self.stdin.put(json.dumps([
+            {"jsonrpc": "2.0", "id": 10, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {
+                "name": "gw_pve_call", "arguments": {"method": "GET", "path": "/proxy/11"}}}]))
+        call = self.gw.wait_call(0)
+        self.gw.answers.put(help_from("gw", targets=json.loads(FIXTURE.read_text())["targets"][:1]))
+        self.send(12, "tools/call", {"name": "gw_refresh_tools"})
+        self.out.answer(12)
+        call.end()
+        def changes():
+            return [n for n, x in enumerate(self.out.msgs())
+                    if isinstance(x, dict) and x.get("method") == "notifications/tools/list_changed"]
+        with self.out.changed:
+            self.assertTrue(self.out.changed.wait_for(lambda: len(changes()) == 2, 20))
+        (held,) = [n for n, x in enumerate(self.out.msgs()) if isinstance(x, list)]
+        self.assertLess(changes()[0], held)
+        self.assertGreater(changes()[1], held)
 
     def test_before_it_is_checked(self):
         # The scheduler waits behind a refresh, so 11 isn't checked yet

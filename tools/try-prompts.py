@@ -114,7 +114,7 @@ def look_only(readme: str) -> list[Prompt]:
 def git(*args: str) -> str:
     r = subprocess.run(["git", *args], capture_output=True, text=True, check=False)  # noqa: S603, S607 (git on PATH)
     if r.returncode:
-        raise Refused(f"git {args[0]} failed: {r.stderr.strip()}")
+        raise Refused(f"git failed: {r.stderr.strip()}")
     return r.stdout.strip()
 
 
@@ -122,7 +122,10 @@ def checkout(tag: str, to: Path) -> None:
     """The tag's files in a directory of their own, so what's changed in this clone since then plays no part."""
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         raise Refused(f"{tag!r} isn't a release's tag, vX.Y.Z")
-    commit = git("-C", str(ROOT), "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
+    try:
+        commit = git("-C", str(ROOT), "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
+    except Refused as e:
+        raise Refused(f"this clone has no tag {tag} (git fetch --tags gets them): {e}") from None
     git("clone", "--quiet", "--shared", "--no-checkout", str(ROOT), str(to))
     git("-C", str(to), "checkout", "--quiet", "--detach", commit)
     manifest = json.loads((to / "plugin" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))

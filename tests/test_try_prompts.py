@@ -265,7 +265,7 @@ class Run(unittest.TestCase):
     def test_nothing_is_asked_when_the_release_or_gateway_is_wrong(self):
         for why, args, kw in (
             ("isn't a release's tag", (), {"tag": "main"}),
-            ("rev-parse failed", (), {"tag": "v98.0.0"}),
+            ("this clone has no tag v98.0.0", (),{"tag": "v98.0.0"}),
             ("VERSION at v99.0.0 says", (), {"tag": "v99.0.0"}),
             ("no look-only prompt is for that", ("--skip", "Toaster"), {}),
             ("no tools from the gateway", (), {"FAKE_SSH_HELP": "/nonexistent"}),

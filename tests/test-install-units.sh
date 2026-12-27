@@ -4,9 +4,9 @@
 # the labgate.yaml loader that refuses most of the same paths first. Each refusal must be install.sh's own message.
 # check_own_path and check_paths (the early refusals), conf_paths (it refuses when it can't check), put (root's
 # writes: only into a directory only root can write, where a stale .labgate-new is removed, never followed, and a
-# write that fails stops the run), install_sshd when sshd -t refuses, reload_services, and fix_own (owner and mode
-# through descriptors, never through a link). own_paths runs as root with a real gateway user: CI's install job
-# covers it.
+# write that fails stops the run), install_sshd when sshd -t refuses and when an earlier run used --shared-host,
+# reload_services, and fix_own (owner and mode through descriptors, never through a link). own_paths runs as root
+# with a real gateway user: CI's install job covers it.
 # The functions under test read globals install.sh defines (HOME_DIR, USER_NAME, DRY_RUN, CONFIG), set here; and
 # some of install.sh's are replaced by stand-ins, called from inside it.
 # shellcheck disable=SC1091,SC2034,SC2329
@@ -60,6 +60,10 @@ options_documented() {   # docs/design.md's table of options: --help's, no more 
   [[ -s $t/said ]] && diff "$t/said" "$t/listed" > "$t/out"
 }
 verdict "docs/design.md lists the options --help does" options_documented
+for both in "--shared-host --dedicated-host" "--dedicated-host --dry-run --shared-host"; do
+  # shellcheck disable=SC2086  # two or three options
+  check "are opposites: give one of them, or neither" "$both: refused" parse_args $both
+done
 sourced_quiet() {
   # shellcheck disable=SC2016  # expanded by the inner bash
   bash -c 'source "$1" --help --check-keys; declare -F check_keys >/dev/null && declare -F main >/dev/null && echo SOURCED' \
@@ -331,6 +335,69 @@ if [[ $(uname) == Linux && $(id -u) == 0 ]]; then
   check "didn't change $SSHD_DROPIN, so it's left as it was" "install_sshd: refused, the drop-in unchanged" sshd_run 1
   verdict "  the drop-in is still there" cmp "$t/dropin" "$SSHD_DROPIN"
   verdict "  and nothing else is there" test "$(ls -A "$t/sshd.d")" = 50-labgate.conf
+
+  # install_sshd remembers --shared-host: the drop-in an earlier run wrote says so
+  sshd_args() {  # sshd_args <install.sh's options...>: its options read, then its drop-in written
+    SHARED_HOST=0 DEDICATED_HOST=0
+    parse_args "$@"
+    sshd() { return "${SSHD_VERDICT:-0}"; }
+    install_sshd
+  }
+  is_shared() { ! grep -qE '^(AllowUsers|PasswordAuthentication|PermitRootLogin|LoginGraceTime)' "$SSHD_DROPIN"; }
+  is_dedicated() { grep -qx "AllowUsers $USER_NAME" "$SSHD_DROPIN" && grep -qx "PermitRootLogin no" "$SSHD_DROPIN"; }
+  kept="^labgate-install: this machine was installed with --shared-host: keeping that"
+  switched="^labgate-install: this machine was installed with --shared-host. --dedicated-host changes that: only"
+  rm "$SSHD_DROPIN"
+  check ok "shared host: a first install without the option" sshd_args
+  verdict "  is dedicated" is_dedicated
+  verdict_not "  and says nothing of --shared-host" grep -q -- --shared-host "$t/out"
+  check ok "shared host: a dedicated machine, again without it" sshd_args
+  verdict "  stays dedicated" is_dedicated
+  verdict_not "  and says nothing of --shared-host" grep -q -- --shared-host "$t/out"
+  check ok "shared host: installed with it" sshd_args --shared-host
+  verdict "  is shared" is_shared
+  cp "$SSHD_DROPIN" "$t/shared"
+  check ok "shared host: again, without it" sshd_args
+  verdict "  stays shared, not a byte changed" cmp "$t/shared" "$SSHD_DROPIN"
+  verdict "  and says so" grep -q "$kept" "$t/out"
+  # What releases 0.1.0 to 0.14.1 wrote: these two lines, word for word
+  cat > "$SSHD_DROPIN" <<'EOF'
+# Managed by labgate install.sh: rewritten at each run.
+# --shared-host: sshd's own LoginGraceTime and MaxStartups; the gateway user's MaxAuthTries in its Match block
+
+Match User labgate
+    MaxAuthTries 3
+Match all
+EOF
+  check ok "shared host: an older release's, without it" sshd_args
+  verdict "  stays shared" is_shared
+  verdict "  and brought up to date" cmp "$t/shared" "$SSHD_DROPIN"
+  verdict "  and says so" grep -q "$kept" "$t/out"
+  check ok "shared host: a dry run without it" sshd_args --dry-run
+  verdict "  says it's kept" grep -q "$kept" "$t/out"
+  check ok "shared host: a dry run with --dedicated-host" sshd_args --dry-run --dedicated-host
+  verdict "  says it changes" grep -q "$switched" "$t/out"
+  verdict "  and changes nothing" cmp "$t/shared" "$SSHD_DROPIN"
+  SSHD_VERDICT=1
+  check "put the previous one back" "shared host: --dedicated-host, refused by sshd -t" sshd_args --dedicated-host
+  verdict "  the shared drop-in is back" cmp "$t/shared" "$SSHD_DROPIN"
+  SSHD_VERDICT=0
+  check ok "shared host: --dedicated-host" sshd_args --dedicated-host
+  verdict "  changes it over" is_dedicated
+  verdict "  and says so" grep -q "$switched" "$t/out"
+  check ok "shared host: after that, without either" sshd_args
+  verdict "  stays dedicated" is_dedicated
+  # A file it doesn't know, though it names --shared-host: the dedicated settings, as before
+  printf '# not from labgate\n# --shared-host: mine\n' > "$SSHD_DROPIN"
+  check ok "shared host: a file that isn't install.sh's" sshd_args
+  verdict "  is replaced by the dedicated one" is_dedicated
+  # One it can't read (root can always read a file here, so cat is a stand-in): it stops, and doesn't guess
+  cp "$t/shared" "$SSHD_DROPIN"
+  unreadable() { cat() { [[ ${1:-} != "$SSHD_DROPIN" ]] && command cat "$@"; }; sshd_args "$@"; }
+  check "can't tell whether --shared-host was used: not changed" "shared host: the file can't be read" unreadable
+  verdict "  it's as it was" cmp "$t/shared" "$SSHD_DROPIN"
+  check ok "shared host: a dry run that can't read it" unreadable --dry-run
+  verdict "  says so" grep -q "a real run keeps that" "$t/out"
   DRY_RUN=1
 
   script -qec "bash $here/as-user-probe.sh $here/../install.sh nobody" /dev/null 2>&1 | tr -d '\r' > "$t/out"

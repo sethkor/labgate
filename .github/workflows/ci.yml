@@ -155,7 +155,7 @@ jobs:
   install:
     # install.sh for real, as root, in a clean Debian 12 and 13 (no systemd in a container: the part it skips
     # there is reload_services), twice, so the second run proves it's idempotent; once on a dedicated gateway (the
-    # default) and once with --shared-host.
+    # default) and once with --shared-host, which the second run leaves out: it must be kept.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -186,7 +186,8 @@ jobs:
           args=(--keys /tmp/keys)
           if [ "$HOST" = shared ]; then args+=(--shared-host); fi
           ./install.sh "${args[@]}"
-          ./install.sh "${args[@]}" | tee /tmp/second
+          ./install.sh --keys /tmp/keys | tee /tmp/second
+          if [ "$HOST" = shared ]; then grep -q 'installed with --shared-host: keeping that' /tmp/second; fi
           grep -q 'sshd_config.d/50-labgate.conf unchanged' /tmp/second
           if grep -q '^labgate-install: wrote' /tmp/second; then echo "the second run changed something" >&2; exit 1; fi
       - name: Check the result

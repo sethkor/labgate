@@ -98,7 +98,8 @@ class GhPlugin(unittest.TestCase):
     def test_reads_elsewhere_refused(self):
         gw = self.gateway()
         for path in ("/repos/example-org/other", "/repos/someone/app/issues", "/orgs/example-org", "/user/keys",
-                     "/search/issues?q=x", f"{R}/../other", f"{R}/issues%2F1"):
+                     "/search/issues?q=x", f"{R}/../other", f"{R}/issues%2F1",
+                     f"{R}/issues;x", f"{R}/issues#x"):
             self.refused(gw, "GET", path)
 
     def test_writes_that_go_are_announced(self):

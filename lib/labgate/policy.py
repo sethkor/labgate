@@ -244,12 +244,16 @@ def post_refusal(reason, line_id, target="", force=False):
         audit("unreported", target=target, reason=reason)
 
 
+ODD = ";\\#"   # no device's API has them in a path: a call with one is never a read (labgate.help's READ_PATH too)
+
+
 def is_read(target, method, path, msg=None):
-    """True for calls on the read allowlist: GET/HEAD (any case) anywhere but a UDM GET of a dl/ download, hass POST
-    /template and its services that only return data, UniFi queries (POST …/stat/report/…, …/stat/ips/event,
-    …/v2/…/system-log/all), hass WS read types (incl. config/*/list and supervisor/api with method get). Anything else,
-    or anything odd (.., unknown WS type, other methods, a % outside read_encoded), is a write. The generic rules are here; what differs per device is its Target's
-    get_denied, read_posts, read_encoded and ws_read."""
+    """True for calls on the read allowlist: GET/HEAD (any case) anywhere but a GET with a get_denied segment (a
+    UDM's dl/ download, hass's streams), hass POST /template and its services that only return data, UniFi queries
+    (POST …/stat/report/…, …/stat/ips/event, …/v2/…/system-log/all), hass WS read types (incl. config/*/list and
+    supervisor/api with method get). Anything else, or anything odd (a ;, a backslash or a # in the path, a %
+    outside read_encoded, .., an unknown WS type, other methods), is a write. The generic rules are here; what
+    differs per device is its Target's get_denied, read_posts, read_encoded and ws_read."""
     m = str(method).upper()
     t = TARGETS.get(target)   # an unknown name gets only the generic rules (never more reads)
     if t and t.reads and (str(method).lower() in t.methods or str(method).lower() in t.commands):
@@ -262,6 +266,8 @@ def is_read(target, method, path, msg=None):
     # encoded characters can hide a webhook or traversal from the checks below: never a read, but for a GET or HEAD
     # whose whole path is one of its target's read_encoded (Proxmox Backup Server's task IDs)
     if "%" in p and not (m in ("GET", "HEAD") and t and any(re.fullmatch(r, p) for r in t.read_encoded)):
+        return False
+    if any(c in p for c in ODD):   # a device may read the path differently from the checks below
         return False
     if "webhook" in (seg.lower() for seg in p.split("/")):   # a hass webhook can take GET and run an automation
         return False

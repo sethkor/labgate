@@ -183,9 +183,9 @@ client, or anything else that ends in the same forced command.
    caller's burst is capped by its write budget (`gateway.max_writes_per_window`).
 5. **Anything unusual is never a quiet read.** Unknown methods, unknown WebSocket message types, encoded characters
    (`%`) in any path (except a read of a Proxmox Backup Server task, whose id can hold one: the path must match a
-   task's exact pattern), `..` or `//` in a non-GET path, and any path with a `webhook` segment (a Home Assistant
-   webhook can run an automation on a GET) are posted as writes or refused. A new read is added to the allowlist with a test,
-   never guessed.
+   task's exact pattern), `;`, `\` or `#` in any path, `..` or `//` in a non-GET path, and any path with a `webhook`
+   segment (a Home Assistant webhook can run an automation on a GET) are posted as writes or refused. A new read is
+   added to the allowlist with a test, never guessed.
 6. **`classify` asks the gateway rather than the model.** `classify <target> <METHOD> <path>` returns the gateway's
    own verdict (read or write, allowed or not) and sends nothing. An adapter can label its tools from it, and from
    `help --json`, instead of trusting a description the model wrote.
@@ -287,7 +287,8 @@ credentials. The second is up to the agent platform, not the gateway.
 - **Device answers are capped, not streamed.** An answer over `gateway.max_response_mib` (default 32, 1 to 999) is
   refused unread past that size (`ResponseTooLarge`), Home Assistant's WebSocket (`hass ws`) included. The request
   was sent, so a write it carried still happened. An answer under the cap is read whole before `--jq` and `--max`.
-  A file asked for with `--binary` is the exception: it's streamed, up to `gateway.max_download_mib`.
+  A file asked for with `--binary` is the exception: it's streamed, up to `gateway.max_download_mib`, for an hour at
+  most.
 - **A UniFi Protect stream's address outlives the agent's key.** Anyone who has it and can reach the console can watch that
   camera, without labgate, until the stream is removed. An agent can read the addresses of streams that exist, and set one
   up if `writes:` allows it. Taking away its key doesn't remove a stream, so check for those too.

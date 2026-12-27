@@ -740,6 +740,8 @@ Whoever holds the agent's key can see what your cameras see, and a picture isn't
 administrator's token the agent could also fetch Home Assistant's backups**, which hold its secrets, so keep to the
 non-admin user from step 1.
 
+Live video (`/camera_proxy_stream/…`) never ends, so labgate counts it as a write.
+
 To allow no files, add `downloads: none`. These rules allow one camera's picture and nothing else:
 
 ```yaml

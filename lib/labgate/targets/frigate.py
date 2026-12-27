@@ -32,6 +32,8 @@ def sign_in(base, ctx, user, password):
                                      lambda r: r.headers.get_all("Set-Cookie") or [])
     except http.CertNotVerified as e:
         raise SignInFailed(str(e)) from None
+    except http.WriteUnsure as e:   # a sign-in changes nothing: only why
+        raise SignInFailed(f"couldn't sign in ({e.why})") from None
     except Exception as e:   # unreachable, a dropped connection…
         raise SignInFailed(f"couldn't sign in ({type(e).__name__}: {e})") from None
     if not ok:

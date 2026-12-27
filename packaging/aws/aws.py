@@ -494,6 +494,8 @@ def parse_call(words, s):
                     if i + 1 >= len(words) or words[i + 1].startswith("--"):
                         usage(f"{flag} needs a value")
                     val, i = words[i + 1], i + 1
+                if val.startswith("-"):   # none of the four takes one, and the CLI could read it as an option
+                    refused(f"{flag}: a value starting with -")
                 if flag in ctl:
                     usage(f"{flag} given twice")
                 ctl[flag] = val
@@ -883,8 +885,10 @@ def cert_install():
     start = cert_time(data, "startdate", "notBefore")
     if start is None or start > time.time() + NOT_BEFORE_SKEW:
         cert_refused("the certificate isn't valid yet (its notBefore is ahead of this gateway's clock)")
-    rc, txt = openssl("x509", "-noout", "-text", data=data)
-    if rc or "TLS Web Client Authentication" not in txt.decode("utf-8", "replace"):
+    # that field alone, a heading line and then its uses: a subject can hold any text
+    rc, txt = openssl("x509", "-noout", "-ext", "extendedKeyUsage", data=data)
+    uses = [u.strip() for line in txt.decode("utf-8", "replace").splitlines()[1:] for u in line.split(",")]
+    if rc or "TLS Web Client Authentication" not in uses:
         cert_refused("the certificate isn't for client use (extendedKeyUsage clientAuth)")
     _, info = openssl("x509", "-noout", "-enddate", "-serial", "-subject", "-nameopt", "RFC2253", data=data)
     info = info.decode("utf-8", "replace")

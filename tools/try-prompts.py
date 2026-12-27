@@ -13,9 +13,9 @@ Nothing goes on unless each session's first line says it has the release's plugi
 the tools that the release's MCP server lists as read-only: no write tool, no shell, no files, no web.
 
 It prints each answer with its calls and errors, and keeps the same text in a new private directory outside any
-repository. What a device sent back is left out, except in the error of a call that failed. ANSWERS HOLD NAMES, ADDRESSES AND TIMES FROM A REAL HOME: never commit them or
-paste them in public. (A file that a session fetches from a device goes where the plugin puts it: a private directory
-in the system's temporary one.)
+repository. What a device sent back is left out, except in the error of a call that failed.
+ANSWERS HOLD NAMES, ADDRESSES AND TIMES FROM A REAL HOME: never commit them or paste them in public. (A file that a
+session fetches from a device goes where the plugin puts it: a private directory in the system's temporary one.)
 
 Exit status: 0 every prompt got an answer with no tool error, 1 one didn't, 2 it refused to start or to go on. 0 isn't a
 pass: a person still has to check the facts in each answer. Standard library only.

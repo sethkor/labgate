@@ -12,8 +12,8 @@ prompt under a heading this script doesn't know stops it, so a new kind can't be
 Nothing goes on unless each session's first line says it has the release's plugin, at the release's version, and exactly
 the tools that the release's MCP server lists as read-only: no write tool, no shell, no files, no web.
 
-It prints each answer with its calls and errors, not what the devices sent back, and keeps the same text in a new
-private directory outside any repository. ANSWERS HOLD NAMES, ADDRESSES AND TIMES FROM A REAL HOME: never commit them or
+It prints each answer with its calls and errors, and keeps the same text in a new private directory outside any
+repository. What a device sent back is left out, except in the error of a call that failed. ANSWERS HOLD NAMES, ADDRESSES AND TIMES FROM A REAL HOME: never commit them or
 paste them in public. (A file that a session fetches from a device goes where the plugin puts it: a private directory
 in the system's temporary one.)
 
@@ -158,7 +158,8 @@ def read_tools(plugin: Path, host: str) -> set[str]:
     if writes:
         raise Refused(f"the release's MCP server offers write tools with --read-only true: {', '.join(writes)}")
     if all(n.endswith("_refresh_tools") for n in names):
-        raise Refused(f"no tools from the gateway: {r.stderr.strip()[-600:]}")
+        raise Refused("no tools from the gateway: it can't be reached, or ssh took over 5 seconds, which is as long as "
+                      f"the server waits before it lists its tools: {r.stderr.strip()[-600:]}")
     return {TOOL_PREFIX + re.sub(r"[^A-Za-z0-9_-]", "_", n) for n in names}
 
 
@@ -182,7 +183,8 @@ def check_start(event: object, plugin: Path, version: str, tools: set[str]) -> N
     if has - tools:
         raise Refused(f"the session has tools that aren't labgate's read tools: {', '.join(sorted(has - tools))}")
     if tools - has:
-        raise Refused(f"the session lacks labgate tools: {', '.join(sorted(tools - has))}")
+        raise Refused("the session lacks labgate tools (was the gateway slow to answer?): "
+                      f"{', '.join(sorted(tools - has))}")
 
 
 def clean(text: str) -> str:

@@ -133,11 +133,12 @@ rest. A tag push on its own releases nothing.
    then run the site-data scan again ([above](#pull-requests)), since CI scans a tag only after it's public, and read
    the lines that start with `tags/vX.Y.Z:`. If your denylist has your own name, the scan always reports it, in commits
    and in the tagger line of each tag (once for each pattern that line matches): those are expected, and any other for
-   the new tag means delete it and tag again. Then `git push origin vX.Y.Z`. The summary, everything in the tag's message after its first line and a blank
-   line, says in a few plain sentences what changed since the last release; it becomes the top of the release notes,
-   and a tag without one is refused. For a longer one in Markdown, write the whole message to a file and tag with
-   `-F <file> --cleanup=whitespace` instead of the `-m`s (the default cleanup drops lines starting with `#` as
-   comments), and leave a blank line after the first: git reads every line before the first blank one as the subject.
+   the new tag means delete it and tag again. Then `git push origin vX.Y.Z`. The summary, everything in the tag's
+   message after its first line and a blank line, says in a few plain sentences what changed since the last release; it
+   becomes the top of the release notes, and a tag without one is refused. For a longer one in Markdown, write the whole
+   message to a file and tag with `-F <file> --cleanup=whitespace` instead of the `-m`s (the default cleanup drops lines
+   starting with `#` as comments), and leave a blank line after the first: git reads every line before the first blank
+   one as the subject.
    Keep that key off GitHub, protected by a passphrase, and out of any ssh-agent an automated session (CI, a coding
    agent) can reach: a signature is the one thing a consumer checks that a stolen GitHub login alone can't make.
 3. **Actions → Release → Run workflow**, branch `main`, version `vX.Y.Z`. The workflow refuses unless you started it, on

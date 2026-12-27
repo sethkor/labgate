@@ -161,7 +161,34 @@ rest. A tag push on its own releases nothing.
    for Proxmox VE): the release's own `labgate-install.sh`, with `--non-interactive`, installs it on a freshly built
    Proxmox VE node, then the test calls the gateway as an agent would. A read must answer; a write, a key change
    (`setkey`) from the agent's key, an unknown key and the agent's key from another address must all be refused. The
-   release is good, and can be announced, only once that test passes; if it fails, fix it with a new version.
+   release is good, and can be announced, only once that test passes and the next step finds nothing wrong with the
+   release; if something is, fix it with a new version.
+5. Ask a real agent the README's ["Prompts to try"](README.md#prompts-to-try) that only look. In a clone that has the
+   tag, on a computer where `claude` (Claude Code) is signed in and `ssh labgate help` reaches a gateway with real
+   devices:
+
+   ```bash
+   tools/try-prompts.py vX.Y.Z --host labgate --skip Frigate
+   ```
+
+   `--host` is your gateway's ssh alias. Leave `--skip Frigate` out if you have Frigate; give `--skip` again for any
+   other device you don't have. It asks each prompt word for word in a new session, with the plugin from the release's
+   tag and its Read-only setting on, and refuses to go on if a session has another version of the plugin or any tool
+   that isn't one of labgate's read tools. It uses your Claude account, and says what the run cost.
+
+   **You check the answers.** The script only fails when a prompt got no answer or a tool call failed (one that the
+   agent then got around counts too, so read what it says). An answer that sounds right isn't a pass: check the main
+   facts in each against the device's own app. **The answers hold names, addresses and times from your home.** They're
+   kept in a private directory under `~/.local/state/labgate-try-prompts`: never put them in this repository, an issue or
+   a pull request, and delete them when you've finished.
+
+   What this doesn't cover:
+
+   - the released gateway's code, unless the gateway you ask runs this release;
+   - the plugin's skill, since the sessions have only labgate's tools;
+   - prompts that change something, fetch a picture or a file, play live video or wait for something to happen: they
+     need a person there, and some act on real doors and lights;
+   - Frigate, or any other device you skipped.
 
 Fix a mistake with a new version, not by editing the release: with the repository's immutable releases setting on
 (it should be), a published release can't be changed at all. Because a release is a Run workflow on `main`, its

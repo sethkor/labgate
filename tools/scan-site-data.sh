@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Scan a tree, and optionally its git history, for site data before it's published: IPv4/IPv6 addresses (RFC 5737
-# and RFC 3849 documentation ranges allowed), MACs, PEM and OpenSSH key material, tokens (Slack, GitHub, 1Password
-# service accounts, AWS, Proxmox, JWTs) and the site's own patterns from a denylist file.
+# Scan a tree, and optionally its git history (every commit, and annotated tags' messages), for site data before it's
+# published: IPv4/IPv6 addresses (RFC 5737 and RFC 3849 documentation ranges allowed), MACs, PEM and OpenSSH key
+# material, tokens (Slack, GitHub, 1Password service accounts, AWS, Proxmox, JWTs) and the site's own patterns from a
+# denylist file.
 #
 #   tools/scan-site-data.sh [--history] [--denylist FILE]... [--allow FILE]... [PATH]
 #

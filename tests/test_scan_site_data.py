@@ -17,11 +17,21 @@ def dotted(*parts):
     return ".".join(str(p) for p in parts)
 
 
+def joined(sep, *parts):
+    return sep.join(str(p) for p in parts)
+
+
 def coloned(*parts):
     return ":".join(parts)
 
 
 class ScanSiteData(unittest.TestCase):
+    def git(self, d, *args, stdin=None):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.org",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.org")
+        return subprocess.run(["git", "-C", d, *args], check=True, env=env, capture_output=True, text=True,
+                              input=stdin).stdout.strip()
+
     def scan(self, content, *args, history=False):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "f.txt"), "w") as f:
@@ -58,6 +68,38 @@ class ScanSiteData(unittest.TestCase):
     def test_not_an_address(self):
         self.assertClean(f"version {dotted(1, 2, 3, 4, 5)} and {dotted(999, 1, 1, 1)}\n")
 
+    def test_ipv4_beside_letters_and_underscores(self):
+        ip = dotted(10, 1, 2, 3)
+        for text in (f"host_{ip}", f"{ip}_gw", f"v{ip}", f"{ip}x"):
+            with self.subTest(text=text):
+                self.assertHit(text + "\n", "private-ipv4")
+        self.assertHit(f"wan_{dotted(8, 8, 4, 4)}_gw\n", ": ipv4:")
+
+    def test_ipv4_joined_by_dashes_or_underscores(self):
+        dashed = joined("-", 10, 0, 1, 5)
+        for text in (f"ip-{dashed}.ec2.internal", f"IP{dashed}", f"host-{dashed}", f"a1-ip-{dashed}",
+                     f"gw_{joined('_', 192, 168, 7, 9)}_lan"):
+            with self.subTest(text=text):
+                self.assertHit(text + "\n", "private-ipv4")
+        self.assertHit(f"ec2-{joined('-', 8, 8, 4, 4)}.compute.example.com\n", ": ipv4:")
+
+    def test_zero_padded_ipv4(self):
+        self.assertHit(dotted("010", "001", "002", "003") + "\n", "private-ipv4")
+        self.assertHit(dotted("008", "008", "004", "004") + "\n", ": ipv4:")
+        self.assertClean(dotted("192", "000", "002", "010") + "\n")
+
+    def test_numbers_that_are_not_addresses(self):
+        """Versions, dates, grouped integers, hashes, UUIDs, commit SHAs and AWS account numbers stay clean, and so do
+        the documentation ranges in every form."""
+        for text in ("v1.2.3.4 1.2.3.4rc1 tool1.2.3.4", "01.02.03.04", "1-2-3-4 and 2026-12-27-01", "10_000_000_000",
+                     "ip-192-0-2-10 host_192.0.2.10 198.51.100.1_gw v203.0.113.5 ec2-203-0-113-5",
+                     "123e4567-e89b-12d3-a456-426614174000", "e3b0c44298fc" + "1c149afbf4c8996fb924",
+                     "commit 0123456789ab", "account 123456789012", "on the Mac: 123456789012",
+                     "mac 0123456789abcdef", "bc2411" + "0123456789abcdef", "1234.5678.9012", "dead.beef.cafe",
+                     "HMAC: 0123456789ab"):
+            with self.subTest(text=text):
+                self.assertClean(text + "\n")
+
     def test_ipv6(self):
         self.assertHit("ula " + coloned("fd12", "3456", "789a", "", "1") + "\n", "private-ipv6")
         self.assertClean("docs " + "2001:db8::1 and a[1::2]\n")
@@ -65,6 +107,58 @@ class ScanSiteData(unittest.TestCase):
     def test_mac(self):
         self.assertHit("mac " + coloned("bc", "24", "11", "aa", "bb", "cc") + "\n", "mac")
         self.assertClean("doc mac " + coloned("00", "00", "5e", "00", "53", "01") + "\n")
+
+    def test_mac_other_forms(self):
+        bare = "02ab" + "34cd" + "56ef"
+        for text in (f"mac_{coloned('02', 'ab', '34', 'cd', '56', 'ef')}_gw", ".".join((bare[:4], bare[4:8], bare[8:])),
+                     f"mac={bare}", f'"macAddress": "{bare}"', f'"wlanMac":"{bare.upper()}"', f"MAC address is {bare}",
+                     f"bssid {bare}", "vm " + "bc24" + "11" + "aabbcc", "5254" + "00" + "123456"):
+            with self.subTest(text=text):
+                self.assertHit(text + "\n", ": mac:")
+        self.assertClean("mac 00005e005301 or 0000.5e00.5301, mac=000000000000 mac=ffffffffffff\n")
+
+    def test_utf16_and_binary_files(self):
+        """A file with NULs in it is scanned: UTF-16 text (with or without a byte order mark) and a binary's bytes."""
+        ip = dotted(10, 6, 6, 6)
+        for data in (*(f"a\nhost {ip}\n".encode(e) for e in ("utf-16", "utf-16-le", "utf-16-be")),
+                     b"\0\1\n\0" + ip.encode() + b"\0"):
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as d:
+                self.git(d, "init", "-q")
+                with open(os.path.join(d, "f.bin"), "wb") as f:
+                    f.write(data)
+                r = subprocess.run(["bash", SCAN, d], check=False, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertEqual(r.stdout, f"f.bin:2: private-ipv4: {ip}\n")
+                self.git(d, "add", "f.bin")
+                self.git(d, "commit", "-qm", "one")
+                self.git(d, "rm", "-q", "f.bin")
+                self.git(d, "commit", "-qm", "two")
+                r = subprocess.run(["bash", SCAN, "--history", d], check=False, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f"private-ipv4: {ip}\n", r.stdout)
+
+    def test_symlinks(self):
+        """Where a symlink points is scanned, dangling or to a directory, in a git tree or not; what's there isn't."""
+        ip = dotted(10, 7, 7, 7)
+        for in_git in (True, False):
+            with self.subTest(in_git=in_git), tempfile.TemporaryDirectory() as top:
+                d, outside = os.path.join(top, "tree"), os.path.join(top, "outside")
+                os.mkdir(d)
+                os.mkdir(outside)
+                with open(os.path.join(outside, "f"), "w") as f:
+                    f.write(ip + "\n")
+                if in_git:
+                    self.git(d, "init", "-q")
+                os.symlink("../outside/f", os.path.join(d, "file"))
+                os.symlink("../outside", os.path.join(d, "dir"))
+                r = subprocess.run(["bash", SCAN, d], check=False, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                os.symlink(f"/srv/{ip}/x", os.path.join(d, "dangling"))
+                os.mkdir(os.path.join(top, ip))
+                os.symlink(f"../{ip}", os.path.join(d, "to-dir"))
+                r = subprocess.run(["bash", SCAN, d], check=False, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertEqual(r.stdout, "".join(f"{n}:1: private-ipv4: {ip}\n" for n in ("dangling", "to-dir")))
 
     def test_key_material(self):
         self.assertHit("-----" + "BEGIN OPENSSH PRIVATE KEY" + "-----\n", "pem-block")
@@ -110,6 +204,40 @@ class ScanSiteData(unittest.TestCase):
         code, out = self.scan(f"gone {dotted(10, 3, 3, 3)}\n", "--history", history=True)
         self.assertEqual(code, 1, out)
         self.assertIn("history ", out)
+
+    def test_history_scans_tag_messages(self):
+        """An annotated tag's message is scanned, but not its signature; text inside the signature's lines is."""
+        ip, tok = dotted(10, 8, 8, 8), "gh" + "p_" + "A" * 36
+        begin, end = ("-----" + f"{w} SSH SIGNATURE" + "-----\n" for w in ("BEGIN", "END"))
+        with tempfile.TemporaryDirectory() as d:
+            self.git(d, "init", "-q")
+            self.git(d, "commit", "-q", "--allow-empty", "-m", "one")
+            head = self.git(d, "rev-parse", "HEAD")
+
+            def tag(name, message):
+                obj = self.git(d, "mktag", stdin=f"object {head}\ntype commit\ntag {name}\n"
+                               f"tagger t <t@example.org> 0 +0000\n\n{message}")
+                self.git(d, "update-ref", f"refs/tags/{name}", obj)
+
+            def scan(*args):
+                r = subprocess.run(["bash", SCAN, *args, d], check=False, capture_output=True, text=True)
+                return r.returncode, r.stdout
+
+            self.git(d, "tag", "light")
+            tag("v1", f"one\n\nclean\n{begin}U1NIU0lH\nAAAA+/==\n{end}")
+            self.assertEqual(scan("--history"), (0, ""))
+            tag("v2", f"two\n\nmoved {ip}\nwith {tok}\n")
+            code, out = scan("--history")
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"tags/v2: private-ipv4: {ip}\n", out)
+            self.assertIn("tags/v2: github-token: ", out)
+            self.assertNotIn(tok, out)
+            self.assertEqual(scan()[0], 0, "the tree alone")
+            self.git(d, "tag", "-d", "v2")
+            tag("v3", f"three\n\nclean\n{begin}U1NIU0lH\nhost {ip}\n{end}")
+            code, out = scan("--history")
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"tags/v3: private-ipv4: {ip}\n", out)
 
     def test_usage_errors_exit_2_not_1(self):
         """1 means a finding; a usage error (an unreadable or bad list, --history outside a work tree) is 2."""

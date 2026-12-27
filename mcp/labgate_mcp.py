@@ -48,7 +48,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, BinaryIO
 
 SERVER_NAME = "labgate-mcp"
-SERVER_VERSION = "0.14.2"
+SERVER_VERSION = "0.15.0"
 
 MODERN_VERSIONS = ["2026-07-28"]
 # The only revision whose clients may send several messages as one array
@@ -814,7 +814,7 @@ def _param_schema(p: Param, method_enum=None) -> dict:
     if p.description:
         s["description"] = SHORT_TEXTS.get(p.description, p.description)
     elif p.encoding == "stdin-json":
-        s["description"] = "JSON request body"  # a gateway up to 0.14.2 publishes it without a description
+        s["description"] = "JSON request body"  # a gateway up to 0.14.1 publishes it without a description
     enum = method_enum if method_enum is not None else p.enum
     if enum is not None and all(map(showable, enum)) and showable(enum, LIST_MAX):
         s["enum"] = list(enum)

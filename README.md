@@ -636,8 +636,9 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
-**From 0.14.1 to 0.14.2:** upgrade the gateway: it's stricter about which calls count as reads. There's nothing to change
-in `labgate.yaml` ([details](docs/upgrading.md#from-0141-to-0142)).
+**From 0.14.1 to 0.15.0:** upgrade the gateway: it's stricter about which calls count as reads, and it no longer follows a
+device's redirects. Most people have nothing to change, but read
+[what to check first](docs/upgrading.md#from-0141-to-0150). With the GitHub or AWS plugin, run its own installer again too.
 
 **From 0.14.0 to 0.14.1:** nothing to change. The gateway works as before; only the plugin's advice and the guides are new
 ([details](docs/upgrading.md#from-0140-to-0141)).

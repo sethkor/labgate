@@ -1,5 +1,5 @@
 """labgate-api: a compact API client for a homelab's devices (UniFi Network, Protect and Access, Home Assistant,
-Proxmox VE, Proxmox Backup Server), run on the gateway that holds their keys.
+Proxmox VE, Proxmox Backup Server, Frigate), run on the gateway that holds their keys.
 
 Usage:
   labgate-api <target> <METHOD> <path> [body] [--jq FILTER] [--max N] [--raw] [--]
@@ -27,7 +27,8 @@ Usage:
 targets: labgate.yaml's, by the names it gives them (by default their types: unifi-network, unifi-protect,
          unifi-access, home-assistant, proxmox-ve, proxmox-backup, frigate), then the plugins'; HL_TARGETS in secrets.env can
          enable fewer
-body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgate-ssh)
+body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgate-ssh); none on a GET or HEAD
+         that only reads
 --jq:    filter the output with jq before printing (saves tokens)
 --max:   truncate output to N chars (default 20000, 0 = no limit); the "…[truncated" line goes to stderr
 --binary: the answer as a file's bytes on stdout, for the calls labgate.yaml's downloads: allows (any without one);
@@ -37,7 +38,7 @@ body:    inline JSON, @file.json, or @- for stdin (only inline/@- through labgat
          gateway. Not with a body or --binary
 --:      ends the options: every word after it is a path, body or argument, even one starting with -
 exit:    0 done, 1 HTTP 400 or more or the device couldn't be reached, 2 usage, 3 refused (nothing sent),
-         5 the call was made but --jq failed on its answer
+         5 the call was made but --jq failed on its answer, or the answer isn't JSON (it's printed as it came)
 
 Credentials come from the secrets file labgate.yaml names (default ~/.config/labgate/secrets.env, KEY=value lines,
 chmod 600), every value the key itself. A key can instead come from a secrets manager: a NAME=<source>:<ref> line in
@@ -55,8 +56,8 @@ Paths are relative to each target's API root, e.g.
 # (install.sh swaps lib/ under running calls).
 import contextlib, fcntl, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, time
 
-from labgate import (certs, config, gateway, http, keys, listen, plugins, policy, secrets, setup, targets, uploads,
-                     writes)
+from labgate import (certs, common, config, gateway, http, keys, listen, plugins, policy, secrets, setup, targets,
+                     uploads, writes)
 from labgate import help as helpdoc   # not the builtin help
 from labgate.targets import typemap
 
@@ -69,7 +70,8 @@ from labgate.targets import typemap
 # the user's ~/.jq through getpwuid), which is also its cwd
 # and its only -L, a time limit, an address-space limit and an output limit (its stdout and stderr go to unnamed
 # temporary files under RLIMIT_FSIZE, so labgate-api never holds more than that of jq's output); past any of them it's killed
-# and stderr says so. jq failing in any way is exit EXIT_JQ, never an answer on stdout: the call itself was made.
+# and stderr says so. jq failing in any way is exit EXIT_JQ, never an answer on stdout: the call itself was made. An
+# answer that isn't JSON (http.PlainText) never gets to jq: it's printed as it came, with the same exit code.
 # jq 1.6 (Debian 12's) and older also take spaces, newlines and comments between $ and the name ($ ENV); 1.7 and later
 # don't. Two steps, not one pattern that follows the comments: that one took a minute on a long hostile filter.
 JQ_VARS = r"(ENV|__loc__|__prog_args)\b"
@@ -150,9 +152,13 @@ def run_jq(jq, text):
 
 
 def emit(status, out, jq, limit, raw):
-    text = out if isinstance(out, str) else json.dumps(out, separators=(",", ":"))
+    text = out if isinstance(out, str) and (not jq or isinstance(out, http.PlainText)) else \
+        json.dumps(out, separators=(",", ":"))
     failed = None
-    if jq and not isinstance(out, str):
+    if jq and isinstance(out, http.PlainText):
+        if out.strip():   # nothing at all is no answer to filter
+            failed = f"{gateway.PROG}: --jq wasn't used: the answer isn't JSON"
+    elif jq:
         text, failed = run_jq(jq, text)
     cut = len(text) - limit if limit and len(text) > limit else 0
     if cut:   # stdout has only the device's text, cut; the marker goes to stderr
@@ -459,20 +465,22 @@ def _main(argv):
     if argv[:1] != ["--fetch-secrets"]:   # the fetch posts nothing before its reads: no Slack thread then
         policy.plugins_report()
     target_opts = {o: (n, fn) for n, t in policy.TARGETS.items() for o, fn in t.options.items()}   # a plugin target's --box, say
-    opts = {"--jq": None, "--max": str(gateway.DEFAULT_MAX), **{o: None for o in target_opts}}
+    opts = {"--jq": None, "--max": gateway.DEFAULT_MAX, **{o: None for o in target_opts}}
     raw, binary, args, i, given, sends = False, False, [], 0, set(), []
     ended = len(argv)   # where the options ended: at a -- the loop took as one (not an option's value), else the end
     while i < len(argv):
         a = argv[i]
         if a in opts or a in uploads.OPTIONS:
-            if i + 1 >= len(argv) or (a == "--max" and not argv[i + 1].isdigit()):
+            if i + 1 >= len(argv) or (a == "--max" and not re.fullmatch(r"[0-9]{1,9}", argv[i + 1])):
                 policy.audit("refused", target=a, reason="usage")
-                print(f"{gateway.PROG}: {a} needs a value" + (" (a number)" if a == "--max" else ""), file=sys.stderr)
+                print(f"{gateway.PROG}: {a} needs a value" + (" (a number, at most 9 digits)" if a == "--max" else ""),
+                      file=sys.stderr)
                 print(usage(), file=sys.stderr); return 2
             if a in uploads.OPTIONS:   # in order, and more than once
                 sends.append((a, argv[i + 1]))
             else:
-                opts[a] = argv[i + 1]; given.add(a)
+                opts[a] = int(argv[i + 1]) if a == "--max" else argv[i + 1]
+                given.add(a)
             i += 2; continue
         if a == "--":   # the end of the options: what follows is words, so a path may start with - (--jq)
             args += argv[i + 1:]
@@ -509,7 +517,7 @@ def _main(argv):
             policy.refuse("slack-flush-restricted", f"{gateway.PROG}: --slack-flush is for the gateway's timer only")
         names = policy.enabled_targets(secrets.load_env() if role is None or role.reads_secrets else {})
         # the whole document unless --max was given (a client parsing it can't use a cut one)
-        limit = int(opts["--max"]) if "--max" in given else 0
+        limit = opts["--max"] if "--max" in given else 0
         who = (gateway.role() if role is not None else gateway.role("") if gateway.restricted()
                else gateway.CALLER_ROLE, role)   # the role this run's calls are judged as
         return emit(*helpdoc.answer(args, names, who, opts["--jq"], binary), opts["--jq"], limit, raw)
@@ -565,13 +573,13 @@ def _main(argv):
         policy.TARGETS[args[0]].precheck(args)
     if args and args[0] in ts and policy.TARGETS[args[0]].words \
             and not (len(args) == 2 and args[1] in policy.TARGETS[args[0]].commands):   # aws: its own words, any number
-        return emit(*policy.TARGETS[args[0]].words(args, ts), opts["--jq"], int(opts["--max"]), raw)
+        return emit(*policy.TARGETS[args[0]].words(args, ts), opts["--jq"], opts["--max"], raw)
     if len(args) == 2 and args[0] in ts and args[1] in policy.TARGETS[args[0]].commands:   # udm backup, udm backups
         write_call = policy.TARGETS[args[0]].help.get("write_calls", {}).get(args[1])
         if write_call:   # writes: before its credentials, as a REST call's (it checks again: --actions runs it too)
             policy.check_write(args[0], *write_call())
         targets.connect(ts, args[0])
-        return emit(*policy.TARGETS[args[0]].commands[args[1]](args[1], ts), opts["--jq"], int(opts["--max"]), raw)
+        return emit(*policy.TARGETS[args[0]].commands[args[1]](args[1], ts), opts["--jq"], opts["--max"], raw)
     if len(args) < 3 or args[0] not in ts:
         # Only a short word as target=: a token pasted in the wrong place mustn't land in the journal
         first = args[0] if args else ""
@@ -580,9 +588,6 @@ def _main(argv):
         print(usage(), file=sys.stderr); return 2
 
     target, method, path = args[0], args[1], args[2]
-    if len(args) > 3 and policy.TARGETS[target].methods.get(method.lower()):   # hass ws, a plugin's verbs: one argument
-        policy.refuse("usage", f"{gateway.PROG}: {target} {method.lower()} takes one argument (quote it: "
-                        f"\"{target} {method.lower()} '…'\" over ssh)", target)
     # help --json's access.methods: nothing else is sent, on any target, before its body is read or its own
     # gate asked; a security refusal (posted), as an odd method on a read-only or rules target was before
     if not policy.TARGETS[target].methods.get(method.lower()) and method.upper() not in writes.METHODS:
@@ -595,50 +600,36 @@ def _main(argv):
     why = rest_call and policy.path_problem(sent)
     if why:   # for every role: its audit line and post must show what the device would get
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, nothing sent)", target)
-    body = upload   # None without one; writes: and the gates see what's sent, not the bytes
-    if len(args) > 3:
-        src = args[3]
-        try:
-            if src in ("@-", "@/dev/stdin"):
-                refuse_early(target, method, sent, gate)
-                text = sys.stdin.read(MAX_BODY + 1)
-                if len(text) > MAX_BODY:
-                    policy.refuse("bad-body", f"{gateway.PROG}: body is over {MAX_BODY // (1024 * 1024)} MiB (refused, "
-                                              "nothing sent)")
-                body = json.loads(text)
-            elif src.startswith("@"):
-                # Through labgate-ssh a body must not come from a file on the gateway: it could be the secrets.
-                if gateway.restricted():
-                    policy.refuse("file-body", f"{gateway.PROG}: @file bodies are disabled here; pipe the JSON "
-                                               "and use @-")
-                with open(src[1:]) as f:
-                    body = json.load(f)
-            else:
-                body = json.loads(src)
-        except OSError as e:   # only on the gateway itself: no such file, or not one this user can read
-            policy.refuse("bad-body", f"{gateway.PROG}: body: {policy._clean(src[1:])[:200]} can't be read "
-                                      f"({type(e).__name__}; refused, nothing sent)")
-        except ValueError:   # not JSON, or not UTF-8
-            policy.refuse("bad-body", f"{gateway.PROG}: body is not valid JSON")
+    # What's wrong with the words after the path is only noted: a usage refusal is journal only, so every check that
+    # posts its refusal runs first, as if the words were right, and the call is refused below, before its credentials.
+    body, fault = upload, None   # body None without one; writes: and the gates see what's sent, not the bytes
+    if len(args) > 3 and rest_call:
+        body, fault = read_body(target, method, sent, gate, args[3])
+        fault = words_fault(target, method, sent, args) or fault
+    elif len(args) > 3:   # hass ws, a plugin's verbs: one argument
+        fault = ("usage", f"{target} {method.lower()} takes one argument (quote it: "
+                          f"\"{target} {method.lower()} '…'\" over ssh)")
 
-    why = gate and rest_call and gate(method.upper(), sent, body)
+    why = gate and rest_call and gate_refusal(gate, method, sent, body)
     if why:   # before its credentials: a refused call reads none
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, nothing sent)", target)
     if rest_call:   # labgate.yaml's writes:, before its credentials
         policy.check_write(target, method, sent, body)
     elif method.lower() == "ws" and policy.TARGETS[target].ws_read:   # hass ws: its message (hass_ws_call checks again,
         try:   # and refuses one that isn't JSON)
-            policy.check_write(target, "WS", "", msg=json.loads(path))
+            policy.check_write(target, "WS", "", msg=common.load_json(path))
         except json.JSONDecodeError:
             pass
-    elif method.lower() == "listen" and policy.TARGETS[target].listen:   # its message too (listen.call checks again)
-        listen.check(target, path)
+    elif method.lower() == "listen" and policy.TARGETS[target].listen and (not fault or is_json(path)):
+        listen.check(target, path)   # its message too (listen.call checks again); not one split up for want of quotes
     if binary:   # labgate.yaml's downloads:, after writes: (a download that counts as a write needs both)
         policy.check_download(target, method, sent)
     if upload and gateway.MAX_UPLOAD and upload.size > gateway.MAX_UPLOAD:
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {upload.size} bytes is over "
                                      f"{gateway.MAX_UPLOAD // (1024 * 1024)} MiB (gateway.max_upload_mib; refused, "
                                      "nothing sent)", target)
+    if fault:
+        policy.refuse(fault[0], f"{gateway.PROG}: {fault[1]} (refused, nothing sent)", target)
     # its credentials first (the boot fetch's copy for a secret-refs key): a failure refuses before anything is sent
     conn = targets.connect(ts, target)
     owner = policy.TARGETS[target].owner
@@ -649,7 +640,7 @@ def _main(argv):
     if special:
         status, out = special(env, path)
         if getattr(out, "lost", False):   # listen's: the events that came, then exit 1, as the device went away
-            return emit(status, out, opts["--jq"], int(opts["--max"]), raw) or 1
+            return emit(status, out, opts["--jq"], opts["--max"], raw) or 1
     else:
         if not path.startswith("/"):
             path = "/" + path
@@ -672,10 +663,68 @@ def _main(argv):
                 policy.audit("call", *logged, status=f"error:{type(e).__name__}", **sent_files)
                 sys.exit(f"{gateway.PROG}: {type(e).__name__}: {e}")
             policy.audit("call", *logged, status=status, **sent_files)
-    return emit(status, out, opts["--jq"], int(opts["--max"]), raw)
+    return emit(status, out, opts["--jq"], opts["--max"], raw)
 
 
 MAX_BODY = 16 * 1024 * 1024   # characters of a JSON body on stdin (a file goes by --form-file or --upload, not held)
+
+
+def read_body(target, method, sent, gate, src):
+    """(a REST call's JSON body, None), or (writes.UNKNOWN_BODY, why it can't be used: a refusal's reason and message)
+    for _main to refuse with once the checks that post have run."""
+    try:
+        if src in ("@-", "@/dev/stdin"):
+            refuse_early(target, method, sent, gate)
+            text = sys.stdin.read(MAX_BODY + 1)
+            if len(text) > MAX_BODY:
+                return writes.UNKNOWN_BODY, ("bad-body", f"body is over {MAX_BODY // (1024 * 1024)} MiB")
+        elif src.startswith("@"):
+            # Through labgate-ssh a body must not come from a file on the gateway: it could be the secrets.
+            if gateway.restricted():
+                return writes.UNKNOWN_BODY, ("file-body", "@file bodies are disabled here; pipe the JSON and use @-")
+            with open(src[1:]) as f:
+                text = f.read()
+        else:
+            text = src
+        return common.load_json(text), None
+    except OSError as e:   # only on the gateway itself: no such file, or not one this user can read
+        return writes.UNKNOWN_BODY, ("bad-body", f"body: {policy._clean(src[1:])[:200]} can't be read "
+                                                 f"({type(e).__name__})")
+    except ValueError:   # not JSON, nested too deep, or not UTF-8
+        return writes.UNKNOWN_BODY, ("bad-body", "body is not valid JSON")
+
+
+def words_fault(target, method, sent, args):
+    """Why a REST call can't have the words after its path (a refusal's reason and message), or None: more than a body,
+    or a body on a GET or HEAD that is a read (the journal shows no body, so a read is only its path; role admin may
+    send one: a few APIs read a query from it). A GET that counts as a write is writes:'s to judge, body included."""
+    if len(args) > 4:
+        return "usage", (f"{target}: {len(args) - 4} word(s) too many after the body: a call is <target> <METHOD> "
+                         "<path> [body], a body with spaces in it in quotes")
+    if method.upper() in ("GET", "HEAD") and policy.is_read(target, method, sent) \
+            and not (gateway.restricted() and gateway.role() == "admin"):
+        return "bad-body", f"{target}: a {method.upper()} that only reads takes no body: leave it out"
+    return None
+
+
+def gate_refusal(gate, method, sent, body):
+    """A target's own gate (Target.allowed) on a call: why not, or None. A body that can't be used
+    (writes.UNKNOWN_BODY) is refused after this anyway: a gate that can't judge without one is asked as if there were
+    none, so what it refuses for the path alone is still posted; None if it can't judge that either."""
+    if body is not writes.UNKNOWN_BODY:
+        return gate(method.upper(), sent, body)
+    for b in (body, None):
+        with contextlib.suppress(Exception):
+            return gate(method.upper(), sent, b)
+    return None
+
+
+def is_json(text):
+    try:
+        common.load_json(text)
+    except ValueError:
+        return False
+    return True
 
 
 def refuse_early(target, method, sent, gate):
@@ -773,7 +822,7 @@ def _role_call(role, args, argv, opts, raw):
     plugin's: never a labgate.yaml target of that name (refused at load, gateway; checked here in case the plugin
     directory couldn't be listed then)."""
     if args[:1] and args[0] in role.commands:
-        return emit(*role.commands[args[0]](args, argv), opts["--jq"], int(opts["--max"]), raw)
+        return emit(*role.commands[args[0]](args, argv), opts["--jq"], opts["--max"], raw)
     if len(args) >= 3 and args[0] in role.targets and args[0] in policy.PLUGINS.targets \
             and args[0] not in gateway.CFG.targets:
         return None

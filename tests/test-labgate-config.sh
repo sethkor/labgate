@@ -175,6 +175,15 @@ refused("a target's bad name", "targets:\n  Unifi_Network: {type: unifi-network}
 refused("http, not https", "targets:\n  home-assistant:\n    url: http://hass.example:8123\n", "f.yaml:3: targets.home-assistant.url: https://")
 refused("a url with a path", "targets:\n  home-assistant: {url: 'https://hass.example/api'}\n", "f.yaml:2: targets.home-assistant.url")
 refused("a url with credentials", "targets:\n  home-assistant: {url: 'https://u:p@hass.example'}\n", "f.yaml:2: targets.home-assistant.url")
+for port in ("0", "65536", "99999"):
+    refused(f"a url with port {port}, which no device can have",
+            f"targets:\n  home-assistant: {{url: 'https://hass.example:{port}'}}\n",
+            "f.yaml:2: targets.home-assistant.url: https://")
+    refused(f"... in a list of urls ({port})",
+            f"targets:\n  proxmox-ve:\n    url: [https://a.example:8006, 'https://b.example:{port}']\n",
+            "f.yaml:3: targets.proxmox-ve.url: https://")
+check("a url's highest port", parse("targets:\n  home-assistant: {url: 'https://hass.example:65535'}\n")
+      .targets["home-assistant"].url == "https://hass.example:65535")
 refused("a list of urls for a type that takes one", "targets:\n  home-assistant:\n    url: [https://a.example, https://b.example]\n",
         "f.yaml:3: targets.home-assistant.url: one URL")
 refused("an empty url list", "targets:\n  proxmox-ve: {url: []}\n", "f.yaml:2: targets.proxmox-ve.url: an empty list")

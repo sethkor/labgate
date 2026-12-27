@@ -210,6 +210,10 @@ class NotText(ValueError):
     """An answer that isn't text (UTF-8), to a call without --binary. A ValueError, as UnicodeDecodeError is."""
 
 
+class PlainText(str):
+    """An answer's text that isn't JSON, so --jq can't filter it (cli.emit). A JSON string is a plain str."""
+
+
 class WriteUnsure(OSError):
     """A call that isn't a GET or HEAD went out and no whole answer came: the device may have acted on it. why: what
     failed."""
@@ -310,13 +314,13 @@ def rest(base, headers, unwrap, ctx, method, path, body, timeout=None, redirects
 
 
 def _answer(status, raw, unwrap):
-    """An answer's text as rest() gives it: JSON where it is (unwrap: its data), else the text."""
+    """An answer's text as rest() gives it: JSON where it is (unwrap: its data), else the text (PlainText)."""
     try:
-        out = json.loads(raw) if raw else None
+        out = common.load_json(raw) if raw else None
         if unwrap and isinstance(out, dict) and "data" in out and status < 400:
             out = out["data"]
     except json.JSONDecodeError:
-        out = raw
+        out = PlainText(raw)
     return out
 
 

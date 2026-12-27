@@ -389,7 +389,7 @@ def announce_admin(target, method="", path=""):
 # 1 HTTP 400 or more, a device that couldn't be reached or a failed read, 2 usage (bad words, a body or WebSocket
 # message that isn't JSON, a key name that isn't one), 3 refused by the gateway, nothing sent (its journal
 # event=refused line; posted when it's a security refusal), 5 the call was made but --jq failed on its
-# answer (cli.EXIT_JQ). A client tells a refusal from an HTTP error by the code.
+# answer, or the answer isn't JSON (cli.EXIT_JQ). A client tells a refusal from an HTTP error by the code.
 EXIT_USAGE, EXIT_REFUSED = 2, 3
 # The refusals that are usage (exit 2): labgate-ssh reads this set too (through the entry), with its own fallback
 USAGE_REASONS = frozenset({"usage", "bad-body", "bad-ws-message", "setkey-bad-name", "delkey-bad-name",
@@ -474,7 +474,7 @@ def logged_path(target, method, path, body=None):
 class no_hangup:
     """Ignore hang-up and Ctrl-C while a request is in flight, so a dropped client can't kill labgate-api between
     the request reaching the device and its audit line being written. A request that never finishes (a `hass ws`
-    whose result doesn't come) then outlives its client, bounded by the socket's 30 s idle timeout (`udm backup`:
+    whose result doesn't come) then outlives its client, bounded by home_assistant.WS_WAIT (`udm backup`:
     UDM_BACKUP_TIMEOUT)."""
     def __enter__(self):
         self.saved = [(sig, signal.signal(sig, signal.SIG_IGN)) for sig in (signal.SIGHUP, signal.SIGINT)]

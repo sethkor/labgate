@@ -101,7 +101,7 @@ def _path(text):
 def _urls(url_list):
     def check(text):
         urls = [u.strip() for u in text.split(",")] if url_list else [text]
-        bad = [u for u in urls if not config.URL.fullmatch(u)]
+        bad = [u for u in urls if not config.url_ok(u)]
         if not urls or bad:
             raise ValueError("https:// and a host name or address, with an optional :port and nothing after it"
                              + (" (several: comma-separated, in order)" if url_list else ""))
@@ -630,7 +630,8 @@ def seen_writes(lines, t):
     seen = Seen()
     for line in lines:
         f = parse_line(line.strip())
-        if f.get("event") != "call" or f.get("target") != t.name or not f.get("status", "").isdigit():
+        if f.get("event") != "call" or f.get("target") != t.name or not re.fullmatch(
+                r"[0-9]{3}", f.get("status", "")):
             continue
         method, path, role = f.get("method", ""), f.get("path", ""), f.get("role", "")
         if not method or not path:
@@ -866,7 +867,7 @@ def allow(args):
               "(2026-11-01, \"7 days ago\")",
               file=sys.stderr)
         return 2
-    if "--uid" in opts and not opts["--uid"].isdigit():
+    if "--uid" in opts and not re.fullmatch(r"[0-9]{1,10}", opts["--uid"]):
         return usage()
     t = gateway.CFG.targets.get(target)
     if t is None:

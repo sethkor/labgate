@@ -80,7 +80,7 @@ def _line(node):
 
 def _url(path, node, key):
     """plugins.truenas.url: https:// and a host name or address, as a device's url in labgate.yaml."""
-    if not isinstance(node.value, str) or not config.URL.fullmatch(node.value):
+    if not isinstance(node.value, str) or not config.url_ok(node.value):
         raise config.ConfigError(f"{path}:{_line(node)}: {key}: https:// and a host name or address, with an "
                                  "optional :port and nothing after it (https://truenas.example.com)")
     return node.value

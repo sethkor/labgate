@@ -97,7 +97,7 @@ def cert_flush():
     configuration targets.connections() refuses (a name in HL_TARGETS labgate-api doesn't know) skips it too, but
     says so in a post, once a day.
     HL_TEST_NOW (epoch seconds) stands in for the clock in tests; clients can't set it (sshd passes no
-    environment, and --slack-flush is refused to them)."""
+    environment, labgate-ssh drops it, and --slack-flush is refused to them)."""
     try:
         now = float(os.environ.get("HL_TEST_NOW") or time.time())
         local = datetime.fromtimestamp(now, gateway.LOCAL_TZ)

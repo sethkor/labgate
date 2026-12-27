@@ -7,7 +7,7 @@
 # its own audit lines; a target under its public name with no type: line; a target named after one of hl's words
 # refused; device URLs from labgate.yaml only, https, for all seven types (secrets.env's <NAME>_URL ignored, check
 # without a line for it: ); check's names in one column; a redirect is never followed; limits on a
-# path and on a body; a hang-up during a request; an @file body that can't be read.
+# path and on a body; words a call can't have; a hang-up during a request; an @file body that can't be read.
 # No network beyond 127.0.0.1. Needs python3-yaml and openssl.
 # Run: tests/test-labgate-targets.sh
 set -uo pipefail
@@ -138,6 +138,119 @@ with stubhttp.Stub() as h:
     rc, out, err, _ = gw.run("hass", "ws", '{"type":"render_template","template":"{{ x }}"}', env=bundle(h), stub=h)
     check("... nor can warnings that never stop keep the call going past it", rc == 1 and out == ""
           and "no rendered text came within 1 s" in err, (rc, out, err))
+
+# --- home-assistant: a ws device that never gets to the result, or doesn't speak the protocol; a token it refuses -----
+with stubhttp.Stub() as h:
+    gw = gateway(f"targets:\n  hass: {{type: home-assistant, url: '{h.url}'}}\n", {"HASS_TOKEN": "tok-hass"})
+    src = os.path.join(gw.dir, "lib", "labgate", "targets", "home_assistant.py")
+    with open(src) as f:
+        text = f.read()
+    check("(the ws wait to shorten is there)", "\nWS_WAIT = 60 " in text)
+    with open(src, "w") as f:   # this gateway's own copy
+        f.write(text.replace("\nWS_WAIT = 60 ", "\nWS_WAIT = 3 "))
+    def ask():
+        h.ws_messages.clear()
+        return gw.run("hass", "ws", '{"type":"get_states"}', env=bundle(h), stub=h)
+    def others(m):
+        for _ in range(200):   # 20 s, far past the wait: another request's results and pings
+            yield {"id": 7, "type": "result", "success": True, "result": None}
+            yield None
+            time.sleep(0.1)
+    h.ws(others)
+    began = time.monotonic()
+    rc, out, err, log = ask()
+    took = time.monotonic() - began
+    check("hass ws: other messages and pings that never stop can't keep the call going", rc == 1 and out == ""
+          and "no result came within 3 s" in err and "status=error:TimeoutError" in log and took < 15,
+          (rc, out, err, log, took))
+    h.ws(lambda m: {"id": 1, "type": "result", "success": True, "result": []})
+    h.ws_control = "masked"
+    rc, out, err, _ = ask()
+    check("hass ws: a masked frame from the device is refused", rc == 1 and out == "" and "masked" in err
+          and "Traceback" not in err, (rc, out, err))
+    h.ws_control, h.ws_accept = None, "stub"
+    rc, out, err, _ = ask()
+    check("hass ws: an upgrade answered for another request is refused, the token never sent", rc == 1 and out == ""
+          and "Sec-WebSocket-Accept" in err and len(h.ws_auth) == 2 and not h.ws_messages, (rc, out, err, h.ws_auth))
+    h.ws_accept, h.ws_auth_reply = None, {"type": "auth_invalid", "message": "Invalid access token"}
+    rc, out, err, log = ask()
+    check("hass ws: a token the device refuses: an error, the message never sent", rc == 1 and out == ""
+          and "websocket auth failed" in err and "tok-hass" not in err and "status=error" in log
+          and not h.ws_messages, (rc, out, err, log))
+    rc, out, err, log = gw.run("hass", "listen", '{"type":"subscribe_events","event_type":"state_changed"}',
+                               env=bundle(h), stub=h)
+    check("hass listen: the same, as HTTP 401", rc == 1 and "HTTP 401" in err and "status=401" in log
+          and not h.ws_messages, (rc, out, err, log))
+    h.ws_auth_reply = {"type": "auth_ok"}
+    check("(and the same device still answers)", ask()[0] == 0)
+
+# --- words a call can't have, refused before anything is read or sent -------------------------------------------------
+with stubhttp.Stub() as p:
+    p.answer("GET", r"/api2/json/x", body={"data": "got"})
+    p.answer("POST", r"/api2/json/x", body={"data": "made"})
+    keys = {"PVE_TOKEN_ID": "agent@pve!t", "PVE_TOKEN_SECRET": "s", "HASS_TOKEN": "t"}
+    head = f"targets:\n  hass: {{type: home-assistant, url: '{p.url}'}}\n  pve: {{type: proxmox-ve, url: '{p.url}'"
+    opened, ro = gateway(head + ", writes: open}\n", keys), gateway(head + "}\n", keys)
+    deep = "[" * 100000
+    def refused(name, gw, words, want, reason, rc=2, **kw):
+        p.requests.clear()
+        got, out, err, log = gw.run(*words, env=bundle(p), stub=p, **kw)
+        check(f"{name}: exit {rc}, {reason}, nothing sent", got == rc and want in err and f"reason={reason}" in log
+              and "Traceback" not in err and out == "" and not p.requests, (got, out, err[:300], log))
+    refused("words after the body", opened, ("pve", "POST", "/x", "{}", "or", "so"), "2 word(s) too many", "usage")
+    refused("... from admin too", opened, ("pve", "POST", "/x", "{}", "so"), "1 word(s) too many", "usage",
+            role="admin")
+    refused("... on a write that isn't allowed: that refusal, which is posted", ro, ("pve", "POST", "/x", "{}", "so"),
+            "read-only", "not-allowed", 3)
+    for m in ("GET", "HEAD", "get"):
+        for body in ("{}", "@-", "null", "not json"):
+            refused(f"{m} with a body ({body})", opened, ("pve", m, "/x", body),
+                    f"a {m.upper()} that only reads takes no body", "bad-body", stdin="{}")
+    refused("... on a path that isn't a read: that refusal, which is posted", ro, ("pve", "GET", "/a/../x", "{}"),
+            "read-only", "not-allowed", 3)
+    # what's wrong with the words is said last: every refusal that's posted comes before it
+    for words in (("POST", "/x", "not json"), ("POST", "/x", "@/etc/hostname"), ("POST", "/x", deep, "so")):
+        refused(f"... nor can a body that can't be used hide it ({words[2][:14]!r}, {len(words)} words)", ro,
+                ("pve", *words), "read-only", "not-allowed", 3)
+    p.answer("GET", r"/api2/json/webhook/x", body={"data": "hooked"})
+    ruled = gateway(
+        f"targets:\n  hass: {{type: home-assistant, url: '{p.url}'}}\n  pve:\n    type: proxmox-ve\n    url: '{p.url}'\n"
+        "    writes:\n      rules:\n        - {method: POST, path: /x, body: [a]}\n"
+        "        - {method: GET, path: /webhook/x, body: [a]}\n", keys)
+    refused("... nor words after a body no rule allows", ruled, ("pve", "POST", "/x", '{"b": 1}', "so"),
+            "body key b isn't one the rule allows", "not-allowed", 3)
+    refused("... after one a rule allows: the words", ruled, ("pve", "POST", "/x", '{"a": 1}', "so"),
+            "1 word(s) too many", "usage")
+    refused("a GET that a rule takes with a body: another key", ruled, ("pve", "GET", "/webhook/x", '{"b": 1}'),
+            "body key b isn't one the rule allows", "not-allowed", 3)
+    p.requests.clear()
+    rc, out, err, _ = ruled.run("pve", "GET", "/webhook/x", '{"a": 1}', env=bundle(p), stub=p)
+    check("... the rule's key: it goes, a GET that counts as a write is writes:'s to judge", rc == 0
+          and [r["body"] for r in p.requests] == [b'{"a": 1}'], (rc, out, err, p.requests))
+    refused("hass ws: words after a message that isn't allowed: that refusal", ro,
+            ("hass", "ws", '{"type": "call_service", "domain": "lock", "service": "unlock"}', "so"), "read-only",
+            "not-allowed", 3)
+    refused("hass ws: words after one that is", ro, ("hass", "ws", '{"type": "get_states"}', "so"),
+            "takes one argument", "usage")
+    refused("hass ws: a message that wasn't quoted", ro, ("hass", "ws", "{type:", "get_states}"), "takes one argument",
+            "usage")
+    refused("hass listen: the same", ro, ("hass", "listen", "{type:", "x}"), "takes one argument", "usage")
+    p.requests.clear()
+    rc, out, err, _ = opened.run("pve", "GET", "/x", '{"a": 1}', env=bundle(p), stub=p, role="admin")
+    check("GET with a body from admin goes, as before", rc == 0 and [r["body"] for r in p.requests] == [b'{"a": 1}'],
+          (rc, out, err, p.requests))
+    refused("a body nested too deep", opened, ("pve", "POST", "/x", deep), "body is not valid JSON", "bad-body")
+    refused("... on stdin", opened, ("pve", "POST", "/x", "@-"), "body is not valid JSON", "bad-body", stdin=deep)
+    refused("a ws message nested too deep", opened, ("hass", "ws", deep), "not valid JSON", "bad-ws-message")
+    refused("a listen message nested too deep", opened, ("hass", "listen", deep), "one JSON object", "bad-listen")
+    # HL_ROLE is agent; the other name says admin: neither is taken
+    for restricted in ("1", None):
+        p.requests.clear()
+        rc, out, err, log = opened.run("pve", "GET", "/x", env={**bundle(p), "LABGATE_ROLE": "admin",
+                                                               "HL_RESTRICTED": restricted}, stub=p)
+        check(f"HL_ROLE and LABGATE_ROLE differ (restricted: {restricted}): refused, nothing sent", rc == 3
+              and out == "" and "isn't one labgate-api knows" in err and not p.requests
+              and ("reason=unknown-role" in log or not restricted), (rc, out, err, log))
 
 # --- proxmox-ve: a list of nodes, the dead first one skipped; PVEAPIToken from the two slots; data unwrapped --------
 with stubhttp.Stub() as p:

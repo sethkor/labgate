@@ -33,9 +33,9 @@ class Target:
     {method: f(env, arg) -> (status, out)} for `labgate-api <target> <method> <arg>` (method in any case, not REST).
     allowed(method, path, body): None when a REST call may go, else why not (refused before any credential is read
     or anything sent); None for a target that takes any call (the devices: role claude's writes post instead).
-    body is labgate.writes.UNKNOWN_BODY from classify (labgate.help), and first for a body on stdin (cli.refuse_early,
-    then again with the body): it isn't known, so a gate must check the method and path only and give None for what the
-    body decides.
+    body is labgate.writes.UNKNOWN_BODY from classify (labgate.help), first for a body on stdin (cli.refuse_early,
+    then again with the body), and for one that isn't JSON (cli.gate_refusal): it isn't known, so a gate must check the
+    method and path only and give None for what the body decides.
     opt_in: enabled only where named (HL_TARGETS or the instance's TARGETS), never by "every target".
     owner(conn, method, path, body): the second check, once credentials are read (conn is connect()'s tuple): None
     when the call may go, else why not (refused before the call itself is sent; it may make its own reads).

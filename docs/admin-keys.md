@@ -104,7 +104,8 @@ What `--import-keys` does:
 
 - **All or nothing.** Every file must be a key `setkey` would take on this gateway (the same name rules, at most 64
   characters, and the `setkey-keys` file where there is one) and not one the `secret-refs` file reads; its value one
-  line of text, not starting or ending with a quote (the secrets file's reader would strip it).
+  line of text, not starting or ending with a quote (the secrets file's reader takes a pair of quotes around a
+  value off).
   Anything else refuses the whole import, and nothing changes.
 - **Only what changed.** A key whose value is already the same is left alone. A key that wasn't delivered stays as it
   is: a missing file never removes a key.

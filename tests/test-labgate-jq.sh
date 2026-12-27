@@ -137,6 +137,39 @@ with stubhttp.Stub() as p:
     rc, out, err, _ = gw.run("pve", "GET", "/nope", "--jq", ".error.a", stub=p)
     check("... on an HTTP error: exit 1, as without --jq", rc == 1 and "jq: error" in err
           and "the answer had come" not in err, (rc, out, err))
+    # an answer that isn't JSON: printed as it came, never as if the filter had run; a JSON string is JSON
+    p.answer("GET", r"/api2/json/text", body=b"plain words")
+    p.answer("POST", r"/api2/json/blank", body=b"\n")
+    p.answer("GET", r"/api2/json/texterr", status=500, body=b"broken")
+    p.answer("GET", r"/api2/json/string", body={"data": "UPID:a:1"})
+    p.answer("GET", r"/api2/json/deep", body=b"[" * 200000)
+    rc, out, err, _ = gw.run("pve", "GET", "/text", "--jq", ".a", stub=p)
+    check("--jq on an answer that isn't JSON: exit 5, said on stderr, the answer as it came", rc == 5
+          and out == "plain words\n" and "--jq wasn't used: the answer isn't JSON" in err
+          and "so don't repeat a write" in err, (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "GET", "/text", stub=p)
+    check("... without --jq: exit 0, nothing said", rc == 0 and out == "plain words\n" and err == "", (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "GET", "/texterr", "--jq", ".a", stub=p)
+    check("... on an HTTP error: exit 1, as without --jq", rc == 1 and out == "broken\n" and "isn't JSON" in err,
+          (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "POST", "/blank", "--jq", ".a", stub=p, role="admin")
+    check("... a write answered with nothing but a line break: exit 0", rc == 0 and err == "", (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "GET", "/string", "--jq", "ascii_downcase", stub=p)
+    check("--jq on an answer that's a JSON string: filtered", rc == 0 and out == '"upid:a:1"\n', (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "GET", "/string", stub=p)
+    check("... and without --jq the bare text, as before", rc == 0 and out == "UPID:a:1\n", (rc, out, err))
+    rc, out, err, _ = gw.run("pve", "GET", "/deep", "--max", "5", stub=p)
+    check("an answer nested too deep to parse is its text, not an error", rc == 0 and out == "[[[[[\n"
+          and "Traceback" not in err, (rc, out, err[:300]))
+    most, = (o["maximum"] for o in json.loads(gw.run("help", "--json", stub=p)[1])["options"] if o["name"] == "max")
+    rc, out, err, _ = gw.run("pve", "GET", "/version", "--max", str(most), stub=p)
+    check("--max: help --json's most goes, one more is refused", rc == 0
+          and gw.run("pve", "GET", "/version", "--max", str(most + 1), stub=p)[0] == 2, (most, rc, out, err))
+    for v in ("\u00b2", "1234567890", "-1", "1.5", ""):
+        before = len(p.requests)
+        rc, out, err, log = gw.run("pve", "GET", "/version", "--max", v, stub=p)
+        check(f"--max {v!r}: usage, nothing sent", rc == 2 and len(p.requests) == before and "reason=usage" in log
+              and "--max needs a value" in err and "Traceback" not in err, (rc, out, err[:300], log))
     rc, out, err, _ = gw.run("pve", "GET", "/version", "--max", "5", stub=p)
     check("--max: stdout has the cut answer alone, the marker is on stderr, exit 0", rc == 0 and out == '{"ver\n'
           and "…[truncated " in err and "--max 0" in err, (rc, out, err))

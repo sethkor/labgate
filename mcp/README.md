@@ -342,8 +342,8 @@ With [several gateways](#several-gateways), all of this is for each one separate
   (Python `re.fullmatch`, as the gateway matches), option values starting with `-`, control characters, and anything
   a read tool's rules or a write allowlist rejects are refused with a tool error, and nothing is sent.
 - **Errors:** exit 1 is the device's HTTP error (or it couldn't be reached), 2 bad usage, **3 the gateway refused the
-  call and sent nothing**, 5 the call was made but its `jq` filter failed (so don't repeat a write), 255 ssh itself
-  failed; each comes back as a tool error with the gateway's stderr.
+  call and sent nothing**, 5 the call was made but its `jq` filter failed, or the answer isn't JSON (leave `jq` out; and
+  don't repeat a write), 255 ssh itself failed; each comes back as a tool error with the gateway's stderr.
 - **Device output is untrusted.** Device names, DHCP host names, log lines and HA entity names are text anyone on
   the network can set. The adapter returns output as plain text content and never acts on it; the server's
   instructions tell the model the same. The defence against prompt injection is the gateway's allowlist and its

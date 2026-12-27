@@ -18,6 +18,7 @@ role = sys.argv[1] if len(sys.argv) > 1 else ""   # no role on the key's line: l
 # labgate-api's test-only audit file, under both its names: never from a client
 os.environ.pop("HL_AUDIT_FILE", None)
 os.environ.pop("LABGATE_AUDIT_FILE", None)
+os.environ.pop("HL_TEST_NOW", None)   # the tests' clock
 # Both names (LABGATE_* are the public ones, HL_* the older ones), the same value in each, so a client's own
 # LABGATE_ROLE can never differ from or stand in for the key's role
 for _prefix in ("HL", "LABGATE"):

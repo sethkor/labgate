@@ -323,8 +323,9 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 
 Four limits that are easy to trip over:
 
-- **Slow calls:** labgate stops waiting for a device after 30 seconds (a UniFi Network backup, or sending or fetching a file, gets longer). A
-  change may still have been made, so have the agent check before it tries again.
+- **Slow calls:** labgate stops waiting for a device after 30 seconds (a UniFi Network backup, or sending or fetching a
+  file, gets longer; a Home Assistant WebSocket message has 60 seconds in all, and one that asks for a template up to
+  90). A change may still have been made, so have the agent check before it tries again.
 - **A `%` in a path:** even a call that only looks counts as a write if its path has a `%` in it, such as a Home
   Assistant history call with an encoded time (`T00%3A00`). Plain characters work (`T00:00`), and a `%` after the `?`
   is fine. Otherwise a target without `writes:` refuses it, and only `writes: open` allows it; UniFi Access always

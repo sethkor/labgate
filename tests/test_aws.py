@@ -245,6 +245,13 @@ class AwsPlugin(unittest.TestCase):
                 self.assertEqual(argv[-2:], ["--max-items", items])
                 self.assertNotIn("--no-paginate", argv)
 
+    def test_text_answers_are_not_run_through_jq(self):
+        gw = self.gateway()
+        self.pair(gw)
+        rc, out, err, _ = gw.run("aws", "prod", "s3", "ls", "--jq", ".x")
+        self.assertEqual((rc, out.strip()), (5, "2026-01-01 00:00:00 a-bucket"), err)
+        self.assertIn("the answer isn't JSON", err)
+
     def test_whoami(self):
         gw = self.gateway()
         self.pair(gw)

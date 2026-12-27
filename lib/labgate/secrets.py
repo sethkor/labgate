@@ -11,6 +11,16 @@ from datetime import datetime
 
 from labgate import common, config, gateway, policy
 
+def unquote(v):
+    """A secrets.env value without the quotes around it: only a pair, the same at both ends (then a ' pair inside a "
+    one). One quote character alone is part of the value."""
+    v = v.strip()
+    for q in "\"'":
+        while len(v) > 1 and v[0] == q == v[-1]:
+            v = v[1:-1]
+    return v
+
+
 def load_env(path=None):
     """secrets.env's keys (path: another file in its place, --import-keys' copy), every value literal, with the
     secret-refs file's keys over them (Env). Refuses every call
@@ -35,9 +45,10 @@ def load_env(path=None):
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     k, v = line.split("=", 1)
-                    env[k.strip()] = v.strip().strip('"').strip("'")
+                    env[k.strip()] = unquote(v)
     for k, v in env.items():
-        if v.startswith("op://") or (not _literal(k) and parse_reference(v) is not None):
+        bare = v.strip("\"'")   # a stray quote doesn't make a reference a key
+        if bare.startswith("op://") or (not _literal(k) and parse_reference(bare) is not None):
             policy.refuse("secret-unavailable",
                           f"{gateway.PROG}: secrets.env's {policy._clean(k)[:64]} holds a reference, and secrets.env "
                           f"values are only ever literal keys: every call refused until an admin removes it (delkey "
@@ -360,6 +371,7 @@ def _audit(src, key, status):
 REFS_FILE = os.path.join(gateway.INSTALL, gateway.CFG.refs_file)   # gateway.refs_file, secret-refs by default
 LEGACY_KEYS_FILE = os.path.join(gateway.INSTALL, "hl-keys")   # the refs file's old name (op:// lines): refused
 SETKEY_KEYS_FILE = os.path.join(gateway.INSTALL, "setkey-keys")   # the only names setkey takes, where it exists
+SETKEY_KEYS_MAX = 4096   # characters of that file: setkey_names() gives no name past it
 SOURCE_KEYS_FILE = os.path.join(gateway.INSTALL, "source-keys")   # --import-keys' names: setkey and delkey refuse them
 SOURCE_KEYS_MAX = 4096   # characters of that file: --import-keys refuses a longer list, source_keys() fails closed
 UNIT = gateway.CFG.units["secrets"]   # its name, for messages
@@ -855,10 +867,12 @@ def _post_expired(prev, refs, errors):
 
 def setkey_names():
     """SETKEY_KEYS_FILE's names (the setkey-keys file), or None when there's no file
-    (any name). A file that can't be read gives no name (fail closed)."""
+    (any name). A file that can't be read, or is over SETKEY_KEYS_MAX (cut short, its last name could be another
+    key's), gives no name (fail closed)."""
     try:
         with open(SETKEY_KEYS_FILE) as f:
-            return {n for n in f.read(4096).split() if KEY_NAME.fullmatch(n)}
+            text = f.read(SETKEY_KEYS_MAX + 1)
+        return {n for n in text.split() if KEY_NAME.fullmatch(n)} if len(text) <= SETKEY_KEYS_MAX else set()
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError):

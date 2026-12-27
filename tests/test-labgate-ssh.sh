@@ -18,7 +18,8 @@ cat > "$T/fake-entry" <<'PY'
 #!/usr/bin/env python3
 import os, sys
 print("argv=" + "|".join(sys.argv[1:]))
-for k in ("HL_RESTRICTED", "LABGATE_RESTRICTED", "HL_ROLE", "LABGATE_ROLE", "HL_AUDIT_FILE", "LABGATE_AUDIT_FILE"):
+for k in ("HL_RESTRICTED", "LABGATE_RESTRICTED", "HL_ROLE", "LABGATE_ROLE", "HL_AUDIT_FILE", "LABGATE_AUDIT_FILE",
+          "HL_TEST_NOW"):
     print(f"{k}={os.environ.get(k, '<unset>')}")
 PY
 chmod 755 "$T/fake-entry"
@@ -26,7 +27,7 @@ sed -e "s|\"/usr/local/bin/labgate-api\"|\"$T/fake-entry\"|" labgate-ssh > "$T/l
 grep -q "$T/fake-entry" "$T/labgate-ssh" || { echo "FAIL the wrapper's entry path wasn't found to replace"; exit 1; }
 
 run() {  # run <role> <SSH_ORIGINAL_COMMAND>: the copy's output (stdout and stderr) and its exit code in $rc
-  out=$(env -i PATH="$PATH" HL_AUDIT_FILE=/tmp/client-chose LABGATE_AUDIT_FILE=/tmp/client-chose \
+  out=$(env -i PATH="$PATH" HL_AUDIT_FILE=/tmp/client-chose LABGATE_AUDIT_FILE=/tmp/client-chose HL_TEST_NOW=1 \
         LABGATE_ROLE=admin HL_ROLE=admin SSH_ORIGINAL_COMMAND="$2" python3 -I "$T/labgate-ssh" $1 2>&1)
   rc=$?
 }
@@ -40,6 +41,7 @@ run agent "unifi-network GET '/proxy/network/integration/v1/sites' --jq '.data[]
   || fail "restricted" "$out"
 [[ $out == *"HL_AUDIT_FILE=<unset>"* && $out == *"LABGATE_AUDIT_FILE=<unset>"* ]] \
   && pass "a client's audit file is dropped, under both names" || fail "audit file" "$out"
+[[ $out == *"HL_TEST_NOW=<unset>"* ]] && pass "so is the tests' clock" || fail "test clock" "$out"
 run agent "labgate-api help --json"
 [[ $out == *"argv=help|--json"* ]] && pass "a leading labgate-api is dropped" || fail "leading name" "$out"
 run agent "hl help"

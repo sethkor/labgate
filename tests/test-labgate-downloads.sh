@@ -96,6 +96,9 @@ with stubhttp.Stub() as stub:
         for role in ("agent", "admin"):
             check(f"{text!r}: refused, nothing sent, role {role}; it says what to change", *refused(
                 gw, "unvr", "GET", SNAP, "--binary", want="Take the line out to allow files", role=role))
+        for more in (("{}",), ("not json",), ("{}", "x")):
+            check(f"{text!r}: ... that refusal too with words it can't have: {more}", *refused(
+                gw, "unvr", "GET", SNAP, *more, "--binary", want="Take the line out"))
         rc = gw.run("unvr", "GET", "/api/text", stub=stub)[0]
         check(f"{text!r}: a call without --binary isn't refused; check lists nothing", rc in (0, 1)
               and "downloads open" not in gw.run("check", stub=stub)[1])

@@ -6,7 +6,7 @@ call. Every import at the top: install.sh swaps lib/ under running calls.
 """
 import json, re, sys, time
 
-from labgate import gateway, http, listen, policy, targets, websocket
+from labgate import common, gateway, http, listen, policy, targets, websocket
 from labgate.targets import Target
 
 # The caller role's WebSocket calls that read; every other one posts, from any machine. Kept short on purpose: a
@@ -32,6 +32,7 @@ READ_WS_TYPES = {"get_states", "get_config", "get_services", "get_panels", "rend
 # POST /config/core/check_config: it can install the packages an integration in configuration.yaml needs.
 READ_SERVICES = ("weather/get_forecasts", "calendar/get_events", "todo/get_items")
 
+WS_WAIT = 60       # s, one ws request in all, from connecting to its result, whatever else keeps coming
 RENDER_WAIT = 30   # s, how long hass_ws waits for render_template's text once Home Assistant has accepted the template
 
 def hass_url(env, t):
@@ -58,31 +59,36 @@ def hass_open(base_url, token, deadline=None):
 
 
 def hass_ws(base_url, token, msg):
-    """One HA WebSocket request and its response. render_template is a subscription: its result is empty and the text
-    comes in an event after it, so for that type the first event's text is the answer."""
+    """One HA WebSocket request and its response, within WS_WAIT. render_template is a subscription: its result is
+    empty and the text comes in an event after it, within RENDER_WAIT more, so for that type the first event's text is
+    the answer."""
     msg = dict(msg, id=1)
     render = msg.get("type") == "render_template"
     if render:   # without it, a template that fails to render sends no event at all; a caller's own false stands
         msg.setdefault("report_errors", True)
     try:
-        ws = hass_open(base_url, token)
+        ws = hass_open(base_url, token, time.monotonic() + WS_WAIT)
     except (AuthFailed, websocket.NotUpgraded) as e:
         sys.exit(f"{gateway.PROG}: {e}")
     with ws:
         ws.send(msg)
+        accepted = False
         while True:
             try:
                 r = json.loads(ws.recv())
-            except TimeoutError:
-                if ws.deadline is None:
+            except TimeoutError as e:
+                if e.errno:   # the network's (ETIMEDOUT); the deadline's has none
                     raise
+                if not accepted:
+                    raise TimeoutError(f"no result came within {WS_WAIT} s. The request was sent, so check before you "
+                                       "repeat a change") from None
                 raise TimeoutError(f"no rendered text came within {RENDER_WAIT} s; does the template fail? "
                                    "(report_errors: true gives the reason)") from None
             if r.get("id") != 1:
                 continue
             if r.get("type") == "result":
                 if render and r.get("success"):   # a deadline, so that warnings can't keep the call waiting
-                    ws.deadline = time.monotonic() + RENDER_WAIT
+                    accepted, ws.deadline = True, time.monotonic() + RENDER_WAIT
                     continue
                 return (200 if r.get("success") else 400), (r.get("result") if r.get("success") else r.get("error"))
             event = r.get("event") if render and r.get("type") == "event" else None
@@ -168,7 +174,7 @@ def hass_ws_call(env, arg, t):
     type). t: the target's config.Target."""
     target = t.name
     try:
-        msg = json.loads(arg)
+        msg = common.load_json(arg)
     except json.JSONDecodeError:
         policy.refuse("bad-ws-message", f"{gateway.PROG}: websocket message is not valid JSON")
     # Only the message type is logged: the rest can hold service data.
@@ -228,6 +234,7 @@ PRESETS = {
 # help --json (labgate.help): hass ws's read_when is hass_ws_read's rules (a test checks they agree)
 HELP = {"call": "REST call under /api, e.g. GET /states/sun.sun",
         "verbs": [{"name": "ws", "argv": ["ws"], "effect": "depends", "output": "json", "jq": True,
+                   "timeout_s": WS_WAIT + RENDER_WAIT,
                    "description": "one WebSocket request; its result (render_template: the rendered text)",
                    "params": [{"name": "message", "type": "json", "position": 0, "required": True,
                                "encoding": "json-word",

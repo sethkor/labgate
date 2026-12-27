@@ -37,6 +37,7 @@ logged unreported: a write's start line carries reason=unnotified and the write 
 reads under <install dir> (instance, targets, secret-refs, setkey-keys) and /run/labgate aren't on a test slot,
 so: no instance (id -), every listed target with a url enabled, no boot fetch.
 """
+import base64
 import contextlib
 import hashlib
 import http.server
@@ -102,8 +103,10 @@ def _ws_read(f):
 class Stub:
     def __init__(self):
         self.requests, self.routes, self.ws_auth, self.ws_messages = [], [], [], []
-        self.ws_control, self.ws_pongs = None, []   # "ping" or "close": sent before the reply; each pong's payload
+        self.ws_control, self.ws_pongs = None, []   # sent before the reply ("masked": as it); each pong's payload
         self.ws_hold, self.ws_left, self.feeds = False, threading.Event(), {}
+        # a wrong Sec-WebSocket-Accept to answer the upgrade with; what the client's token is answered with
+        self.ws_accept, self.ws_auth_reply = None, {"type": "auth_ok"}
         self._ws_reply = None
         self._dir = None
         self._server = None
@@ -176,7 +179,9 @@ class Stub:
                 self.send_response(101)
                 self.send_header("Upgrade", "websocket")
                 self.send_header("Connection", "Upgrade")
-                self.send_header("Sec-WebSocket-Accept", "stub")   # hl checks only the 101
+                key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                self.send_header("Sec-WebSocket-Accept", stub.ws_accept or
+                                 base64.b64encode(hashlib.sha1(key.encode(), usedforsecurity=False).digest()).decode())
                 self.end_headers()
 
             def _frames(self, frames):
@@ -191,14 +196,25 @@ class Stub:
 
             def _websocket(self):
                 self._upgraded()
+                if stub.ws_accept:   # the client is to hang up here
+                    self.close_connection = True
+                    return
                 self.wfile.write(_ws_frame({"type": "auth_required"})); self.wfile.flush()
                 auth = _ws_read(self.rfile)
                 stub.ws_auth.append(auth.get("access_token"))
-                self.wfile.write(_ws_frame({"type": "auth_ok"})); self.wfile.flush()
+                self.wfile.write(_ws_frame(stub.ws_auth_reply)); self.wfile.flush()
+                if stub.ws_auth_reply["type"] != "auth_ok":
+                    self.close_connection = True
+                    return
                 msg = _ws_read(self.rfile)
                 stub.ws_messages.append(msg)
                 if stub.ws_control == "close":
                     self.wfile.write(_ws_frame((1001).to_bytes(2, "big") + b"going away", 0x8)); self.wfile.flush()
+                    self.close_connection = True
+                    return
+                if stub.ws_control == "masked":   # as only a client may: the mask bit, then a mask of zeros
+                    p = json.dumps(stub._ws_reply(msg)).encode()
+                    self.wfile.write(bytes([0x81, 0x80 | len(p)]) + bytes(4) + p); self.wfile.flush()
                     self.close_connection = True
                     return
                 if stub.ws_control == "ping":

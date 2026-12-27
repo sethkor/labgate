@@ -243,6 +243,32 @@ with stubhttp.Stub() as stub:
     v = json.loads(gw.run("classify", "pve", "POST", P, stub=stub)[1])
     check("classify: a write the gateway allows, if what's sent fits", v["effect"] == "write" and v["allowed"], v)
 
+# --- a client that stops sending: broken off after STDIN_TIMEOUT, however the file is sent --------------------------
+uploads.STDIN_TIMEOUT = 0.3
+def stalled(data, size, form=False):
+    """(the bytes passed on, the UploadStopped) of a Stream whose stdin gives data and then nothing, never closed."""
+    r, w = os.pipe()
+    os.write(w, data)
+    f = uploads.File("f" if form else "", "a.iso" if form else "", size, "image/png")
+    got = b""
+    try:
+        for piece in uploads.Stream(uploads.Upload(not form, (f,), {}), fd=r):
+            got += piece
+    except uploads.UploadStopped as e:
+        return got, e
+    finally:
+        os.close(r); os.close(w)
+    return got, None
+got, e = stalled(b"abc", 10)
+check("stdin stalls part-way: broken off, saying how far it got", got == b"abc" and e is not None and e.size == 3
+      and "nothing more came on stdin for 0.3 s: broken off after 3 of 10 bytes" in str(e), (got, e))
+got, e = stalled(b"abc", 3)
+check("stdin left open after the last byte: broken off before it's passed on", got == b"" and e is not None
+      and "all 3 bytes came, but stdin wasn't closed for 0.3 s" in str(e), (got, e))
+got, e = stalled(b"abc", 10, form=True)
+check("... in a form: its end never sent, so the device can't take it for whole", b"abc" in got
+      and not got.endswith(b"--\r\n") and e is not None and e.size == 3, (got, e))
+
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)
 PY

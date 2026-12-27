@@ -178,7 +178,8 @@ reason: either can install the packages an integration needs. A rule can allow t
 
 A `ws` call returns one answer and closes, so subscriptions don't work with it, except `render_template`: Home Assistant
 sends its text as an event, and labgate waits up to 30 seconds for the first one. A template that fails is an error with
-Home Assistant's reason. For other events, there's `listen`.
+Home Assistant's reason. For other events, there's `listen`. Every other `ws` call has 60 seconds in all: with no answer
+by then it fails, and says that the request was sent, so check before you repeat a change.
 
 ### `listen`: a device's events for a while
 
@@ -420,9 +421,9 @@ targets:
   ```
 
 - **It governs `--binary` only.** A call without it still returns whatever is text, a text file included.
-- `--binary` works with any method but `HEAD`, and a body. It can't be used with `--jq` or `--max`, or on
-  anything that isn't such a call: that's refused (`bad-binary`, exit 2) and posted, so that adding `--binary` can't
-  keep another refusal out of Slack.
+- `--binary` works with any method but `HEAD`, and with a body where the call may have one. It can't be
+  used with `--jq` or `--max`, or on anything that isn't such a call: that's refused (`bad-binary`, exit 2) and posted,
+  so that adding `--binary` can't keep another refusal out of Slack.
 - The file is passed on as it arrives and never held whole or kept on the gateway. `gateway.max_download_mib` (default
   1024, 0 for no limit) caps its size; `max_response_mib` doesn't apply. labgate waits up to 2 minutes at a time for
   the device, and an hour at most for the whole file.
@@ -470,10 +471,17 @@ with a worked example, in [extending.md](extending.md).
   another host, over https only, and none of the gateway's credentials go with it.
 - **A body on stdin** (`@-`) is read only once the call could be allowed: a call that no body could make right is
   refused first. One over 16 MiB is refused (`bad-body`).
+- **A `GET` or `HEAD` that only reads takes no body** (`bad-body`, nothing sent): the journal never shows a body, so a
+  read is only what its path says. The admin key may send one, for the few APIs that read a query from it. A `GET` that
+  counts as a write is `writes:`'s to judge, its body included.
+- **Words after the body** are refused, so a body with spaces that wasn't quoted never goes out cut short. This, a body
+  on a read and a body that isn't JSON are only in the journal, so they're refused last, just before the credentials are
+  read: a call that the target's rules would refuse anyway is refused for that, and posted.
 - **Output:** `--jq` filters on the gateway, so the agent's context stays small: jq runs as the gateway user,
   sandboxed (no modules, files or environment; 10 s, 128 MB, 32 MB of output: see [residual
   risks](threat-model.md#residual-risks)). `--max` caps the size (default 20,000 characters, `0` for none). A
-  failed filter's error, and the line saying an answer was cut, go to stderr, never into the answer. A
+  failed filter's error, and the line saying an answer was cut, go to stderr, never into the answer. With `--jq`, an
+  answer that isn't JSON is given as it came, and the exit code is 5, so a script never takes it for the filter's. A
   device's answer over `gateway.max_response_mib` (default 32) is refused unread (`ResponseTooLarge`). A file asked for
   with `--binary` goes through as it is, [where `downloads:` allows it](#downloads-which-files-may-be-returned).
 - **Certificates:** once a day the gateway's timer verifies every endpoint it can reach. It posts while any has fewer
@@ -498,8 +506,8 @@ It promises:
   `interactive`).
 - **How to call it:** the argument prefix, shell-style quoting, `--` to end the options, the token for a body on
   stdin, and the exit codes: **0** done, **1** HTTP 400 or more, an unreachable device or a few configuration errors,
-  **2** usage, **3** refused by the gateway with nothing sent, **5** the call was made but its `--jq` filter failed, so
-  don't repeat a write (255 is ssh's own).
+  **2** usage, **3** refused by the gateway with nothing sent, **5** the call was made but its `--jq` filter failed or
+  the answer isn't JSON, so don't repeat a write (255 is ssh's own).
 - **What it never contains:** URLs, host names, key names or values. It sends nothing to any device and uses no credential.
 - **Stability:** a gateway adds fields a version-1 client doesn't know only by raising `version`, and a client
   refuses any version but 1. One exception: a target that can return files has a `downloads` key in its `access`

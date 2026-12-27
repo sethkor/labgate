@@ -9,7 +9,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
 HOME=$T timeout 300 python3 -I - "$PWD/tests" "$T" <<'PY'
-import contextlib, io, os, pwd, stat, sys
+import contextlib, io, os, pwd, shutil, stat, sys, tempfile
 sys.dont_write_bytecode = True
 TESTS, T = sys.argv[1:3]
 sys.path.insert(0, TESTS)
@@ -272,6 +272,21 @@ if ROOT:
     check("as root, a secrets directory that's root's: refused, unchanged", rc == 3 and body() == b
           and "HOME" in out and left() == ["PVE_TOKEN_SECRET"], (rc, out))
     own(os.path.join(T, "cfg"))
+    # a parent of it that's a link out of the gateway user's home: another place root would be led to
+    away = tempfile.mkdtemp()
+    try:
+        os.chmod(away, 0o755)
+        os.mkdir(os.path.join(away, "cfg"), 0o700); own(os.path.join(away, "cfg"))
+        os.symlink(away, os.path.join(T, "leads"))
+        kept, gateway.SECRETS = gateway.SECRETS, os.path.join(T, "leads", "cfg", "secrets.env")
+        rc, out, _ = imp()
+        check("as root, a secrets directory that leads outside the home: refused, nothing written there", rc == 3
+              and "leads outside" in out and posts and "(no-secrets-dir" in posts[0]
+              and os.listdir(os.path.join(away, "cfg")) == [] and left() == ["PVE_TOKEN_SECRET"], (rc, out, posts))
+        gateway.SECRETS = kept
+    finally:
+        shutil.rmtree(away)
+    check("... and the usual one is as it was", body() == b)
 
 # --- never through labgate-ssh ------------------------------------------------------------------------------------------
 deliver({"PVE_TOKEN_SECRET": "x9"}); b = body()

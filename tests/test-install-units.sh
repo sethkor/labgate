@@ -249,7 +249,7 @@ check "secrets.env changed while it was checked" "fix_own: the secrets file swap
   "file:$h/.config/labgate/secrets.env"
 
 # --- Linux and root only: root_only_dir accepting what it should, and as_user's child (no terminal, no session
-# of root's, PATH alone). Skipped elsewhere, but not under CI, whose tests job runs them.
+# of root's, PATH alone). Skipped elsewhere, but not under CI, whose tests-part job runs them.
 if [[ $(uname) == Linux && $(id -u) == 0 ]]; then
   mkdir -m 0755 "$t/rootonly"
   verdict "root_only_dir: a root-owned 0755 directory" root_only_dir "$t/rootonly"
@@ -296,7 +296,7 @@ if [[ $(uname) == Linux && $(id -u) == 0 ]]; then
     grep -qx $'ctl:a\\[2Jbcde\tf' "$t/out"
   verdict "as_user: the exit status carried" grep -qx 'status: 3' "$t/out"
 elif [[ -n ${CI:-} ]]; then
-  echo "FAIL: the root_only_dir and as_user cases need Linux and root, which CI's tests job has"; fails=$((fails + 1))
+  echo "FAIL: the root_only_dir and as_user cases need Linux and root, which CI's tests-part job has"; fails=$((fails + 1))
 else
   echo "skipped: root_only_dir and as_user (need Linux and root)"
 fi

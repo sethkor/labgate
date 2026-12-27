@@ -1,4 +1,5 @@
-# Checks for every pull request and every push to main, and again for each release (release.yml, workflow_call). No
+# Checks for every pull request and every push to main. A release doesn't repeat them: it needs the run its commit had
+# on main to have passed (release.yml, tools/main-ci-passed.sh), so what a release must pass belongs here. No
 # secrets, a read-only token: pull requests from forks run here too, so nothing in this file may need more (never
 # pull_request_target). GitHub-hosted runners, except that a
 # private copy may send the jobs that need neither a container nor Docker (shellcheck, site-data, Python 3.13) to its
@@ -15,14 +16,12 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_call:   # release.yml runs these again on the commit it releases
 
 permissions:
   contents: read
 
 # A newer push to a pull request cancels its older run; a run on main isn't cancelled while it runs (only the newest
-# one waits). A release's checks have a group of their own (in a called workflow github.workflow is the caller's,
-# Release), so a push to main can't cancel them
+# one waits)
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -63,7 +62,7 @@ jobs:
       fail-fast: false
       matrix:
         # Debian 12's and 13's Python: the gateway runs on the system python3 (standard library and Debian's
-        # python3-yaml; the tests run there, in the tests job)
+        # python3-yaml; the tests run there, in the tests-part job)
         python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,16 +96,19 @@ jobs:
           cmp mcp/labgate_mcp.py plugin/server/labgate_mcp.py
           python -I -m unittest discover -s mcp/tests -t mcp -v
 
-  tests:
-    # Every test (tests/run.sh): the gateway's suites against local HTTPS stubs (no real device), the installer's key
-    # checks and the site-data scanner's, on Debian's own python3 and python3-yaml, as the gateway runs; and the
-    # loader's and writes: matching's fuzz tests (test_fuzz.py) with Debian's python3-hypothesis, a test-only
-    # package (the gateway doesn't need it), from apt like the rest rather than pip.
+  tests-part:
+    # Every test (tests/run.sh), in parts that run side by side: the gateway's suites against local HTTPS stubs (no
+    # real device), the installer's key checks and the site-data scanner's, on Debian's own python3 and python3-yaml, as
+    # the gateway runs; and the loader's and writes: matching's fuzz tests (test_fuzz.py) with Debian's
+    # python3-hypothesis, a test-only package (the gateway doesn't need it), from apt like the rest rather than pip.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
+      fail-fast: false   # one part's failure mustn't hide another's
       matrix:
         debian: ["12", "13"]
+        # Four: with the other jobs and workflows, more would pass the 20 jobs a free plan runs at once
+        part: ["1/4", "2/4", "3/4", "4/4"]
     container: debian:${{ matrix.debian }}
     defaults:
       run:
@@ -122,7 +124,27 @@ jobs:
         with:
           persist-credentials: false
       - name: Tests
-        run: bash tests/run.sh
+        env:
+          PART: ${{ matrix.part }}
+        run: bash tests/run.sh "$PART"
+
+  tests:
+    # The required checks, tests (12) and tests (13). Each passes only if every part passed on both versions (GitHub
+    # gives a matrix job one result for all of it). always(), since a required check that's skipped counts as passed
+    needs: tests-part
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        debian: ["12", "13"]
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.tests-part.result }}
+        run: |
+          echo "tests-part: $RESULT"
+          [[ $RESULT == success ]]
 
   install:
     # install.sh for real, as root, in a clean Debian 12 and 13 (no systemd in a container: the part it skips

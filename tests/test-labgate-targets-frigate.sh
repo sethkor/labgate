@@ -158,7 +158,8 @@ with stubhttp.Stub() as s:
                   "/x\\..\\login"):
             rc, out, err, log, got = run(g, s, "frigate", "POST", p, '{"user": "admin", "password": "guess"}', role=role)
             check(f"{role}, any write allowed: POST {p} refused: the sign-in is the gateway's", rc == 3 and not got
-                  and ("signs in itself" in err or "in a Frigate path" in err), (rc, err, got))
+                  and ("signs in itself" in err or "in a Frigate path" in err or "no # in a path" in err),
+                  (rc, err, got))
     s.answer("POST", "/api/login", status=401, body={})
     rc, out, err, log, got = run(opened, s, *VIEWED)
     check("a write whose sign-in fails: not sent, never logged as started", rc == 1 and got == [LOGIN]

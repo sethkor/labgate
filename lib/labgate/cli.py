@@ -589,12 +589,23 @@ def _main(argv):
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {policy._clean(method)[:20]} isn't a method "
                                      f"{gateway.PROG} sends, only {', '.join(writes.METHODS)} (refused, nothing sent)",
                       target)
+    gate = policy.TARGETS[target].allowed
+    sent = path if path.startswith("/") else "/" + path   # the path as it's sent (main adds the / below)
+    rest_call = not policy.TARGETS[target].methods.get(method.lower())
+    why = rest_call and policy.path_problem(sent)
+    if why:   # for every role: its audit line and post must show what the device would get
+        policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, nothing sent)", target)
     body = upload   # None without one; writes: and the gates see what's sent, not the bytes
     if len(args) > 3:
         src = args[3]
         try:
             if src in ("@-", "@/dev/stdin"):
-                body = json.load(sys.stdin)
+                refuse_early(target, method, sent, gate)
+                text = sys.stdin.read(MAX_BODY + 1)
+                if len(text) > MAX_BODY:
+                    policy.refuse("bad-body", f"{gateway.PROG}: body is over {MAX_BODY // (1024 * 1024)} MiB (refused, "
+                                              "nothing sent)")
+                body = json.loads(text)
             elif src.startswith("@"):
                 # Through labgate-ssh a body must not come from a file on the gateway: it could be the secrets.
                 if gateway.restricted():
@@ -610,12 +621,10 @@ def _main(argv):
         except ValueError:   # not JSON, or not UTF-8
             policy.refuse("bad-body", f"{gateway.PROG}: body is not valid JSON")
 
-    gate = policy.TARGETS[target].allowed   # on the path as it's sent (main adds a leading / below)
-    sent = path if path.startswith("/") else "/" + path
-    why = gate and not policy.TARGETS[target].methods.get(method.lower()) and gate(method.upper(), sent, body)
+    why = gate and rest_call and gate(method.upper(), sent, body)
     if why:   # before its credentials: a refused call reads none
         policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, nothing sent)", target)
-    if not policy.TARGETS[target].methods.get(method.lower()):   # labgate.yaml's writes:, before its credentials
+    if rest_call:   # labgate.yaml's writes:, before its credentials
         policy.check_write(target, method, sent, body)
     elif method.lower() == "ws" and policy.TARGETS[target].ws_read:   # hass ws: its message (hass_ws_call checks again,
         try:   # and refuses one that isn't JSON)
@@ -655,7 +664,8 @@ def _main(argv):
                 if upload:
                     status, out = http.upload(*conn, method, path, uploads.Stream(upload))
                 else:
-                    status, out = http.rest(*ts[target], method, path, body)
+                    status, out = http.rest(*ts[target], method, path, body,
+                                            redirects=policy.TARGETS[target].redirects)
             except Exception as e:
                 if isinstance(e, uploads.UploadStopped):
                     sent_files["size"] = e.size   # what was passed on
@@ -663,6 +673,22 @@ def _main(argv):
                 sys.exit(f"{gateway.PROG}: {type(e).__name__}: {e}")
             policy.audit("call", *logged, status=status, **sent_files)
     return emit(status, out, opts["--jq"], int(opts["--max"]), raw)
+
+
+MAX_BODY = 16 * 1024 * 1024   # characters of a JSON body on stdin (a file goes by --form-file or --upload, not held)
+
+
+def refuse_early(target, method, sent, gate):
+    """Before a REST call's body is read from stdin: the refusals no body could change, as classify finds them
+    (writes.UNKNOWN_BODY), so a call that can't go is refused unread. The call's own checks follow, with the body. A
+    gate that can't judge without one (a plugin's) is left to those."""
+    try:
+        why = gate and gate(method.upper(), sent, writes.UNKNOWN_BODY)
+    except Exception:
+        why = None
+    if why:
+        policy.refuse("not-allowed", f"{gateway.PROG}: {target}: {why} (refused, nothing sent)", target)
+    policy.check_write(target, method, sent, writes.UNKNOWN_BODY)
 
 
 def refuse_bad_binary(args, given):
@@ -718,7 +744,8 @@ def download(conn, method, path, body, logged, raw):
     base, headers, _, ctx = conn
     with policy.no_hangup():
         try:
-            status, size, ctype, sized, error = http.download(base, headers, ctx, method, path, body, _to_stdout)
+            status, size, ctype, sized, error = http.download(base, headers, ctx, method, path, body, _to_stdout,
+                                                             policy.TARGETS[logged[0]].redirects)
         except http.DownloadStopped as e:
             policy.audit("call", *logged, status="error:DownloadStopped", size=e.size, ctype=e.ctype)
             sys.exit(f"{gateway.PROG}: DownloadStopped: {e}")

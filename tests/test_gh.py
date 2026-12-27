@@ -99,8 +99,36 @@ class GhPlugin(unittest.TestCase):
         gw = self.gateway()
         for path in ("/repos/example-org/other", "/repos/someone/app/issues", "/orgs/example-org", "/user/keys",
                      "/search/issues?q=x", f"{R}/../other", f"{R}/issues%2F1",
-                     f"{R}/issues;x", f"{R}/issues#x"):
+                     f"{R}/issues;x", f"{R}/issues#x", f"{R}/./issues", f"{R}//issues"):
             self.refused(gw, "GET", path)
+
+    def test_a_redirect_goes_on_without_the_token(self):
+        gw = self.gateway()
+        with stubhttp.Stub() as store:
+            ca = os.path.join(self.tmp, "both.pem")
+            with open(ca, "w") as f:
+                for s in (self.stub, store):
+                    with open(s.ca_file) as g:
+                        f.write(g.read())
+            env = {"SSL_CERT_FILE": ca}
+            store.answer("GET", "/log", body={"log": "x"})
+            store.answer("GET", "/home", status=302, headers={"Location": f"{self.stub.url}{R}/pulls"})
+            for name, url in (("log", f"{store.url}/log?sig=s3cret"), ("home", f"{store.url}/home?sig=s3cret"),
+                              ("near", f"{self.stub.url}{R}/pulls?sig=s3cret"),
+                              ("plain", "http://127.0.0.1:9/log?sig=s3cret")):
+                self.stub.answer("GET", f"{R}/{name}", status=302, headers={"Location": url})
+            rc, out, err, _ = gw.run("gh", "GET", f"{R}/log", env=env, stub=self.stub)
+            self.assertEqual((rc, out and json.loads(out)), (0, {"log": "x"}), err)
+            (r,) = store.requests
+            self.assertNotIn("authorization", r["headers"])
+            self.assertFalse(any("test-token" in v for v in r["headers"].values()), r["headers"])
+            # back to where the token belongs, to the same host, or to plain http: an error, nothing more sent there
+            for name in ("home", "near", "plain"):
+                self.stub.requests.clear()
+                rc, out, err, audit = gw.run("gh", "GET", f"{R}/{name}", env=env, stub=self.stub)
+                self.assertEqual((rc, out, len(self.stub.requests)), (1, "", 1), (name, err))
+                self.assertIn("Redirected", err)
+                self.assertNotIn("s3cret", err + audit)
 
     def test_writes_that_go_are_announced(self):
         gw = self.gateway()

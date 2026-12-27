@@ -98,9 +98,13 @@ def audit(event, target="", method="", path="", status="", reason="", size="", c
 # Slack: the gateway posts its security events to the alerts channel itself, with its own webhook, never one from
 # secrets.env (no bootstrap path: setkey can't add or replace it); its routine posts (writes, admin calls:
 # ROUTINE_KINDS) to the routine channel, through the routine webhook, where labgate.yaml names one.
+SLACK_MAX = 2000   # characters of a client's text in a post: a call's path fits, and Slack takes the post whole
+
+
 def slack_text(v):
-    """Text from a client in a Slack line: no mentions, links or formatting breakouts."""
-    return common.slack_escape(v)
+    """Text from a client in a Slack line: no mentions, links or formatting breakouts, cut at SLACK_MAX."""
+    v = str(v)
+    return common.slack_escape(v[:SLACK_MAX] + ("…" if len(v) > SLACK_MAX else ""))
 
 
 _post_refused = [False]   # set by post(): Slack answered and refused that post (HTTP 400), it isn't down
@@ -245,15 +249,26 @@ def post_refusal(reason, line_id, target="", force=False):
 
 
 ODD = ";\\#"   # no device's API has them in a path: a call with one is never a read (labgate.help's READ_PATH too)
+MAX_PATH = 1000   # characters of a path without its query string: all of it is in the audit line (Audit's path_limit)
+
+
+def path_problem(path):
+    """Why a REST call with this path is never sent, for any role, or None: what the journal and Slack show must be
+    what the device gets. A # and all after it never leave the gateway (urllib drops them)."""
+    if "#" in path:
+        return "no # in a path: what follows it is never sent (in a query value, send it as %23)"
+    if len(path.split("?", 1)[0]) > MAX_PATH:
+        return f"the path is over {MAX_PATH} characters"
+    return None
 
 
 def is_read(target, method, path, msg=None):
     """True for calls on the read allowlist: GET/HEAD (any case) anywhere but a GET with a get_denied segment (a
     UDM's dl/ download, hass's streams), hass POST /template and its services that only return data, UniFi queries
     (POST …/stat/report/…, …/stat/ips/event, …/v2/…/system-log/all), hass WS read types (incl. config/*/list and
-    supervisor/api with method get). Anything else, or anything odd (a ;, a backslash or a # in the path, a %
-    outside read_encoded, .., an unknown WS type, other methods), is a write. The generic rules are here; what
-    differs per device is its Target's get_denied, read_posts, read_encoded and ws_read."""
+    supervisor/api with method get). Anything else, or anything odd (a ;, a backslash or a # in the path, a . or
+    .. segment, //, a % outside read_encoded, an unknown WS type, other methods), is a write. The generic rules are
+    here; what differs per device is its Target's get_denied, read_posts, read_encoded and ws_read."""
     m = str(method).upper()
     t = TARGETS.get(target)   # an unknown name gets only the generic rules (never more reads)
     if t and t.reads and (str(method).lower() in t.methods or str(method).lower() in t.commands):
@@ -267,16 +282,16 @@ def is_read(target, method, path, msg=None):
     # whose whole path is one of its target's read_encoded (Proxmox Backup Server's task IDs)
     if "%" in p and not (m in ("GET", "HEAD") and t and any(re.fullmatch(r, p) for r in t.read_encoded)):
         return False
-    if any(c in p for c in ODD):   # a device may read the path differently from the checks below
+    segs = p.split("/")
+    # a device may read the path differently from the checks below
+    if any(c in p for c in ODD) or "//" in p or "." in segs or ".." in segs:
         return False
-    if "webhook" in (seg.lower() for seg in p.split("/")):   # a hass webhook can take GET and run an automation
+    if "webhook" in (seg.lower() for seg in segs):   # a hass webhook can take GET and run an automation
         return False
-    if m == "GET" and t and any(seg.lower() in t.get_denied for seg in p.split("/")):
+    if m == "GET" and t and any(seg.lower() in t.get_denied for seg in segs):
         return False   # e.g. a UDM download (/dl/backup/*.unf holds the UDM's secrets): posts like a write
     if m in ("GET", "HEAD"):
         return True
-    if ".." in p.split("/") or "//" in p:
-        return False
     return m == "POST" and t is not None and any(re.fullmatch(r, p) for r in t.read_posts)
 
 
@@ -420,6 +435,9 @@ def refuse_disabled(name, env=None):
     refuse("target-disabled", f"{gateway.PROG}: {name} isn't enabled on this gateway ({where})", name)
 
 
+NAMES_MAX = 900   # characters of a query's names in the audit line: with MAX_PATH's, under Audit's path_limit
+
+
 def path_only(path, names=()):
     """A request path without its query string (it could carry values), and with secrets that live in the
     path redacted (Home Assistant webhook ids work as credentials). names: the query parameters to name all the same,
@@ -434,7 +452,10 @@ def path_only(path, names=()):
     if m:
         p = d[:m.start()] + "/webhook/…"
     if names:
-        return p + "?" + "&".join(f"{n}=…" for n in names)
+        shown = "&".join(f"{n}=…" for n in names)
+        if len(shown) > NAMES_MAX:   # whole names only, then &…: said, where the log's own cut could look like a name
+            shown = shown[:NAMES_MAX].rpartition("&")[0] + "&…"
+        return p + "?" + shown
     return p + ("?…" if "?" in path else "")
 
 

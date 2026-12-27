@@ -41,12 +41,14 @@ def next_id(prefix, seq_file, boot_file=BOOT_ID_FILE):
 
 class Audit:
     """One logfmt line per event: event id from role [target method path] [reason] [status] [file size type events
-    seconds], each field clean()ed (size and type: a downloaded file's; file and size: an uploaded one's name; events and
-    seconds: a listen's count and length; never any content).
+    seconds], each field clean()ed, at most limit characters (path: path_limit) (size and type: a downloaded file's;
+    file and size: an uploaded one's name; events and seconds: a listen's count and length; never any content).
     To syslog (facility auth, identifier ident) or, given sink, appended to that file (tests). enabled=False: a no-op
     returning "". Never raises; logged is set once a line was attempted (the entry's "nothing unrecorded" rule)."""
 
-    def __init__(self, ident, seq_file, *, role, client, enabled=True, sink=None, limit=200, boot_file=BOOT_ID_FILE):
+    def __init__(self, ident, seq_file, *, role, client, enabled=True, sink=None, limit=200, path_limit=2000,
+                 boot_file=BOOT_ID_FILE):
+        self.path_limit = path_limit
         self.ident, self.seq_file, self.role, self.client = ident, seq_file, role, client
         self.enabled, self.sink, self.limit, self.boot_file = enabled, sink, limit, boot_file
         self.logged = False
@@ -63,7 +65,7 @@ class Audit:
             fields = [f"event={c(event)}", f"id={line_id}", f"from={c(self.client)}", f"role={c(self.role)}"]
             for k, v in (("target", target), ("method", method), ("path", path)):
                 if v:
-                    fields.append(f"{k}={c(v)}")
+                    fields.append(f"{k}={clean(v, self.path_limit) if k == 'path' else c(v)}")
             if reason:
                 fields.append(f"reason={c(reason)}")
             if status != "":

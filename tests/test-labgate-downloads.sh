@@ -114,8 +114,10 @@ with stubhttp.Stub() as stub:
     check("rules: ; in a query refused", *refused(gw, "unvr", "GET", SNAP + "?highQuality=1;width=1", "--binary", want="nor ;"))
     check("rules: another camera refused", *refused(gw, "unvr", "GET", SNAP.replace("abc", "xyz"), "--binary",
                                                     want="{id} isn't a value"))
-    for p in ("/proxy/protect/integration/v1/nvrs", SNAP + "/", SNAP.replace("abc", ".."), "/" + SNAP):
+    for p in ("/proxy/protect/integration/v1/nvrs", SNAP + "/"):
         check(f"rules: {p} refused", *refused(gw, "unvr", "GET", p, "--binary"))
+    for p in (SNAP.replace("abc", ".."), SNAP.replace("abc", "."), "/" + SNAP):   # not even a read
+        check(f"rules: {p} refused, as a write", *refused(gw, "unvr", "GET", p, "--binary", where="writes"))
     check("rules: another method refused", *refused(gw, "unvr", "DELETE", SNAP, "--binary", where="writes"))
     check("rules: the admin role isn't limited by them",
           *got(gateway(unvr("downloads: {rules: [GET /x]}")), "unvr", "GET", SNAP, "--binary", role="admin"))

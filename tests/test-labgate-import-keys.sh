@@ -53,7 +53,7 @@ policy.post = lambda text, webhook=None: posts.append(text) or True
 policy.post_or_spool = lambda text: posts.append(text) or "posted"
 policy.grouped = lambda kind, text, item=None: posts.append(text) or "posted"
 calls, answer = [], [200]
-def rest(base, headers, unwrap, ctx, method, path, body, timeout=None):
+def rest(base, headers, unwrap, ctx, method, path, body, timeout=None, redirects=False):
     calls.append((base, headers, method, path))
     if isinstance(answer[0], Exception):
         raise answer[0]

@@ -131,7 +131,7 @@ policy.grouped = lambda kind, text, item=None: posts.append(text) or "posted"   
 policy.post_or_spool = lambda text: posts.append(text) or "posted"
 certs.cert_statuses = lambda env, now: []
 calls = []
-def rest(base, headers, unwrap, ctx, method, path, body, timeout=None):
+def rest(base, headers, unwrap, ctx, method, path, body, timeout=None, redirects=False):
     calls.append((base, headers, method, path)); return 200, {"answer": 1}
 http.rest = rest
 AUDIT = os.path.join(T, "audit.log")

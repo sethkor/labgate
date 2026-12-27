@@ -175,7 +175,8 @@ def make(t):
         ctx=lambda env: http.tls(env, t.prefix),
         probe=("GET", "/proxy/network/integration/v1/sites"),
         get_denied=("dl",),   # a download: /dl/backup/*.unf holds the console's secrets (its HEAD stays a read)
-        read_posts=(r"/proxy/network/api/s/[A-Za-z0-9_-]+/stat/report/[A-Za-z0-9._/-]+",   # UniFi report queries
+        read_posts=(r"/proxy/network/api/s/[A-Za-z0-9_-]+/stat/report"   # UniFi report queries, no . or .. segment
+                    r"(?:/(?![.]{1,2}(?:/|\Z))[A-Za-z0-9._-]+)+/?",
                     r"/proxy/network/api/s/[A-Za-z0-9_-]+/stat/ips/event",   # IPS events, a query (2026-11-23)
                     # the system log, a query (the one page seen)
                     r"/proxy/network/v2/api/site/[A-Za-z0-9_-]+/system-log/all"),

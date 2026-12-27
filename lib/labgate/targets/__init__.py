@@ -33,8 +33,9 @@ class Target:
     {method: f(env, arg) -> (status, out)} for `labgate-api <target> <method> <arg>` (method in any case, not REST).
     allowed(method, path, body): None when a REST call may go, else why not (refused before any credential is read
     or anything sent); None for a target that takes any call (the devices: role claude's writes post instead).
-    body is labgate.writes.UNKNOWN_BODY from classify (labgate.help): the body isn't known, so a gate checks
-    the method and path only and leaves the body to the call itself (a plugin target's own check).
+    body is labgate.writes.UNKNOWN_BODY from classify (labgate.help), and first for a body on stdin (cli.refuse_early,
+    then again with the body): it isn't known, so a gate must check the method and path only and give None for what the
+    body decides.
     opt_in: enabled only where named (HL_TARGETS or the instance's TARGETS), never by "every target".
     owner(conn, method, path, body): the second check, once credentials are read (conn is connect()'s tuple): None
     when the call may go, else why not (refused before the call itself is sent; it may make its own reads).
@@ -61,6 +62,8 @@ class Target:
     writes: then decides. False for a plugin's unless it sets it, since its allowed and owner then get an
     uploads.Upload as the body, which a check written for JSON wouldn't know. help lists them only where writes: is
     labgate's (Target.writes); another target says so in its own help.
+    redirects: whether a GET may follow a redirect to another host, over https and with none of auth's headers (GitHub's
+    logs and archives are on a storage host). False: a redirect is an error (http.Redirected).
     listen: how its events are listened to (a labgate.listen.Listen), which adds its method listen; None: it has none.
     title and help: what help --json says of it (labgate.help): title, a few words (its
     type's, never a URL or host); help, {"call": the REST call's description (absent: no REST call),
@@ -70,7 +73,8 @@ class Target:
     def __init__(self, base, auth, ctx, probe, unwrap=False, get_denied=(), read_posts=(), ws_read=None,
                  commands=None, methods=None, allowed=None, opt_in=False, owner=None, probe_fn=None, reads=False,
                  pin=None, needs=None, options=None, precheck=None, writes=None, title="", help=None, words=None,
-                 read_encoded=(), downloads=None, uploads=False, listen=None):
+                 read_encoded=(), downloads=None, uploads=False, listen=None, redirects=False):
+        self.redirects = redirects
         self.base, self.auth, self.ctx, self.probe, self.unwrap, self.pin = base, auth, ctx, probe, unwrap, pin
         self.needs = needs
         self.probe_fn, self.reads = probe_fn, reads

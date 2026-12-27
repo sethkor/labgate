@@ -736,7 +736,7 @@ EOF
   fi
 fi
 bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" ||
-  die "creating the container failed (above). If container $VMID was made, it may already let the keys above in: look at it, then remove it (pct stop $VMID; pct destroy $VMID) before you run this again"
+  die "creating the container failed (above). If the lines above say container $VMID was left, do what they say before you run this again"
 say "(create-lxc.sh's \"next:\" line above is for a manual install: this installer does those steps itself)"
 LEFT="container $VMID is made but not finished, and it already lets the keys above in: remove it (pct stop $VMID; pct destroy $VMID) before you run this again, or finish it by hand (README.md, Install)"
 

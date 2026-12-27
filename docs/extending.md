@@ -368,8 +368,9 @@ systemctl enable --now labgate-actions.timer
 
 The service is locked down: an action can use the network and write to labgate's own directory
 (`/var/lib/labgate`), but it can't reach the machine's hardware (a USB or serial device, say), change kernel settings
-or use Bluetooth. If yours needs one of those, loosen that one setting with `systemctl edit labgate-actions.service`,
-which an upgrade doesn't overwrite.
+or use Bluetooth. If yours needs hardware or Bluetooth, run `systemctl edit labgate-actions.service` and add only the
+line it needs under `[Service]`: `PrivateDevices=no` for hardware, `RestrictAddressFamilies=AF_BLUETOOTH` for
+Bluetooth (it adds to the list that's there). An upgrade doesn't overwrite this.
 
 Each run's results go to the journal: `journalctl -u labgate-actions`. The Docker try container
 ([README](../README.md#try-it-in-10-minutes-docker-try-only)) runs no timers, so actions don't run there.

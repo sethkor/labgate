@@ -46,6 +46,8 @@ elif args[:2] == ["ec2", "describe-regions"] and "--max-items" in args:
     sys.exit(252)
 elif args[:2] == ["s3api", "list-buckets"] and "--query" in args and "BIG" in args:
     sys.stdout.write("x" * (1024 * 1024 + 10))
+elif args[:2] == ["s3", "ls"] and "s3://big" in args:
+    sys.stdout.write("x" * (1024 * 1024 + 10))
 elif args[:2] == ["s3", "ls"]:
     print("2026-01-01 00:00:00 a-bucket")
 else:
@@ -284,6 +286,12 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(len(cut), 1, audit)
         self.assertIn("path=prod/s3api/list-buckets_--query_BIG", calls[cut[0]])
         self.assertTrue(refused and cut[0] < refused[0], audit)
+        self.assertIn("--query, --max-items or a prefix", err)
+        rc, _, err, _ = gw.run("aws", "prod", "s3", "ls", "s3://big")   # never told to use an option it refuses
+        self.assertEqual(rc, 3, err)
+        self.assertIn("a narrower prefix", err)
+        self.assertNotIn("--query", err)
+        self.assertNotIn("--max-items", err)
 
     # --- calls that are refused, nothing run ---------------------------------------------------------------------
 
@@ -428,6 +436,8 @@ class AwsPlugin(unittest.TestCase):
         (t,) = [t for t in json.loads(out)["targets"] if t["name"] == "aws"]
         self.assertEqual(sorted(v["name"] for v in t["verbs"]), ["accounts", "read", "whoami"])
         self.assertTrue(all(v["effect"] == "read" for v in t["verbs"]))
+        (verb,) = [v for v in t["verbs"] if v["name"] == "read"]
+        self.assertIn("s3 ls (text only: it takes no query, max_items or output json)", verb["description"])
 
     # --- the hardened option: plugins.aws.reads_file -----------------------------------------------------------
 

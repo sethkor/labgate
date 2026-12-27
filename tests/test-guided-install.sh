@@ -98,12 +98,13 @@ case $1 in
 esac
 case $1 in
   getent) exit 0 ;;
-  hostname) echo "192.0.2.50 "; exit 0 ;;
+  hostname) [[ ${STUB_FAIL:-} != hostname ]] || exit 1; echo "192.0.2.50 "; exit 0 ;;
   ssh-keygen) echo "256 SHA256:stubhostkey root@labgate (ED25519)"; exit 0 ;;
   rm) exit 0 ;;   # kept, to be checked
   sh) exec sh -c "${3//\/root\//$R/root/}" ;;
   */install.sh)   # install.sh, faked: the code, the config and the webhook into place
     [[ ${STUB_FAIL:-} != install ]] || { echo "install failed (stub)" >&2; exit 1; }
+    [[ ${STUB_FAIL:-} != TERM && ${STUB_FAIL:-} != HUP ]] || { kill -s "$STUB_FAIL" "$PPID"; exit 0; }   # create-lxc.sh
     shift; src=$R/root/labgate-src; d=$R/etc/labgate
     mkdir -p "$d/lib"; rm -rf "$d/lib/labgate"; cp -R "$src/lib/labgate" "$d/lib/"; install -m 0755 "$src/labgate-api" "$d/"
     [[ -e $d/labgate.yaml ]] || install -m 0644 "$src/packaging/config/labgate.yaml.example" "$d/labgate.yaml"
@@ -333,15 +334,28 @@ lxc() {  # lxc <what the stub fails at>: create-lxc.sh run for container 123, it
 }
 left="then remove it (pct stop 123; pct destroy 123)"
 lxc create
-expect "pct create fails: nothing said to be left" "[[ $rc != 0 ]] && ! grep -q 'container 123 is' '$T/out'" "$T/out"
+expect "pct create fails: maybe part-made, how to tell and to remove it, not removed" \
+  "[[ $rc != 0 ]] && grep -qF 'container 123 may be part-made (pct config 123 says' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
 lxc start
 expect "pct start fails: a container with no labgate in it, how to remove it, not removed" \
   "[[ $rc != 0 ]] && grep -qF 'container 123 is made but not finished, with no labgate in it yet' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
 lxc install
 expect "install.sh fails: the keys may already work, how to remove it, not removed" \
-  "[[ $rc != 0 ]] && grep -qF 'may already let the keys in $T/lxc-keys in' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
+  "[[ $rc != 0 ]] && grep -qF 'may already let in the keys you gave' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
+for sig in TERM HUP; do
+  lxc "$sig"
+  expect "SIG$sig while it installs: still says what's left" \
+    "[[ $rc != 0 ]] && grep -qF 'may already let in the keys you gave' '$T/out' && grep -qF '$left' '$T/out'" "$T/out"
+done
+lxc hostname
+expect "installed, its address unknown: finished all the same" \
+  "[[ $rc == 0 ]] && grep -qF 'is running labgate at <no address yet>' '$T/out' && ! grep -qF '$left' '$T/out'" "$T/out"
 lxc nothing
-expect "nothing fails: exit 0, nothing said to be left" "[[ $rc == 0 ]] && ! grep -q 'container 123 is' '$T/out'" "$T/out"
+expect "nothing fails: exit 0, nothing said to be left" "[[ $rc == 0 ]] && ! grep -qF '$left' '$T/out'" "$T/out"
+fresh; rc=0
+STUB_FAIL=install bash "$inst" "${base[@]}" "${good[@]}" --agent-address 192.0.2.10 > "$T/out" 2>&1 || rc=$?
+expect "the guided installer, its container unfinished: how to remove it said once" \
+  "[[ $rc != 0 ]] && grep -q 'creating the container failed' '$T/out' && [[ \$(grep -c 'pct destroy 123' '$T/out') == 1 ]]" "$T/out"
 
 # --- A dry run: what would be done, nothing made ---------------------------------------------------------------------
 fresh

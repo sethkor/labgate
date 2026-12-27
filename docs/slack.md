@@ -141,9 +141,10 @@ chmod 0640 /etc/labgate/slack-webhook
 The file must hold the URL and nothing else, on one line. A routine webhook goes in its own file the same way,
 `/etc/labgate/slack-webhook-routine`.
 
-Or let the installer do it. **If you installed labgate with `--shared-host`, add `--shared-host` to the command below:**
-without it, nobody but the gateway's user can log in to that machine over SSH any more, you included. If you used
-`--no-auto-updates`, add that too, or automatic updates get installed ([why](design.md#installshs-options)).
+Or let the installer do it. If you installed labgate with `--no-auto-updates`, add that to the command below, or automatic
+updates get installed. **If you used `--shared-host` and your release is 0.14.1 or older, add `--shared-host` too:** without
+it, nobody but the gateway's user can log in to that machine over SSH any more, you included. Later releases remember it
+([more](design.md#installshs-options)).
 
 Put each URL in a file of its own on the gateway. Download and unpack the release you have installed again if its files
 are gone (the guided installer and cloud-init delete them). Then, as root, in the unpacked release:

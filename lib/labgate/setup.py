@@ -594,7 +594,8 @@ def _logged_as(path):
     """Why no rule can be made of a logged path, or None: labgate.common.clean cut it (then "…"; older versions cut
     a path at 200 characters), policy.path_only replaced its query string ("?…") or a webhook id ("/webhook/…"), or it's
     longer than a rule's path may be."""
-    if path.endswith("…") and not path.endswith(("?…", "/webhook/…")) and not ("?" in path and path.endswith("_…")):
+    whole = path.endswith(("?…", "/webhook/…")) or ("?" in path and path.endswith("_…"))
+    if path.endswith("…") and (not whole or len(path) == 201):   # 200 and the …: an older version's cut
         return "a logged field was cut, so it isn't the one sent"
     if len(path.partition("?")[0]) > writes.PATH_MAX:
         return f"it's over {writes.PATH_MAX} characters, too long for a rule"

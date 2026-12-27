@@ -465,6 +465,8 @@ def line(i, role, target, method, path, status, reason=""):
     return (f"event=call id=gw-0000-{i} from=192.0.2.1 role={role} target={target} method={method} path={path}"
             + (f" reason={reason}" if reason else "") + f" status={status}")
 B = "/proxy/network/api/s/default/cmd/backup"
+OLD_CUT = "/nodes/pve-1/qemu/115/snapshot/"
+OLD_CUT += "w" * (200 - len(OLD_CUT + "?purge_…&destroy_")) + "?purge_…&destroy_" + "…"   # cut at 200, after a _
 J = [
     "-- Boot 1234 --",   # journalctl's own lines aren't audit lines
     line(1, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/105/snapshot/old", "start", "unnotified"),
@@ -482,6 +484,7 @@ J = [
     line(13, "scoped", "pve", "DELETE", "/nodes/pve-1/qemu/106/snapshot/x", "200"),   # another role: full form
     line(14, "root", "pve", "DELETE", "/nodes/pve-1/qemu/108", "200"),               # not a role here (forged)
     line(15, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/101/snapshot/" + "x" * 170 + "…", "200"),   # cut
+    line(33, "agent", "pve", "DELETE", OLD_CUT, "200"),   # an older version's cut, in a query name
     line(28, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/113/snapshot/" + "y" * 250, "200"),   # long, and whole
     line(29, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/114/snapshot/" + "z" * 400, "200"),   # too long for a rule
     line(16, "agent", "pve", "DELETE", "/nodes/pve-1/qemu/109?…", "200"),             # its query string redacted
@@ -516,6 +519,8 @@ check("suggest pve: the DELETEs seen, one rule each, sorted; another role's with
     '- "DELETE /nodes/pve-1/qemu/113/snapshot/' + "y" * 250 + '"'], (rc, out, err))
 check("suggest pve: a path longer than a rule's may be is said, no rule", "too long for a rule" in out
       and "z" * 400 not in out, out)
+check("suggest pve: a path an older version cut inside its query string is no rule", len(OLD_CUT) == 201
+      and any("/qemu/115/" in l and "a logged field was cut" in l for l in out.splitlines()), out)
 check("suggest pve: query: names in a rule still to finish, and said to take any value",
       '#   - {method: PUT, path: "/nodes/pve-1/qemu/111/config", query: ["digest"], body: [<key>, …]}' in out
       and "# The exception is a rule with query:" in out, out)

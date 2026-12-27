@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # labgate's targets end to end: hl run from an
 # install of its own (tests/stubhttp.py's Gateway) against local HTTPS stubs (its Stub), one run per type here for
-# Home Assistant (REST and ws), Proxmox VE (a dead first node, then the next) and Proxmox Backup, and the names
+# Home Assistant (REST and ws), Proxmox VE (a dead first node, then the next; a slow one, never sent a write twice) and
+# Proxmox Backup, odd paths (never reads) and the names
 # labgate.yaml gives: two targets of one type under different names, each with its own key slot, its own URL and
 # its own audit lines; a target under its public name with no type: line; a target named after one of hl's words
 # refused; device URLs from labgate.yaml only, https, for all seven types (secrets.env's <NAME>_URL ignored, check
@@ -14,7 +15,7 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 timeout 300 python3 -I - "$PWD/tests" "$T" <<'PY'
-import json, os, signal, subprocess, sys, threading
+import json, os, signal, socket, subprocess, sys, threading, time
 sys.dont_write_bytecode = True
 TESTS, T = sys.argv[1:3]
 sys.path.insert(0, TESTS)
@@ -150,6 +151,81 @@ with stubhttp.Stub() as p:
     check("pve: PVEAPIToken=<PVE_TOKEN_ID>=<PVE_TOKEN_SECRET>", auths(p) == ["PVEAPIToken=claude@pve!t=s-pve"],
           p.requests)
     check("pve: the audit line names pve", len(audit_lines(log, "pve")) == 1, log)
+
+# --- proxmox-ve: a node that takes the call and doesn't answer in time: a read goes to the next one, a write never ----
+with stubhttp.Stub() as slow, stubhttp.Stub() as second:
+    def late():
+        time.sleep(4)
+        return b'{"data": "late"}'
+    for m in ("GET", "POST", "PUT", "DELETE"):
+        slow.answer(m, r"/api2/json/x", body=late)
+        second.answer(m, r"/api2/json/x", body={"data": "second"})
+    gw = gateway(f"targets:\n  pve:\n    type: proxmox-ve\n    writes: open\n    url: ['{slow.url}', '{second.url}']\n",
+                 {"PVE_TOKEN_ID": "agent@pve!t", "PVE_TOKEN_SECRET": "s-pve"})
+    src = os.path.join(gw.dir, "lib", "labgate", "http.py")
+    with open(src) as f:
+        text = f.read()
+    check("(the waits to shorten are there)", "\nNODE_TIMEOUT = 8 " in text and "\nTIMEOUT = 30 " in text)
+    def waits(node, usual):   # this gateway's own copy
+        with open(src, "w") as f:
+            f.write(text.replace("\nNODE_TIMEOUT = 8 ", f"\nNODE_TIMEOUT = {node} ")
+                    .replace("\nTIMEOUT = 30 ", f"\nTIMEOUT = {usual} "))
+    env = bundle(slow, second)
+    waits(1, 2)
+    rc, out, err, log = gw.run("pve", "GET", "/x", env=env, stub=slow)
+    check("pve: a GET a node is slow to answer goes to the next one", rc == 0 and answer(out) == "second"
+          and "trying next" in err and (len(slow.requests), len(second.requests)) == (1, 1), (rc, out, err))
+    for m in ("POST", "PUT", "DELETE"):
+        slow.requests.clear(); second.requests.clear()
+        rc, out, err, log = gw.run("pve", m, "/x", env=env, stub=slow)
+        check(f"pve: a {m} it's slow to answer is sent once, to no other node, and the error says it may have been made",
+              rc == 1 and (len(slow.requests), len(second.requests)) == (1, 0) and "may have been made" in err
+              and "trying next" not in err and "Traceback" not in err and "status=error:WriteUnsure" in log,
+              (rc, out, err, log, len(slow.requests), len(second.requests)))
+    waits(1, 10)
+    slow.requests.clear(); second.requests.clear()
+    rc, out, err, log = gw.run("pve", "POST", "/x", env=env, stub=slow)
+    check("pve: a write gets the usual wait for its answer, not the short one", rc == 0 and answer(out) == "late"
+          and (len(slow.requests), len(second.requests)) == (1, 0), (rc, out, err))
+    # A node that takes the TCP connection and never finishes the TLS handshake: nothing was sent, so the next one may
+    mute = socket.create_server(("127.0.0.1", 0))
+    gw = gateway("targets:\n  pve:\n    type: proxmox-ve\n    writes: open\n    url: ["
+                 f"'https://127.0.0.1:{mute.getsockname()[1]}', 'https://127.0.0.1:1', '{second.url}']\n",
+                 {"PVE_TOKEN_ID": "agent@pve!t", "PVE_TOKEN_SECRET": "s-pve"})
+    src = os.path.join(gw.dir, "lib", "labgate", "http.py")
+    waits(1, 10)
+    second.requests.clear()
+    rc, out, err, log = gw.run("pve", "POST", "/x", env=env, stub=second)
+    mute.close()
+    check("pve: a write goes to the next node when no connection could be opened", rc == 0 and answer(out) == "second"
+          and err.count("trying next") == 2 and len(second.requests) == 1, (rc, out, err))
+
+# --- odd paths are never reads, on any target; the call, classify and help --json's rules agree ----------------------
+with stubhttp.Stub() as o:
+    o.answer("GET", r".*", body={"data": []})
+    o.answer("HEAD", r".*")
+    sys.path.insert(0, os.path.join(os.path.dirname(TESTS), "mcp"))
+    import labgate_mcp
+    gw = gateway(f"targets:\n  udm: {{type: unifi-network, url: '{o.url}'}}\n  pve: {{type: proxmox-ve, url: '{o.url}'}}\n"
+                 f"  hass: {{type: home-assistant, url: '{o.url}'}}\n", {"UDM_API_KEY": "k", "HASS_TOKEN": "t", "PVE_TOKEN_ID": "agent@pve!t",
+                                                          "PVE_TOKEN_SECRET": "s"})
+    env = bundle(o)
+    doc = labgate_mcp.parse_help(json.loads(gw.run("help", "--json", env=env, stub=o)[1]))
+    access = {t.name: t.access for t in doc.targets}
+    cases = [(t, m, p, False) for t in ("udm", "pve", "hass") for m in ("GET", "HEAD", "get")
+             for p in ("/a;x/b", "/a/b;", "/a\\b", "/a#b")]
+    cases += [("hass", "GET", p, False) for p in ("/stream", "/stream?restrict=a", "/camera_proxy_stream/camera.a")]
+    cases += [("hass", "GET", "/camera_proxy/camera.a", True), ("hass", "GET", "/states/sensor.stream", True),
+              ("udm", "GET", "/stream", True), ("pve", "GET", "/a/b?x=1;2", True)]
+    for t, m, p, read in cases:
+        o.requests.clear()
+        rc, out, err, log = gw.run(t, m, p, env=env, stub=o)
+        v = answer(gw.run("classify", t, m, p, env=env, stub=o)[1])
+        check(f"{t} {m} {p}: " + ("a read" if read else "not a read: refused on a read-only target, nothing sent"),
+              (rc == 0 and len(o.requests) == 1) if read else (rc == 3 and not o.requests and "reason=not-allowed" in log),
+              (rc, err, o.requests))
+        check("... classify and help --json's rules say so too", (v["effect"], v["allowed"]) == (
+              ("read", True) if read else ("write", False)) and labgate_mcp.is_read_call(access[t], m, p) == read, v)
 
 # --- proxmox-backup: PBSAPIToken=<id>:<secret>, data unwrapped ------------------------------------------------------
 with stubhttp.Stub() as b:

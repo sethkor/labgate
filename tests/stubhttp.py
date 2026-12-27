@@ -8,8 +8,9 @@ to the CA, which ssl.create_default_context() reads (-I ignores only PYTHON* var
   hex), what a unifi-access target's cert_sha256 pins.
 - requests: one dict per request, in order: method, path (with its query), headers (lower-case names), body (bytes).
 - answer(method, path_regex, status=200, body=None, headers=None): a route, the regex fullmatched on the path without
-  its query; a body that isn't bytes is sent as JSON. Later routes win. HEAD answers the headers only. A request no
-  route matches answers 404 {"error": "stub: no route"}.
+  its query; a body that isn't bytes is sent as JSON. A function is called for each request, before any of the answer
+  goes (so it can keep the caller waiting), and gives the body; a generator's pieces are sent one by one, as they come.
+  Later routes win. HEAD answers the headers only. A request no route matches answers 404 {"error": "stub: no route"}.
 - ws(reply): GET /api/websocket upgrades and speaks Home Assistant's protocol once: auth_required, the client's auth
   frame (its access_token kept in ws_auth), auth_ok, one client frame (its JSON kept in ws_messages), then
   reply(msg) sent as one text frame. reply should answer {"id": msg["id"], "type": "result", "success": True,
@@ -49,6 +50,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HL = os.path.join(REPO, "labgate-api")
@@ -150,7 +152,9 @@ class Stub:
                     self._upgraded()
                     return self._frames(stub.feeds[path])
                 status, out, headers = stub._route(self.command, path)
-                data = out if isinstance(out, bytes) else b"" if out is None else json.dumps(out).encode()
+                out = out() if callable(out) else out
+                pieces = out if isinstance(out, types.GeneratorType) else ()
+                data = b"" if pieces or out is None else out if isinstance(out, bytes) else json.dumps(out).encode()
                 self.send_response(status)
                 if not isinstance(out, bytes) and out is not None:
                     self.send_header("Content-Type", "application/json")
@@ -164,6 +168,9 @@ class Stub:
                 self.end_headers()
                 if self.command != "HEAD":
                     self.wfile.write(data)
+                    with contextlib.suppress(OSError):   # the client may leave before the last one
+                        for piece in pieces:
+                            self.wfile.write(piece); self.wfile.flush()
 
             def _upgraded(self):
                 self.send_response(101)

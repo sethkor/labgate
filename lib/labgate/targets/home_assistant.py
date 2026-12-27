@@ -257,6 +257,8 @@ def make(t):
         auth=lambda env: {"Authorization": f"Bearer {env.get(key, '')}"},
         ctx=lambda env: http.VERIFIED,   # no override for Home Assistant
         probe=("GET", "/"),
+        # answers that never end; events come by listen, with its own rules and limits
+        get_denied=("stream", "camera_proxy_stream"),
         read_posts=(r"/template",) + tuple("/services/" + s for s in READ_SERVICES),
         ws_read=hass_ws_read,
         methods={"ws": lambda env, arg: hass_ws_call(env, arg, t)},

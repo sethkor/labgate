@@ -181,7 +181,7 @@ with stubhttp.Stub() as stub:
                 c, _ = srv.accept()
             except OSError:
                 return
-            try:   # the probe connects and sends nothing: its handshake fails
+            try:
                 with ctx.wrap_socket(c, server_side=True) as s:
                     s.recv(1000)
             except OSError:

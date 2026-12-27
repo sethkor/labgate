@@ -509,8 +509,8 @@ with a worked example, in [extending.md](extending.md).
   with `--binary` goes through as it is, [where `downloads:` allows it](#downloads-which-files-may-be-returned).
 - **Certificates:** once a day the gateway's timer verifies every endpoint it can reach. It posts while any has fewer
   than 14 days left or doesn't verify, and posts once more when they're all OK again. The hour and the days are
-  [settings](#configuration). An endpoint it can't reach is skipped that day, without a post. Getting devices certificates that verify: [names and
-  certificates](names-and-certificates.md).
+  [settings](#configuration). An endpoint it can't reach is skipped that day, without a post. Getting devices
+  certificates that verify: [names and certificates](names-and-certificates.md).
 - **Timed actions:** a plugin can add fixed jobs that the gateway runs on a timer you install (`labgate-api
   --actions`), for jobs that need the gateway's keys. The core ships none: [timed
   actions](extending.md#timed-actions-jobs-the-gateway-runs-by-itself).

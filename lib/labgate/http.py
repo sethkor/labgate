@@ -98,12 +98,14 @@ def pinned_tls(pin, name=None, port=None):
 
 
 class Redirected(Exception):
-    """A device answered with a redirect that isn't followed; the text says where to, without its query string."""
+    """A device answered with a redirect that isn't followed; the text says where to, without its query string. One text
+    for a device's url:, the gh plugin's api_url: and any plugin's own setting: which one it was isn't known here."""
 
     def __init__(self, code, to):
         to = common.clean((to or "nowhere").split("?", 1)[0].split("#", 1)[0], 200)
         super().__init__(f"HTTP {code}: the device answered with a redirect to {to}, which isn't followed. The call "
-                         "was sent. Is url: in labgate.yaml the address the device itself answers at?")
+                         "was sent. Is its address in labgate.yaml (url:, or api_url: for the gh plugin) the one it "
+                         "answers at itself? On GitHub, a renamed or moved repository redirects too: use its new name")
 
 
 class Redirects(urllib.request.HTTPRedirectHandler):

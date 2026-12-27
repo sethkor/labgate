@@ -83,6 +83,10 @@ class Skill(unittest.TestCase):
             self.assertIn(name, self.text)
             self.assertIn(f"class {name}(", errors)
 
+    def test_the_adapters_fixture_has_the_same_exit_codes(self):
+        with open(os.path.join(ROOT, "mcp", "tests", "fixtures", "help.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["invocation"]["exit"], self.raw["invocation"]["exit"])
+
     def test_the_output_limit(self):
         most = next(p.default for p in self.doc.options if p.name == "max")
         self.assertIn(f"output over {most:,} characters is cut", self.text)

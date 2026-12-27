@@ -137,6 +137,8 @@ class GhPlugin(unittest.TestCase):
                 rc, out, err, audit = gw.run("gh", "GET", f"{R}/{name}", env=env, stub=self.stub)
                 self.assertEqual((rc, out, len(self.stub.requests)), (1, "", 1), (name, err))
                 self.assertIn("Redirected", err)
+                self.assertIn("api_url: for the gh plugin", err)
+                self.assertIn("a renamed or moved repository", err)
                 self.assertNotIn("s3cret", err + audit)
 
     def test_writes_that_go_are_announced(self):

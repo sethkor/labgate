@@ -767,7 +767,7 @@ def call(verb, logged, profile, argv, text=False, retry_items=False, detail=""):
         return 200, http.PlainText(clean_text(out))
 
 
-OPTION_LOG_MAX = 60   # characters of each option word in the journal line (the line's path field stops at 200)
+OPTION_LOG_MAX = 60   # characters of each option word in the journal line (the line's path field stops at 2000)
 
 
 def logged_options(own, ctl):

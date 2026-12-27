@@ -155,7 +155,7 @@ with stubhttp.Stub() as p:
 # --- proxmox-ve: a node that takes the call and doesn't answer in time: a read goes to the next one, a write never ----
 with stubhttp.Stub() as slow, stubhttp.Stub() as second:
     def late():
-        time.sleep(4)
+        time.sleep(6)
         return b'{"data": "late"}'
     for m in ("GET", "POST", "PUT", "DELETE"):
         slow.answer(m, r"/api2/json/x", body=late)
@@ -171,7 +171,7 @@ with stubhttp.Stub() as slow, stubhttp.Stub() as second:
             f.write(text.replace("\nNODE_TIMEOUT = 8 ", f"\nNODE_TIMEOUT = {node} ")
                     .replace("\nTIMEOUT = 30 ", f"\nTIMEOUT = {usual} "))
     env = bundle(slow, second)
-    waits(1, 2)
+    waits(2, 3)
     rc, out, err, log = gw.run("pve", "GET", "/x", env=env, stub=slow)
     check("pve: a GET a node is slow to answer goes to the next one", rc == 0 and answer(out) == "second"
           and "trying next" in err and (len(slow.requests), len(second.requests)) == (1, 1), (rc, out, err))
@@ -182,18 +182,28 @@ with stubhttp.Stub() as slow, stubhttp.Stub() as second:
               rc == 1 and (len(slow.requests), len(second.requests)) == (1, 0) and "may have been made" in err
               and "trying next" not in err and "Traceback" not in err and "status=error:WriteUnsure" in log,
               (rc, out, err, log, len(slow.requests), len(second.requests)))
-    waits(1, 10)
+    waits(2, 20)
     slow.requests.clear(); second.requests.clear()
     rc, out, err, log = gw.run("pve", "POST", "/x", env=env, stub=slow)
     check("pve: a write gets the usual wait for its answer, not the short one", rc == 0 and answer(out) == "late"
           and (len(slow.requests), len(second.requests)) == (1, 0), (rc, out, err))
+    # The status came and the rest of the answer didn't: still not known what the device did
+    def stalls():
+        yield b"{"
+        time.sleep(6)
+    slow.answer("POST", r"/api2/json/x", status=500, body=stalls, headers={"Content-Length": "50"})
+    waits(2, 3)
+    second.requests.clear()
+    rc, out, err, log = gw.run("pve", "POST", "/x", env=env, stub=slow)
+    check("pve: a write whose error answer breaks off: the same error, no other node", rc == 1 and not second.requests
+          and "may have been made" in err and "status=error:WriteUnsure" in log, (rc, out, err, log))
     # A node that takes the TCP connection and never finishes the TLS handshake: nothing was sent, so the next one may
     mute = socket.create_server(("127.0.0.1", 0))
     gw = gateway("targets:\n  pve:\n    type: proxmox-ve\n    writes: open\n    url: ["
                  f"'https://127.0.0.1:{mute.getsockname()[1]}', 'https://127.0.0.1:1', '{second.url}']\n",
                  {"PVE_TOKEN_ID": "agent@pve!t", "PVE_TOKEN_SECRET": "s-pve"})
     src = os.path.join(gw.dir, "lib", "labgate", "http.py")
-    waits(1, 10)
+    waits(2, 20)
     second.requests.clear()
     rc, out, err, log = gw.run("pve", "POST", "/x", env=env, stub=second)
     mute.close()
@@ -214,7 +224,8 @@ with stubhttp.Stub() as o:
     access = {t.name: t.access for t in doc.targets}
     cases = [(t, m, p, False) for t in ("udm", "pve", "hass") for m in ("GET", "HEAD", "get")
              for p in ("/a;x/b", "/a/b;", "/a\\b", "/a#b")]
-    cases += [("hass", "GET", p, False) for p in ("/stream", "/stream?restrict=a", "/camera_proxy_stream/camera.a")]
+    cases += [("hass", "GET", p, False) for p in ("/stream", "/stream?restrict=a", "/camera_proxy_stream/camera.a",
+                                                 "/hassio/core/logs/follow")]
     cases += [("hass", "GET", "/camera_proxy/camera.a", True), ("hass", "GET", "/states/sensor.stream", True),
               ("udm", "GET", "/stream", True), ("pve", "GET", "/a/b?x=1;2", True)]
     for t, m, p, read in cases:

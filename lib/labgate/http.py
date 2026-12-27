@@ -127,9 +127,9 @@ def warn_insecure(ctx, host):
 
 
 class Connection(http.client.HTTPSConnection):
-    """An HTTPS connection for hl_req (a urllib Request): opening it, the TLS handshake included, takes at most the
-    request's connect_timeout if it has one; and once it's open, before a byte of the request goes, the request's
-    reached is True."""
+    """An HTTPS connection for hl_req (a urllib Request): while it's opened, the TLS handshake included, each wait is
+    at most the request's connect_timeout if it has one; and once it's open, before a byte of the request goes, the
+    request's reached is True."""
     hl_req = None
 
     def connect(self):
@@ -237,7 +237,7 @@ TIMEOUT = 30       # s, each wait on the device, unless the call has its own
 def _send(base, headers, ctx, method, path, body, read, timeout=None):
     """One request to base (a URL, or a list of URLs to try in order when one can't be reached: PVE nodes):
     (status, read(response), True), or (status, the error answer's text, False) for one urllib calls an error.
-    body: None, a JSON value, or an uploads.Stream, which can be sent only once: no other node is tried once it has begun.
+    body: None, a JSON value, or an uploads.Stream (its caller words an error that came once it had begun).
     timeout: for each wait on the device, in place of TIMEOUT (a GET or HEAD: NODE_TIMEOUT when another node can
     answer). Only a GET or HEAD is ever sent to a second node: any other call goes to the next one only if the
     connection couldn't be opened, so nothing was sent; after that no answer is WriteUnsure."""
@@ -260,14 +260,20 @@ def _send(base, headers, ctx, method, path, body, read, timeout=None):
             with open_url(req, ctx, timeout or (TIMEOUT if last or write else NODE_TIMEOUT)) as r:
                 return r.status, read(r), True
         except urllib.error.HTTPError as e:
-            return e.code, read_capped(e).decode(errors="replace"), False
+            try:
+                return e.code, read_capped(e).decode(errors="replace"), False
+            except (OSError, http.client.HTTPException) as lost:   # the status came, the rest of the answer didn't
+                if write and stream is None:
+                    raise WriteUnsure(lost) from None
+                raise
         except (OSError, http.client.HTTPException) as e:   # URLError is an OSError
-            if write and stream is None and req.reached:
+            sent = write and req.reached
+            if sent and stream is None:
                 raise WriteUnsure(e) from None
             if not isinstance(e, OSError):
                 raise
             bad = not_verified(b, ctx, e)
-            if last or (stream is not None and stream.begun):
+            if last or sent:
                 if bad:
                     raise CertNotVerified(bad) from None
                 raise
@@ -318,7 +324,8 @@ def upload(base, headers, unwrap, ctx, method, path, stream):
 
 
 DOWNLOAD_TIMEOUT = 120   # s, each wait on the device, not the whole file: Proxmox VE can take a while to open a backup
-DOWNLOAD_TOTAL = 3600    # s, the whole call, so an answer that never ends can't hold it open
+DOWNLOAD_TOTAL = 3600    # s, the whole file, so one that never ends can't hold the call open (a client that stops
+                         # reading isn't counted: that's its own connection)
 DOWNLOAD_CHUNK = 64 * 1024
 
 

@@ -31,8 +31,8 @@ import re
 import unicodedata
 import urllib.parse
 
-from labgate import config, gateway, http, policy, targets, writes
 from labgate import help as helpdoc   # not the builtin help
+from labgate import config, gateway, http, policy, targets, writes
 from labgate.targets import Target
 
 PLUGIN_API = 1

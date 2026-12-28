@@ -304,10 +304,11 @@ To offer only the reads of one of them, put `=read-only` after it: `labgate,labg
 ## Read-only
 
 `--read-only` leaves out every tool that isn't a read: the `_write` tools, a backup, and any call the gateway doesn't
-publish read rules for. It's for trying labgate out, or for a session that should only look, whatever your key's role
-may do. In the plugin it's the "Read-only" setting, off by default (`--config read_only=true` when you install it, or
-`/plugin configure labgate@labgate` later), and the Claude Desktop extension has the same one. `--read-only false` is
-the same as leaving it out.
+publish read rules for. The [live video](#live-video) tool stays, but plays only streams that are set up already. It's
+for trying labgate out, or for a session that should only look, whatever your key's role may do. In the plugin it's the
+"Read-only" setting, off by default (`--config read_only=true` when you install it, or `/plugin configure
+labgate@labgate` later), and the Claude Desktop extension has the same one. `--read-only false` is the same as leaving
+it out.
 
 That covers every gateway. **For one of [several](#several-gateways)**, put `=read-only` after its host instead, with no
 spaces (since v0.6.0): `--host labgate --host labgate2=read-only`, or `gateway_host=labgate,labgate2=read-only` in the

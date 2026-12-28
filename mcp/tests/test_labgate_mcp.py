@@ -270,8 +270,10 @@ class ToolGeneration(FakeSSH):
         self.assertIn("read-only: no write tools", s.refresh(s.gws[0]))
         tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
         full, _ = self.server()
+        # The live video tool is there both ways: read-only, it plays only a stream that is set up already
         self.assertEqual(sorted(tools), sorted([n for n, t in full.gws[0].tools.items() if t.read_only]
-                                               + ["gw_refresh_tools"]))
+                                               + ["gw_unvr_watch", "gw_refresh_tools"]))
+        self.assertIsNone(s.gws[0].tools["gw_unvr_watch"].via[1])
         self.assertNotIn("gw_udm_backup", tools)
         self.assertIn("gw_udm_backups", tools)
         for t in tools.values():

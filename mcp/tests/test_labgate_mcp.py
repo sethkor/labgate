@@ -2688,18 +2688,19 @@ class Watch(FakeSSH):
 
 class FindPlayer(unittest.TestCase):
     def test_looks_beyond_path_and_says_when_there_is_none(self):
-        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"PATH": "", "DISPLAY": ":0"}):
-            with unittest.mock.patch.object(m, "PLAYER_DIRS", (d,)):
-                with self.assertRaisesRegex(m.WatchError, "needs ffplay"):
-                    m.find_player()
-                path = Path(d) / "ffplay"
-                path.write_text("#!/bin/sh\n")
-                path.chmod(0o755)
-                self.assertEqual(m.find_player(), str(path))
-                with unittest.mock.patch.object(m.sys, "platform", "linux"), \
-                        unittest.mock.patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}), \
-                        self.assertRaisesRegex(m.WatchError, "no screen"):
-                    m.find_player()
+        with (tempfile.TemporaryDirectory() as d,
+              unittest.mock.patch.dict(os.environ, {"PATH": "", "DISPLAY": ":0"}),
+              unittest.mock.patch.object(m, "PLAYER_DIRS", (d,))):
+            with self.assertRaisesRegex(m.WatchError, "needs ffplay"):
+                m.find_player()
+            path = Path(d) / "ffplay"
+            path.write_text("#!/bin/sh\n")
+            path.chmod(0o755)
+            self.assertEqual(m.find_player(), str(path))
+            with (unittest.mock.patch.object(m.sys, "platform", "linux"),
+                  unittest.mock.patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}),
+                  self.assertRaisesRegex(m.WatchError, "no screen")):
+                m.find_player()
 
 
 if __name__ == "__main__":

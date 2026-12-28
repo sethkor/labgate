@@ -11,8 +11,10 @@
 # the version and the tarball's sha256 built in (tools/pin-installer.sh), the Claude Desktop extension
 # labgate-vX.Y.Z.mcpb (tools/build-mcpb.py), SHA256SUMS of all three and a build provenance attestation of all three, in
 # GitHub's attestation store and attached as its Sigstore bundle,
-# labgate-vX.Y.Z.tar.gz.sigstore.json (OpenSSF Scorecard's Signed-Releases looks at release files). Only the
-# publish job can write, and it runs nothing from the repo.
+# labgate-vX.Y.Z.tar.gz.sigstore.json (OpenSSF Scorecard's Signed-Releases looks at release files). The Docker image is
+# built from that tarball, on a runner of each kind of processor, and published as ghcr.io/sethkor/labgate:X.Y.Z with a
+# provenance attestation of its own. Only the publish job can write, and it runs nothing from the repo: the images it
+# only pushes.
 name: Release
 
 on:
@@ -133,12 +135,47 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  publish:
+  image:
+    # From the release's tarball, so the image holds what the tarball does. CI's docker job has tested the same build of
+    # this commit, on the same two kinds of runner
     needs: [version, build]
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Build the image from the release's tarball
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          tar -xzf "dist/labgate-$TAG.tar.gz"
+          docker build --pull -f "labgate-$TAG/packaging/docker/Dockerfile" -t "labgate:$ARCH" \
+            --label "org.opencontainers.image.version=${TAG#v}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" "labgate-$TAG"
+          built=$(docker image inspect -f '{{.Architecture}}' "labgate:$ARCH")
+          [[ $built == "$ARCH" ]] || { echo "::error::this runner built for $built, not $ARCH"; exit 1; }
+          docker save -o "image-$ARCH.tar" "labgate:$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: image-${{ matrix.arch }}.tar
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build, image]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
+      packages: write       # the Docker image, on ghcr.io
       id-token: write       # the attestation's signing certificate (Sigstore, through GitHub's OIDC token)
       attestations: write
     steps:
@@ -167,8 +204,44 @@ jobs:
             dist/labgate-${{ needs.version.outputs.tag }}.tar.gz
             dist/labgate-install.sh
             dist/labgate-${{ needs.version.outputs.tag }}.mcpb
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+      # A tag for each processor, then X.Y.Z over both, whose digest is the one to pin. CI's docker job runs the same
+      # commands against a registry of its own
+      - name: Publish the Docker image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -o pipefail
+          name=ghcr.io/${REPO,,} v=${TAG#v}
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          for a in amd64 arm64; do
+            docker load -i "images/image-$a.tar"
+            docker tag "labgate:$a" "$name:$v-$a"
+            docker push -q "$name:$v-$a"
+          done
+          docker buildx imagetools create -t "$name:$v" "$name:$v-amd64" "$name:$v-arm64"
+          digest=$(docker buildx imagetools inspect "$name:$v" --format '{{.Manifest.Digest}}')
+          docker logout ghcr.io
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $name:$v"; exit 1; }
+          { echo "name=$name"; echo "digest=$digest"; } >> "$GITHUB_OUTPUT"
+      - name: Attest the build provenance of the Docker image
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.image.outputs.digest }}
       - name: Create the release
         env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.image.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
@@ -199,6 +272,8 @@ jobs:
             printf '    echo "%s  labgate-install.sh" | sha256sum -c - && bash labgate-install.sh\n\n' "$isha"
             printf 'For Claude Desktop, %s is the MCP server as an extension (mcp/README.md, "Claude Desktop").\n' "$mcpb"
             printf 'Its sha256:\n\n    %s\n\n' "$msha"
+            printf 'The Docker image, only for a host your AI agent cannot log in to (docs/docker.md). In compose.yaml:\n\n'
+            printf '    image: %s:%s@%s\n\n' "$IMAGE" "${TAG#v}" "$DIGEST"
             printf "The tag is signed with the maintainer's SSH key. Check it (git verify-tag) against a copy\n"
             printf 'of the key you keep yourself, not one fetched from this repository at the same time.\n'
             if [[ -n $BUNDLE ]]; then
@@ -207,6 +282,10 @@ jobs:
               printf '      --signer-workflow %s/.github/workflows/release.yml \\\n' "$GH_REPO"
               printf '      --source-ref refs/heads/main\n'
               printf '\nThe same bundle covers labgate-install.sh and %s (the same command with the name).\n' "$mcpb"
+              printf 'The Docker image has its own:\n\n'
+              printf '    gh attestation verify oci://%s@%s -R %s \\\n' "$IMAGE" "$DIGEST" "$GH_REPO"
+              printf '      --signer-workflow %s/.github/workflows/release.yml \\\n' "$GH_REPO"
+              printf '      --source-ref refs/heads/main\n'
             fi
           } > notes.md
           gh release create "$TAG" --verify-tag --title "labgate $TAG" --notes-file notes.md "${files[@]}"

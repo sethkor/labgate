@@ -294,7 +294,8 @@ settings stay. You only need the rest of this page if:
 - `install.sh` said it commented something out, and you want that line to work;
 - `install.sh` stopped and named a line to change by hand;
 - you give `install.sh` a file with `--config`: it's installed as it is, and you get a warning about such lines; or
-- you update your gateway some other way, such as with a new Docker image.
+- you update your gateway some other way than with `install.sh`. (A new [Docker](docker.md) image runs it at its start,
+  so there you read `docker logs labgate` instead.)
 
 ### What install.sh may comment out
 

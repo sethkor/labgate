@@ -1,36 +1,36 @@
-# ##############################################################################################################
-# TRY-ONLY. Do not run labgate this way for real.
+# The labgate gateway in a container, for a Docker host that your AI agent can't log in to, such as a NAS: docs/docker.md.
 #
-# The point of labgate is that the machine running your AI agent holds no device credentials. A container usually
-# runs on that same machine, and anyone in the `docker` group (or with the Docker socket) can read every key inside
-# it: `docker exec`, `docker cp`, or the image's volumes. That's the agent's machine holding the keys again.
-# Use it to see how labgate behaves for ten minutes, then install it properly: packaging/proxmox/create-lxc.sh,
-# packaging/cloud-init/user-data.yaml or install.sh on a dedicated Debian or Ubuntu machine (README.md,
-# "Install").
-# ##############################################################################################################
+# NEVER BESIDE THE AGENT. Anyone who can run `docker` on a host can read every key in its containers. On the machine the
+# agent runs on, that hands it the device keys, which is the one thing labgate exists to prevent. There, only try it
+# out, with test credentials (LABGATE_TRY=1; README.md, "Try it in 10 minutes").
 #
-#   docker build -f packaging/docker/Dockerfile -t labgate-try .
-#   docker run --rm -p 127.0.0.1:2222:22 -v "$PWD/try-keys:/run/labgate/authorized_keys:ro" \
-#     -v "$PWD/try.yaml:/run/labgate/labgate.yaml:ro" labgate-try
+# Each release publishes this image (.github/workflows/release.yml) as ghcr.io/sethkor/labgate:X.Y.Z, for amd64 and
+# arm64. To build it yourself, from an unpacked release or a clone:
 #
-# To mount the two files somewhere else in the container, name the places with -e LABGATE_KEYS=<path> and
-# -e LABGATE_CONFIG=<path>.
+#   docker build --pull -f packaging/docker/Dockerfile -t labgate .
 #
-# Host keys are made when the container starts, never baked into the image. The keys file is checked by
-# install.sh --keys-only at every start (from= is optional here: the container sees the bridge's address); a
-# mounted labgate.yaml is copied into place as root's (otherwise the example's, notify: none and read-only).
+# The container has no systemd: labgate-container (its main process) runs sshd and the scheduled jobs, and prints
+# labgate's audit lines to the container's log. packaging/docker/entrypoint.sh says what happens at each start.
 FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
-LABEL org.opencontainers.image.title="labgate (try-only)" \
-      org.opencontainers.image.description="TRY-ONLY: the labgate API gateway in a container. Not for real use: see README.md" \
+LABEL org.opencontainers.image.title="labgate" \
+      org.opencontainers.image.description="API gateway that keeps your devices' keys away from your AI agent. Only for a Docker host the agent can't log in to: see docs/docker.md" \
       org.opencontainers.image.source="https://github.com/sethkor/labgate" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 COPY . /usr/src/labgate
-# --no-auto-updates: a container is rebuilt, not patched in place
-RUN /usr/src/labgate/install.sh --no-auto-updates \
+# The gateway's user has the same number in every image: it owns the device keys on the volume.
+# --no-auto-updates: a container is replaced, not patched in place. So Debian's fixes since the base image come in here
+RUN apt-get update -q \
+ && DEBIAN_FRONTEND=noninteractive apt-get -y -q upgrade \
+ && groupadd --system --gid 970 labgate \
+ && useradd --system --uid 970 --gid 970 --home-dir /var/lib/labgate --no-create-home --shell /bin/sh \
+      --comment "labgate gateway" labgate \
+ && /usr/src/labgate/install.sh --no-auto-updates \
  && rm -f /etc/ssh/ssh_host_* \
+ && echo "HostKey /etc/labgate/ssh/ssh_host_ed25519_key" > /etc/ssh/sshd_config.d/10-labgate-host-key.conf \
  && install -m 0755 /usr/src/labgate/packaging/docker/entrypoint.sh /usr/local/sbin/labgate-entrypoint \
+ && install -m 0755 /usr/src/labgate/packaging/docker/labgate-container.py /usr/local/sbin/labgate-container \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 EXPOSE 22

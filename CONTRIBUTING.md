@@ -30,10 +30,10 @@ When they do open:
   is meant to be published, such as the release signing key in `.github/allowed_signers`. Examples use
   documentation addresses (RFC 5737 `192.0.2.0/24`, RFC 3849 `2001:db8::/32`) and `example.com`/`example.org`.
 - **CI must pass:** shellcheck, Python compile and lint (Python 3.11 to 3.14), the tests (`tests/run.sh`) and the
-  install test in Debian 12 and 13 and Ubuntu 24.04 and 26.04 containers, the try-only Docker image, the site-data scan, and
-  zizmor on the workflows and `dependabot.yml` (`.github/workflows/zizmor.yml`). CodeQL
-  (`.github/workflows/codeql.yml`) also analyses the Python; its findings go to the Security tab, and it isn't a
-  required check.
+  install test in Debian 12 and 13 and Ubuntu 24.04 and 26.04 containers, the Docker image on amd64 and arm64
+  (`tests/docker-image.sh`), the site-data scan, and zizmor on the workflows and `dependabot.yml`
+  (`.github/workflows/zizmor.yml`). CodeQL (`.github/workflows/codeql.yml`) also analyses the Python; its findings go to
+  the Security tab, and it isn't a required check.
 - **Running the tests yourself:** `tests/run.sh` needs the system's `python3-yaml` and, for the fuzz tests of the config
   loader and the `writes:` rules (`tests/test_fuzz.py`), `python3-hypothesis`: a test-only dependency, never needed
   by the gateway. Without Hypothesis that file is skipped, outside CI only (in CI a missing import fails the job).
@@ -153,10 +153,13 @@ rest. A tag push on its own releases nothing.
    It then publishes the tarball (without CI, tests or the dev tooling), the guided installer
    `labgate-install.sh` with the version and the tarball's sha256 built in (`tools/pin-installer.sh`), the Claude
    Desktop extension `labgate-vX.Y.Z.mcpb` (`tools/build-mcpb.py`, which takes its version from `VERSION`), `SHA256SUMS`
-   of all three, and a build provenance attestation of all three, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json`
+   of all three, and a build provenance attestation of all three, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json`,
+   and the Docker image, built from the tarball, as `ghcr.io/sethkor/labgate:X.Y.Z` with an attestation of its own
    (README.md, "Install", says how to check the tarball, and the release notes how to fetch and check the installer),
    with release notes that start with the tag's summary. If `main` moved between the tag and the run, it refuses: tag
-   the new head with a new version.
+   the new head with a new version. **The first time an image is published, GitHub makes its package private:** open it
+   under the repository's Packages, then **Package settings → Change visibility → Public** (once; later releases stay
+   public). Check that `docker pull` of the notes' `image:` line works without signing in.
 4. Run the end-to-end install test on the published release. It runs outside this repository (CI can only stand in
    for Proxmox VE): the release's own `labgate-install.sh`, with `--non-interactive`, installs it on a freshly built
    Proxmox VE node, then the test calls the gateway as an agent would. A read must answer; a write, a key change

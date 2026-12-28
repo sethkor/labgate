@@ -49,13 +49,15 @@ class Workflows(unittest.TestCase):
             self.assertNotIn("continue-on-error", spec, "a failed part would count as passed")
         gate = jobs["tests"]
         self.assertEqual(gate["strategy"]["matrix"], {"system": ["12", "13"]})
-        self.assertEqual((gate["needs"], gate["if"]), (["tests-part", "install", "python"], "${{ always() }}"))
+        self.assertEqual((gate["needs"], gate["if"]),
+                         (["tests-part", "install", "python", "docker"], "${{ always() }}"))
         self.assertEqual(gate["steps"][0]["env"], {"RESULT": "${{ needs.tests-part.result }}"})
         self.assertIn("[[ $RESULT == success ]]", gate["steps"][0]["run"])
         self.assertEqual(gate["steps"][1]["env"],
-                         {"INSTALL": "${{ needs.install.result }}", "PYTHON": "${{ needs.python.result }}"})
-        self.assertIn("[[ $INSTALL == success && $PYTHON == success ]]", gate["steps"][1]["run"])
-        for name in ("install", "python"):
+                         {"INSTALL": "${{ needs.install.result }}", "PYTHON": "${{ needs.python.result }}",
+                          "DOCKER": "${{ needs.docker.result }}"})
+        self.assertIn("[[ $INSTALL == success && $PYTHON == success && $DOCKER == success ]]", gate["steps"][1]["run"])
+        for name in ("install", "python", "docker"):
             for spec in (jobs[name], *jobs[name]["steps"]):
                 self.assertNotIn("continue-on-error", spec, "a failure would count as passed")
 
@@ -79,6 +81,30 @@ class Workflows(unittest.TestCase):
                       [s.get("run") for s in jobs["checks"]["steps"]])
         self.assertIn("checks", jobs["build"]["needs"])
         self.assertIn("build", jobs["publish"]["needs"])
+
+    def test_the_docker_image_released_is_the_one_ci_tests(self):
+        # On the same runners, by the same commands: CI's docker job is the only try release.yml's image steps get
+        docs = {}
+        for name in ("ci.yml", "release.yml"):
+            with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", name), encoding="utf-8") as fh:
+                docs[name] = yaml.safe_load(fh)["jobs"]
+        ci, image, publish = docs["ci.yml"]["docker"], docs["release.yml"]["image"], docs["release.yml"]["publish"]
+        self.assertEqual(ci["strategy"]["matrix"]["runner"],
+                         [row["runner"] for row in image["strategy"]["matrix"]["include"]])
+        self.assertIn("image", publish["needs"])
+        tested = "\n".join(s.get("run", "") for s in ci["steps"])
+        pushed = "\n".join(s.get("run", "") for s in publish["steps"])
+        self.assertIn("bash tests/docker-image.sh labgate-try", tested)
+        for command in ('docker push -q "$name:$v-$a"',
+                        'docker buildx imagetools create -t "$name:$v" "$name:$v-amd64" "$name:$v-arm64"',
+                        "digest=$(docker buildx imagetools inspect \"$name:$v\" --format '{{.Manifest.Digest}}')"):
+            with self.subTest(command):
+                self.assertIn(command, tested)
+                self.assertIn(command, pushed)
+        # The job that can write runs nothing from the repository
+        self.assertNotIn("actions/checkout", str(publish["steps"]))
+        self.assertNotIn("docker run", pushed)
+        self.assertNotIn("docker build ", pushed)
 
     def test_nothing_is_export_ignore(self):
         # GitHub's tarball of the repository honours export-ignore, and OpenSSF Scorecard reads the repository

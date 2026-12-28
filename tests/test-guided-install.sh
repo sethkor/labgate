@@ -409,6 +409,7 @@ bash "$inst" "${plain[@]}" --dedicated-host --dry-run > "$T/out" 2>&1
 expect "plain Debian, --dedicated-host: says that nobody else can log in over SSH" \
   "grep -q \"let ONLY labgate's user log in to this machine over SSH: nobody else, you included\" '$T/out'" "$T/out"
 refused "give --shared-host .* or --dedicated-host" "plain Debian: no answer about SSH logins is never guessed" "${plain[@]}" --dry-run
+: > "$T/out"   # so it fails, not passes on the last run's output, if this PATH has useradd after all
 PATH=/usr/local/bin:/usr/bin:/bin bash -c '! command -v useradd >/dev/null' &&
   PATH=/usr/local/bin:/usr/bin:/bin bash "$inst" "${plain[@]}" --shared-host --dry-run > "$T/out" 2>&1
 expect "plain Debian, root's PATH without sbin (plain su): the installer adds it" \

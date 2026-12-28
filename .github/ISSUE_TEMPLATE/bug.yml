@@ -21,21 +21,23 @@ body:
       label: How it's installed
       options:
         - Guided installer on Proxmox VE (labgate-install.sh)
-        - Guided installer on a Debian machine (labgate-install.sh)
+        - Guided installer on a Debian or Ubuntu machine (labgate-install.sh)
         - Proxmox LXC (packaging/proxmox/create-lxc.sh)
         - Proxmox LXC image built by pvebakery (its labgate example)
         - VM through cloud-init (packaging/cloud-init)
-        - install.sh on Debian
+        - install.sh on Debian or Ubuntu
         - Docker (try-only)
     validations:
       required: true
   - type: dropdown
-    id: debian
+    id: system
     attributes:
-      label: Debian version
+      label: System
       options:
-        - "13"
-        - "12"
+        - Debian 13
+        - Debian 12
+        - Ubuntu Server 26.04 LTS
+        - Ubuntu Server 24.04 LTS
         - Docker image (Debian 13)
     validations:
       required: true

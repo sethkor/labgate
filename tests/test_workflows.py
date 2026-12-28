@@ -10,6 +10,7 @@ import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOWS = sorted(glob.glob(os.path.join(os.path.dirname(HERE), ".github", "workflows", "*.y*ml")))
+SYSTEMS = ["12", "13", "24.04", "26.04"]  # what install.sh supports: Debian, then Ubuntu
 
 
 class Workflows(unittest.TestCase):
@@ -40,18 +41,25 @@ class Workflows(unittest.TestCase):
             jobs = yaml.safe_load(fh)["jobs"]
         matrix = jobs["tests-part"]["strategy"]["matrix"]
         n = len(matrix["part"])
-        self.assertEqual(matrix, {"debian": ["12", "13"], "part": [f"{i}/{n}" for i in range(1, n + 1)]})
+        self.assertEqual(matrix, {"system": SYSTEMS, "part": [f"{i}/{n}" for i in range(1, n + 1)]})
+        self.assertEqual(jobs["install"]["strategy"]["matrix"], {"system": SYSTEMS, "host": ["dedicated", "shared"]})
         step = jobs["tests-part"]["steps"][-1]
         self.assertEqual((step["env"], step["run"]), ({"PART": "${{ matrix.part }}"}, 'bash tests/run.sh "$PART"'))
         for spec in (jobs["tests-part"], *jobs["tests-part"]["steps"]):
             self.assertNotIn("continue-on-error", spec, "a failed part would count as passed")
         gate = jobs["tests"]
-        self.assertEqual(gate["strategy"]["matrix"], {"debian": ["12", "13"]})
-        self.assertEqual((gate["needs"], gate["if"]), ("tests-part", "${{ always() }}"))
+        self.assertEqual(gate["strategy"]["matrix"], {"system": ["12", "13"]})
+        self.assertEqual((gate["needs"], gate["if"]), (["tests-part", "install", "python"], "${{ always() }}"))
         self.assertEqual(gate["steps"][0]["env"], {"RESULT": "${{ needs.tests-part.result }}"})
         self.assertIn("[[ $RESULT == success ]]", gate["steps"][0]["run"])
+        self.assertEqual(gate["steps"][1]["env"],
+                         {"INSTALL": "${{ needs.install.result }}", "PYTHON": "${{ needs.python.result }}"})
+        self.assertIn("[[ $INSTALL == success && $PYTHON == success ]]", gate["steps"][1]["run"])
+        for name in ("install", "python"):
+            for spec in (jobs[name], *jobs[name]["steps"]):
+                self.assertNotIn("continue-on-error", spec, "a failure would count as passed")
 
-    def test_the_debian_images_are_pinned_by_digest(self):
+    def test_the_images_are_pinned_by_digest(self):
         # A tag can be moved to another image; a digest can't. Dependabot doesn't update a workflow's container:, so
         # these are changed by hand, in every job that has one
         with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
@@ -59,8 +67,10 @@ class Workflows(unittest.TestCase):
         images = {name: job["container"] for name, job in jobs.items() if "container" in job}
         self.assertEqual(set(images), {"tests-part", "install"})
         self.assertEqual(len(set(images.values())), 1, "the jobs use different images")
-        self.assertRegex(images["install"], r"^\$\{\{ matrix\.debian == '12' && 'debian:12@sha256:[0-9a-f]{64}' "
-                                            r"\|\| 'debian:13@sha256:[0-9a-f]{64}' \}\}$")
+        self.assertRegex(images["install"], r"^\$\{\{ matrix\.system == '12' && 'debian:12@sha256:[0-9a-f]{64}' "
+                                            r"\|\| matrix\.system == '13' && 'debian:13@sha256:[0-9a-f]{64}' "
+                                            r"\|\| matrix\.system == '24\.04' && 'ubuntu:24\.04@sha256:[0-9a-f]{64}' "
+                                            r"\|\| 'ubuntu:26\.04@sha256:[0-9a-f]{64}' \}\}$")
 
     def test_a_release_needs_mains_ci_run(self):
         with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "release.yml"), encoding="utf-8") as fh:

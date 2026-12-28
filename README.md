@@ -444,6 +444,9 @@ it answers. Run it as root on one of these:
   machine. Set the machine aside for labgate, and **don't use the one your AI agent runs on**: an agent there could get at
   the keys ([where to run it](docs/placement.md)). (Not in 0.15.1 or older: there, use [`install.sh`](#install-by-hand).)
 
+**Raspberry Pi:** 64-bit Raspberry Pi OS (Debian 12 or 13) should work, but we haven't tested it. The 32-bit version
+isn't supported. If you try it, please [open an issue](https://github.com/sethkor/labgate/issues) to say how it went.
+
 You also need the computer your AI agent runs on, and an API key for one device.
 
 **1. Download it and check it.** On the node or the Debian machine, as root (put the [latest

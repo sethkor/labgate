@@ -39,6 +39,11 @@ mkdir -p "$T/old/labgate-v0.2.0"; cp -a "$T/pkg/labgate-$ver/." "$T/old/labgate-
 rm "$T/old/labgate-v0.2.0/lib/labgate/targets/frigate.py"
 tar -czf "$T/labgate-v0.2.0.tar.gz" -C "$T/old" labgate-v0.2.0
 
+# And one from before 0.15.0: its install.sh has no --dedicated-host
+mkdir -p "$T/old/labgate-v0.14.1"; cp -a "$T/pkg/labgate-$ver/." "$T/old/labgate-v0.14.1"
+sed -i '/^ *--dedicated-host) /d' "$T/old/labgate-v0.14.1/install.sh"
+tar -czf "$T/labgate-v0.14.1.tar.gz" -C "$T/old" labgate-v0.14.1
+
 ssh-keygen -q -t ed25519 -N "" -C agent -f "$T/agent" </dev/null
 ssh-keygen -q -t ed25519 -N "" -C admin -f "$T/admin" </dev/null
 apub=$(cut -d' ' -f1,2 "$T/agent.pub")
@@ -423,6 +428,8 @@ if [[ ! -e /etc/labgate-install-unfinished ]]; then
     "[[ $rc == 0 ]] && grep -q 'SSH logins as that run was told: --dedicated-host' '$T/out' && grep -q 'let ONLY' '$T/out'" "$T/out"
 fi
 refused "--shared-host or --dedicated-host, not both" "both SSH answers" "${plain[@]}" --shared-host --dedicated-host --dry-run
+refused "labgate-v0.14.1.tar.gz is a release from before 0.15.0" "plain Debian: a release too old for it" \
+  --non-interactive --tarball "$T/labgate-v0.14.1.tar.gz" "${good[@]}" --agent-address 192.0.2.10 --shared-host --dry-run
 refused "are for a container on a Proxmox VE node" "container settings on a plain machine" "${plain[@]}" --shared-host --vmid 123 --dry-run
 for own in 127.0.0.1 ::1 ::1/128 $(hostname -I | awk '{print $1}'); do
   refused "is this machine's own address" "the agent on this machine ($own)" "${base[@]}" "${good[@]}" --shared-host --dry-run \

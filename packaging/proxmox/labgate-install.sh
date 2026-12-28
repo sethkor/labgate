@@ -811,6 +811,9 @@ if [[ -f $TARBALL ]]; then
   # Nor can a release from before this device's type (a target's file is its type, - as _) load its labgate.yaml
   [[ -f $SRC/lib/labgate/targets/${DEVICE_TYPE//-/_}.py ]] ||
     die "$(basename "$TARBALL") is a release from before labgate had $DEVICE_TYPE: use a newer release. Nothing was changed"
+  # On this machine its install.sh is always told about SSH logins, with an option that came in 0.15.0
+  (( ! HERE )) || grep -qF -e '--dedicated-host)' "$SRC/install.sh" ||
+    die "$(basename "$TARBALL") is a release from before 0.15.0, which this installer can't put on a plain Debian machine: use a newer release. Nothing was changed"
   say "release checked: sha256 $SHA256"
   # The keys file, checked by the release's own install.sh (the rules the gateway itself keeps)
   bash "$SRC/install.sh" --check-keys --keys "$KEYS" || die "the keys file above was refused: nothing was changed"

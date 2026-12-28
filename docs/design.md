@@ -46,7 +46,7 @@ Run `install.sh` as root from an unpacked release. Every option can be left out:
 | `--allow-any-source` | Accepts keys with no `from=`, or with a very wide one. For the try-only Docker image |
 | `--shared-host` | Leaves other users' SSH logins alone, for a machine people also log in to. Not recommended: [what it leaves out](threat-model.md#residual-risks). Later runs keep it |
 | `--dedicated-host` | Undoes an earlier `--shared-host`: only the gateway's user can log in over SSH. A first install does that anyway |
-| `--no-auto-updates` | Doesn't install `unattended-upgrades`, which installs Debian's security updates. For a machine you patch or rebuild yourself |
+| `--no-auto-updates` | Doesn't install `unattended-upgrades`, which installs the system's security updates. For a machine you patch or rebuild yourself |
 | `--skip-code` | Leaves the gateway's code out. Only for testing the installer |
 
 **`install.sh` remembers `--shared-host`.** The file it writes for the SSH server,

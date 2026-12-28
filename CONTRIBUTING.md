@@ -21,7 +21,7 @@ trustworthy before outside code goes through it.
 When they do open:
 
 - **One integration or change per pull request**, with tests and docs in the same PR.
-- **Standard library and PyYAML only.** The gateway is Python 3 (Debian 12's 3.11 and up) and Debian's
+- **Standard library and PyYAML only.** The gateway is Python 3 (Debian 12's 3.11 and up) and the system's
   `python3-yaml` for `labgate.yaml`, nothing else and nothing from pip, so it installs with `apt` and is easy to
   audit.
 - **No site data:** run `tools/scan-site-data.sh --history --allow tools/site-data-allow .` (and with `--denylist`
@@ -29,12 +29,12 @@ When they do open:
   with `main`'s allowlist, so a branch can't weaken or allow its own check. `tools/site-data-allow` lists what
   is meant to be published, such as the release signing key in `.github/allowed_signers`. Examples use
   documentation addresses (RFC 5737 `192.0.2.0/24`, RFC 3849 `2001:db8::/32`) and `example.com`/`example.org`.
-- **CI must pass:** shellcheck, Python compile and lint (Python 3.11 and 3.13), the tests (`tests/run.sh`) in Debian
-  12 and 13 containers, the install test on Debian 12 and 13, the try-only Docker image, the site-data scan, and
+- **CI must pass:** shellcheck, Python compile and lint (Python 3.11 to 3.14), the tests (`tests/run.sh`) and the
+  install test in Debian 12 and 13 and Ubuntu 24.04 and 26.04 containers, the try-only Docker image, the site-data scan, and
   zizmor on the workflows and `dependabot.yml` (`.github/workflows/zizmor.yml`). CodeQL
   (`.github/workflows/codeql.yml`) also analyses the Python; its findings go to the Security tab, and it isn't a
   required check.
-- **Running the tests yourself:** `tests/run.sh` needs Debian's `python3-yaml` and, for the fuzz tests of the config
+- **Running the tests yourself:** `tests/run.sh` needs the system's `python3-yaml` and, for the fuzz tests of the config
   loader and the `writes:` rules (`tests/test_fuzz.py`), `python3-hypothesis`: a test-only dependency, never needed
   by the gateway. Without Hypothesis that file is skipped, outside CI only (in CI a missing import fails the job).
   `LABGATE_FUZZ_EXAMPLES` (default 150 per test) runs more examples for a longer local run. CI runs the files in four

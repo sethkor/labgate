@@ -39,6 +39,11 @@ mkdir -p "$T/old/labgate-v0.2.0"; cp -a "$T/pkg/labgate-$ver/." "$T/old/labgate-
 rm "$T/old/labgate-v0.2.0/lib/labgate/targets/frigate.py"
 tar -czf "$T/labgate-v0.2.0.tar.gz" -C "$T/old" labgate-v0.2.0
 
+# One that doesn't know Ubuntu
+mkdir -p "$T/old/labgate-v0.15.1"; cp -a "$T/pkg/labgate-$ver/." "$T/old/labgate-v0.15.1"
+sed -i "/'ubuntu 24.04'/d" "$T/old/labgate-v0.15.1/install.sh"
+tar -czf "$T/labgate-v0.15.1.tar.gz" -C "$T/old" labgate-v0.15.1
+
 # And one from before 0.15.0: its install.sh has no --dedicated-host
 mkdir -p "$T/old/labgate-v0.14.1"; cp -a "$T/pkg/labgate-$ver/." "$T/old/labgate-v0.14.1"
 sed -i '/^ *--dedicated-host) /d' "$T/old/labgate-v0.14.1/install.sh"
@@ -396,6 +401,7 @@ node_path=$PATH
 export PATH=$plain_path
 printf 'ID=debian\nVERSION_ID="13"\n' > "$T/debian"
 printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$T/ubuntu"
+printf 'ID=ubuntu\nVERSION_ID="22.04"\n' > "$T/ubuntu-old"
 export LABGATE_OS_RELEASE=$T/debian
 # It asks about SSH logins only where there's an SSH server: a stand-in, if this container has none
 sshd=/usr/sbin/sshd made_sshd=0
@@ -430,6 +436,12 @@ fi
 refused "--shared-host or --dedicated-host, not both" "both SSH answers" "${plain[@]}" --shared-host --dedicated-host --dry-run
 refused "labgate-v0.14.1.tar.gz is a release from before 0.15.0" "plain Debian: a release too old for it" \
   --non-interactive --tarball "$T/labgate-v0.14.1.tar.gz" "${good[@]}" --agent-address 192.0.2.10 --shared-host --dry-run
+LABGATE_OS_RELEASE=$T/ubuntu bash "$inst" "${plain[@]}" --shared-host --dry-run > "$T/out" 2>&1
+rc=$?
+expect "Ubuntu 24.04, dry run: this machine, not a container" \
+  "[[ $rc == 0 ]] && grep -q 'install labgate on this machine' '$T/out'" "$T/out"
+LABGATE_OS_RELEASE=$T/ubuntu refused "labgate-v0.15.1.tar.gz is a release from before labgate supported Ubuntu 24.04" "Ubuntu: a release too old for it" \
+  --non-interactive --tarball "$T/labgate-v0.15.1.tar.gz" "${good[@]}" --agent-address 192.0.2.10 --shared-host --dry-run
 refused "are for a container on a Proxmox VE node" "container settings on a plain machine" "${plain[@]}" --shared-host --vmid 123 --dry-run
 for own in 127.0.0.1 ::1 ::1/128 $(hostname -I | awk '{print $1}'); do
   refused "is this machine's own address" "the agent on this machine ($own)" "${base[@]}" "${good[@]}" --shared-host --dry-run \
@@ -441,7 +453,7 @@ rc=$?
 expect "a network this machine is on is a fair answer for the agent's" \
   "[[ $rc == 0 ]] && grep -qF 'restrict,from=\"$net\"' '$T/out'" "$T/out"
 # (not a dry run, which shows the container's steps elsewhere; install.sh would refuse this system too)
-LABGATE_OS_RELEASE=$T/ubuntu refused "neither a Proxmox VE node nor Debian 12 or 13" "another system" "${plain[@]}" --shared-host
+LABGATE_OS_RELEASE=$T/ubuntu-old refused "neither a Proxmox VE node nor Debian 12 or 13, or Ubuntu Server" "another system" "${plain[@]}" --shared-host
 if [[ ! -e /etc/ssh/authorized_keys/labgate ]]; then
   mkdir -p /etc/ssh/authorized_keys; : > /etc/ssh/authorized_keys/labgate
   refused "already installed on this machine" "a machine that has labgate" "${plain[@]}" --shared-host --dry-run

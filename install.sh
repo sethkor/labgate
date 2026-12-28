@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# labgate install.sh: installs the API gateway (labgate-api) on a dedicated Debian 12 or 13 machine (an LXC
+# labgate install.sh: installs the API gateway (labgate-api) on a dedicated Debian 12 or 13 or Ubuntu
+# Server 24.04 or 26.04 LTS machine (an LXC
 # container, a VM, or the try-only Docker image). Every other install path wraps this one. Idempotent: run it again
 # to upgrade (from a newer release tree) or to replace the SSH keys or config.
 #
 #   sudo ./install.sh --keys ./authorized_keys [--config ./labgate.yaml] [--slack-webhook ./webhook] [--dry-run]
 #
 # What it does, run from an unpacked release tree:
-#   - installs python3 and python3-yaml (the config's loader; from Debian, never pip), openssh-server, jq (the CLI's
+#   - installs python3 and python3-yaml (the config's loader; from the system's packages, never pip), openssh-server, jq (the CLI's
 #     --jq runs jq(1)), ca-certificates, tzdata (and unattended-upgrades unless --no-auto-updates);
 #   - creates the service user `labgate` (no password; home /var/lib/labgate, which holds its secrets and state);
 #   - installs the gateway into the install dir /etc/labgate, all root-owned so the service user can't change its own
@@ -30,15 +31,15 @@
 #   - writes an sshd drop-in (key-only logins, no forwarding, no user rc, tighter limits before authentication; on a
 #     dedicated machine only `labgate` may log in at all; with --shared-host the limits that would reach other users
 #     are left at sshd's defaults, and later runs keep that until one has --dedicated-host), checks it with
-#     `sshd -t` and restarts ssh.service, never reloads it (when sshd is socket-activated, as on Debian 13,
+#     `sshd -t` and restarts ssh.service, never reloads it (when sshd is socket-activated, as on Debian 13 and Ubuntu,
 #     ssh.socket keeps holding the port);
 #   - installs the Slack flush timer and a small persistent journal.
-# It refuses to run on anything but Debian 12/13, and on a Proxmox VE host itself (put the gateway in a guest).
+# It refuses to run on any other system (check_os), and on a Proxmox VE host itself (put the gateway in a guest).
 set -euo pipefail
 
 PROG=labgate-install
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)   # fed on stdin (bash -s): no file, so the current dir
-OS_RELEASE=${LABGATE_OS_RELEASE:-/etc/os-release}   # overridable only so tests can fake a Debian
+OS_RELEASE=${LABGATE_OS_RELEASE:-/etc/os-release}   # overridable only so tests can fake a system
 USER_NAME=labgate
 INSTALL_DIR=/etc/labgate                     # the entry's real directory: the CLI reads <install dir>/labgate.yaml
 HOME_DIR=/var/lib/labgate                    # the service user's ~ (SECRETS_FILE and STATE_DIR default under it)
@@ -112,7 +113,7 @@ run() {
 }
 
 # root_only_dir DIR: true if DIR is a directory (not a link) that only root can write: root's, and not group- or
-# other-writable. Debian only (GNU stat and find): put checks it before every real write.
+# other-writable. Linux only (stat -c, find -perm /): put checks it before every real write.
 root_only_dir() {
   [[ -d $1 && ! -L $1 && $(stat -c %u "$1" 2>/dev/null) == 0 && -z $(find "$1" -maxdepth 0 -perm /022 2>/dev/null) ]]
 }
@@ -151,17 +152,21 @@ put() {
 }
 
 check_os() {
-  [[ -r $OS_RELEASE ]] || die "no $OS_RELEASE: not a supported system (Debian 12 or 13 only)"
+  [[ -r $OS_RELEASE ]] || die "no $OS_RELEASE: not a supported system (Debian 12 or 13, or Ubuntu Server 24.04 or 26.04 LTS only)"
   local id version
   # Read, not sourced: only two fields, unquoted or quoted
   id=$(sed -n 's/^ID=//p' "$OS_RELEASE" | tr -d '"' | head -1)
   version=$(sed -n 's/^VERSION_ID=//p' "$OS_RELEASE" | tr -d '"' | head -1)
-  [[ $id == debian && ( $version == 12 || $version == 13 ) ]] ||
-    die "this is '${id:-unknown} ${version:-}', not Debian 12 or 13: refusing (other systems aren't supported)"
+  # Only what CI installs it on. The guided installer looks for these words in a release it's to put on Ubuntu
+  case "$id $version" in
+    'debian 12' | 'debian 13') id=Debian ;;
+    'ubuntu 24.04' | 'ubuntu 26.04') id=Ubuntu ;;
+    *) die "this is '${id:-unknown} ${version:-}', not Debian 12 or 13, or Ubuntu Server 24.04 or 26.04 LTS: refusing (other systems aren't supported)" ;;
+  esac
   if [[ -d /etc/pve ]] || command -v pveversion >/dev/null 2>&1; then
     die "this is a Proxmox VE host: put the gateway in its own guest (packaging/proxmox/create-lxc.sh), not on the host"
   fi
-  say "Debian $version"
+  say "$id $version"
 }
 
 check_root() {
@@ -400,7 +405,7 @@ install_code() {
   run chmod -R u=rwX,go=rX "$new"
   if [[ ! -e $lib ]]; then
     run mv "$new" "$lib"
-  elif (( ! DRY_RUN )) && mv --exchange "$new" "$lib" 2>/dev/null; then   # coreutils 9.5+ (Debian 13): atomic
+  elif (( ! DRY_RUN )) && mv --exchange "$new" "$lib" 2>/dev/null; then   # where mv has it (coreutils 9.5+): atomic
     rm -rf "$new"
   else
     run mv "$lib" "$old"
@@ -872,7 +877,7 @@ reload_services() {
     run systemctl enable --now labgate-slack.timer
   fi
   run systemctl restart systemd-journald
-  # The drop-in has already passed sshd -t (install_sshd). Debian 13's template socket-activates sshd (ssh.socket
+  # The drop-in has already passed sshd -t (install_sshd). Debian 13's template and Ubuntu socket-activate sshd (ssh.socket
   # holds port 22): a reload's SIGHUP makes sshd re-exec and bind the port itself, which fails ("Cannot bind any
   # address"), so ssh.service is restarted instead, and ssh.socket, when that is how it runs, keeps holding the port.
   # Sessions already open stay up either way (the unit's KillMode=process).

@@ -192,7 +192,14 @@ else
   echo "ok: fed on stdin, --check-keys refuses from=\"*\""
 fi
 
-printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$t/os-release"
-refused "not Debian 12 or 13" "not Debian" "restrict,from=\"192.0.2.10\",command=\"$w agent\" $pub agent"
+good="restrict,from=\"192.0.2.10\",command=\"$w agent\" $pub agent"
+for os in 'debian 12' 'debian 13' 'ubuntu 24.04' 'ubuntu 26.04'; do
+  printf 'ID=%s\nVERSION_ID="%s"\n' "${os% *}" "${os#* }" > "$t/os-release"
+  ok "$os is supported" "$good"
+done
+for os in 'debian 11' 'debian 24.04' 'ubuntu 22.04' 'ubuntu 25.10' 'ubuntu 13' 'linuxmint 22' 'raspbian 13'; do
+  printf 'ID=%s\nVERSION_ID="%s"\n' "${os% *}" "${os#* }" > "$t/os-release"
+  refused "this is '$os', not Debian 12 or 13, or Ubuntu Server 24.04 or 26.04 LTS" "$os isn't supported" "$good"
+done
 
 (( fails == 0 )) || { echo "$fails failure(s)"; exit 1; }

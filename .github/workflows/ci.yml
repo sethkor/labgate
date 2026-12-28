@@ -140,10 +140,9 @@ jobs:
 
   tests:
     # The required checks, tests (12) and tests (13). Each passes only if every part passed on every system, and
-    # every install, Python version and Docker image too, so Ubuntu's and arm64's are required without being named in the
-    # ruleset (GitHub gives a matrix job one result for all of it). always(), since a required check that's skipped
-    # counts as passed
-    needs: [tests-part, install, python, docker]
+    # every install and Python version too, so Ubuntu's are required without being named in the ruleset (GitHub gives
+    # a matrix job one result for all of it). always(), since a required check that's skipped counts as passed
+    needs: [tests-part, install, python]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -157,14 +156,13 @@ jobs:
         run: |
           echo "tests-part: $RESULT"
           [[ $RESULT == success ]]
-      - name: Every install, Python version and Docker image passed
+      - name: Every install and Python version passed
         env:
           INSTALL: ${{ needs.install.result }}
           PYTHON: ${{ needs.python.result }}
-          DOCKER: ${{ needs.docker.result }}
         run: |
-          echo "install: $INSTALL, python: $PYTHON, docker: $DOCKER"
-          [[ $INSTALL == success && $PYTHON == success && $DOCKER == success ]]
+          echo "install: $INSTALL, python: $PYTHON"
+          [[ $INSTALL == success && $PYTHON == success ]]
 
   install:
     # install.sh for real, as root, in a clean Debian 12 and 13 and Ubuntu 24.04 and 26.04 (no systemd in a container: the part it skips
@@ -548,6 +546,20 @@ jobs:
           installed; grep -q "SSH logins as that run was told: --$HOST-host" /tmp/guided; grep -q "an earlier run on this machine didn't finish" /tmp/guided
 
   docker:
+    # The required check: passes only if the image did on both processors. always(), as for tests above
+    needs: docker-image
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The image passed on every processor
+        env:
+          RESULT: ${{ needs.docker-image.result }}
+        run: |
+          echo "docker-image: $RESULT"
+          [[ $RESULT == success ]]
+
+  docker-image:
     # The image, built as release.yml builds it and on the same two kinds of runner: run as docs/docker.md says
     # (tests/docker-image.sh), published to a registry of the job's own, then the README's try-it path as far as it
     # goes without a device: throwaway agent and admin keys and a labgate.yaml whose console is a closed local port,

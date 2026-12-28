@@ -1,5 +1,5 @@
 """packaging/docker/labgate-container.py, the Docker image's main process, piece by piece: the log socket, the scheduled
-jobs and the from= warning. CI's docker job runs the whole image (tests/docker-image.sh)."""
+jobs and the from= warning. CI's docker-image job runs the whole image (tests/docker-image.sh)."""
 import contextlib
 import importlib.util
 import io

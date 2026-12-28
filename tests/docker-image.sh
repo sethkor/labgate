@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Docker image as docs/docker.md runs it, end to end: packaging/docker/compose.yaml with only its image: changed, an
 # agent on another machine (a network namespace with addresses of its own), an upgrade, and the scheduled jobs. CI's
-# docker job runs it; tests/run.sh doesn't, since it needs Docker, root through sudo and port 2222:
+# docker-image job runs it; tests/run.sh doesn't, since it needs Docker, root through sudo and port 2222:
 #
 #   tests/docker-image.sh IMAGE
 set -euo pipefail

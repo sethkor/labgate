@@ -49,15 +49,19 @@ class Workflows(unittest.TestCase):
             self.assertNotIn("continue-on-error", spec, "a failed part would count as passed")
         gate = jobs["tests"]
         self.assertEqual(gate["strategy"]["matrix"], {"system": ["12", "13"]})
-        self.assertEqual((gate["needs"], gate["if"]),
-                         (["tests-part", "install", "python", "docker"], "${{ always() }}"))
+        self.assertEqual((gate["needs"], gate["if"]), (["tests-part", "install", "python"], "${{ always() }}"))
         self.assertEqual(gate["steps"][0]["env"], {"RESULT": "${{ needs.tests-part.result }}"})
         self.assertIn("[[ $RESULT == success ]]", gate["steps"][0]["run"])
         self.assertEqual(gate["steps"][1]["env"],
-                         {"INSTALL": "${{ needs.install.result }}", "PYTHON": "${{ needs.python.result }}",
-                          "DOCKER": "${{ needs.docker.result }}"})
-        self.assertIn("[[ $INSTALL == success && $PYTHON == success && $DOCKER == success ]]", gate["steps"][1]["run"])
-        for name in ("install", "python", "docker"):
+                         {"INSTALL": "${{ needs.install.result }}", "PYTHON": "${{ needs.python.result }}"})
+        self.assertIn("[[ $INSTALL == success && $PYTHON == success ]]", gate["steps"][1]["run"])
+        # The required check docker: a matrix job's own checks have the processor in their names
+        docker = jobs["docker"]
+        self.assertNotIn("strategy", docker)
+        self.assertEqual((docker["needs"], docker["if"]), ("docker-image", "${{ always() }}"))
+        self.assertEqual(docker["steps"][0]["env"], {"RESULT": "${{ needs.docker-image.result }}"})
+        self.assertIn("[[ $RESULT == success ]]", docker["steps"][0]["run"])
+        for name in ("install", "python", "docker-image", "docker"):
             for spec in (jobs[name], *jobs[name]["steps"]):
                 self.assertNotIn("continue-on-error", spec, "a failure would count as passed")
 
@@ -83,12 +87,13 @@ class Workflows(unittest.TestCase):
         self.assertIn("build", jobs["publish"]["needs"])
 
     def test_the_docker_image_released_is_the_one_ci_tests(self):
-        # On the same runners, by the same commands: CI's docker job is the only try release.yml's image steps get
+        # On the same runners, by the same commands: CI's docker-image job is the only try release.yml's image steps get
         docs = {}
         for name in ("ci.yml", "release.yml"):
             with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", name), encoding="utf-8") as fh:
                 docs[name] = yaml.safe_load(fh)["jobs"]
-        ci, image, publish = docs["ci.yml"]["docker"], docs["release.yml"]["image"], docs["release.yml"]["publish"]
+        ci, release = docs["ci.yml"]["docker-image"], docs["release.yml"]
+        image, publish = release["image"], release["publish"]
         self.assertEqual(ci["strategy"]["matrix"]["runner"],
                          [row["runner"] for row in image["strategy"]["matrix"]["include"]])
         self.assertIn("image", publish["needs"])

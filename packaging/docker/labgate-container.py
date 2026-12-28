@@ -197,9 +197,9 @@ def check_from(keys_file):
     found = gateways()
     with open(keys_file, encoding="utf-8", errors="replace") as f:   # a key's comment can be in any encoding
         for n in wide_keys(f.read(), found):
-            say(f"labgate: warning: {keys_file}:{n}: its from= includes {', '.join(map(str, found))}, this container's "
-                "own router. On a Docker bridge, clients whose real address Docker hides all seem to come from there, so "
-                "this key would work from any of them (docs/docker.md)")
+            say(f"labgate: warning: {keys_file}:{n}: its from= includes {', '.join(map(str, found))}, this "
+                "container's own router. On a Docker bridge, clients whose real address Docker hides all seem to come "
+                "from there, so this key would work from any of them (docs/docker.md)")
 
 
 def main():

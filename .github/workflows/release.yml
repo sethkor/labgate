@@ -136,8 +136,8 @@ jobs:
           if-no-files-found: error
 
   image:
-    # From the release's tarball, so the image holds what the tarball does. CI's docker job has tested the same build of
-    # this commit, on the same two kinds of runner
+    # From the release's tarball, so the image holds what the tarball does. CI's docker-image job has tested
+    # the same build of this commit, on the same two kinds of runner
     needs: [version, build]
     strategy:
       matrix:
@@ -209,8 +209,8 @@ jobs:
           pattern: image-*
           path: images
           merge-multiple: true
-      # A tag for each processor, then X.Y.Z over both, whose digest is the one to pin. CI's docker job runs the same
-      # commands against a registry of its own
+      # A tag for each processor, then X.Y.Z over both, whose digest is the one to pin. CI's docker-image job
+      # runs the same commands against a registry of its own
       - name: Publish the Docker image
         id: image
         env:

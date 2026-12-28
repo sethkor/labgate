@@ -11,7 +11,7 @@ bypasses the gateway's audit log and announcements.
 
 ## How to call it
 
-**MCP tools (preferred).** This plugin's `labgate` server turns each tool into one `ssh <gateway> …` call with the
+**MCP tools (preferred).** The `labgate` MCP server turns each tool into one `ssh <gateway> …` call with the
 user's own key. Tool names are `<gw>_<target>_<verb>`, generated from the gateway's `help --json`: `<gw>` is the
 gateway's own name (its `gateway.name`), not the SSH host alias, and `<target>` is a target's name in the gateway's
 `labgate.yaml`. A server set up with several gateways has each one's tools: check the `<gw>` part before a write, and

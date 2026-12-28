@@ -30,6 +30,10 @@ it. The gateway needs no upgrade for it, and your `labgate.yaml` no change. It n
 - It saves the console's stream certificate on your computer the first time, without asking.
 - To turn it off, block that tool in your client. With `--read-only`, it only plays streams that are set up already.
 
+**Claude Desktop gets the plugin's advice on your devices.** A second new tool, `<gw>_guide`, gives an agent the text
+of the plugin's skill, which the extension had no way to use. It reads a file that comes with the plugin and the
+extension, sends nothing to the gateway and lets the agent do nothing new. To turn it off, block it in your client.
+
 ## From 0.14.1 to 0.15.0
 
 Run the new release's `install.sh` soon: this release hardens the gateway. Your agent can do nothing it couldn't before.

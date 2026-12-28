@@ -156,8 +156,9 @@ INSTRUCTIONS = (
     "write that timed out, was cancelled or lost its connection may still have been made: read the current state "
     "before you repeat it. Devices mostly give times in UTC or as Unix time: convert every time to the user's own "
     "time zone before you answer. If you don't know the zone, read it: Home Assistant's GET /config has time_zone. "
-    "If you can't find it, don't guess: say the times are in UTC. To show a camera's live video, use its _watch tool, "
-    "not a browser or another player."
+    "If you can't find it, don't guess: say the times are in UTC. Before your first call to a device, read its part of "
+    "the _guide tool, where there is one, unless you have loaded the labgate-api skill, which says the same. To show a "
+    "camera's live video, use its _watch tool first, not a browser or another player."
 )
 
 # Live video from UniFi Protect
@@ -174,6 +175,11 @@ PLAYER_START = 4.0
 PLAYER_STOP = 8.0  # how long stop() waits for the windows to close and their streams to be removed
 # A Mac app's PATH doesn't have Homebrew's or MacPorts' directory
 PLAYER_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin")
+
+# The guide tool's text: the plugin's skill. Beside this file in the Claude Desktop extension, else where the plugin or
+# a checkout has it. This file copied on its own has none, and then there's no such tool
+GUIDE_PATHS = ("guide.md", "../skills/labgate-api/SKILL.md", "../plugin/skills/labgate-api/SKILL.md")
+GUIDE_DEVICE_RE = re.compile(r"(.+?) \(target `([a-z-]+)`")
 
 
 class HelpError(Exception):
@@ -838,6 +844,56 @@ def refresh_name(gateway: str | None) -> str:
     return f"{gateway or 'labgate'}_refresh_tools"
 
 
+def guide_name(gateway: str) -> str:
+    return f"{gateway}_guide"
+
+
+def read_guide(folder: str | None = None) -> list[tuple[str, str]]:
+    """The guide as (heading, text) sections, its introduction first with no heading; empty when there's no guide."""
+    folder = folder or os.path.dirname(os.path.abspath(__file__))
+    for name in GUIDE_PATHS:
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, ValueError):
+            continue
+        head = re.match(r"---\nname: labgate-api\n.*?\n---\n", text, re.DOTALL)
+        if head is None:
+            continue  # some other file with that name
+        text = text[head.end():]
+        first, *rest = re.split(r"^## ", text, flags=re.MULTILINE)
+        return [("", first.strip()), *((s.partition("\n")[0].strip(), "## " + s.strip()) for s in rest)]
+    return []
+
+
+def guide_text(sections: list[tuple[str, str]], doc: HelpDoc, target: Target | None) -> str:
+    """What the guide says for every device, and for this target's kind, with this gateway's own names in it."""
+    # A target's kind isn't in the help, only its title: the kind's name, with something in brackets after it or not
+    kinds = {}
+    for match in filter(None, (GUIDE_DEVICE_RE.match(heading) for heading, _ in sections)):
+        kinds[match[2]] = [t for t in doc.targets if t.title.partition(" (")[0] == match[1]]
+    kind = next((k for k, targets in kinds.items() if target in targets), None)
+
+    def own_name(match: re.Match) -> str:
+        """<gw>, or <gw>_<kind>_, which stays as it is when this gateway has none of that kind, or several."""
+        if match[1] not in kinds:
+            return match[0].replace("<gw>", doc.gateway)
+        named = [target] if match[1] == kind else kinds[match[1]]
+        return f"{doc.gateway}_{named[0].name}_" if len(named) == 1 else match[0]
+
+    parts = []
+    if kind is not None:
+        parts.append(f"On this gateway, the target the guide calls `{kind}` is `{target.name}`.")
+    elif target is not None:
+        parts.append(f"The guide has nothing on {target.name} ({target.title}) itself, only what goes for every "
+                     "device.")
+    for heading, text in sections:
+        device = GUIDE_DEVICE_RE.match(heading)
+        if device is None or device[2] == kind:
+            parts.append(re.sub(r"<gw>(?:_([a-z-]+)_)?", own_name, text))
+    return "\n\n".join(parts)
+
+
 def gateway_part(tool: Any) -> str:
     """The gateway's name in a tool's name. Neither it nor a target's name has a "_", so it ends at the first one."""
     return tool.partition("_")[0] if isinstance(tool, str) else ""
@@ -971,7 +1027,7 @@ def tool_listing(t: Tool, gateway: str = "") -> dict:
             "title": title,
             "readOnlyHint": read_only,
             "destructiveHint": not read_only and not t.via,  # a watch removes only the stream it set up
-            "idempotentHint": read_only,
+            "idempotentHint": read_only and not t.via,  # each call opens another window
             "openWorldHint": True,
         },
     }
@@ -1701,6 +1757,7 @@ class Server:
         self.ticker: threading.Thread | None = None
         self.gone = False  # stdout is closed: nobody reads the answers
         self.watcher = Watcher()
+        self.guide = read_guide()
 
     # ----- help
 
@@ -1833,6 +1890,8 @@ class Server:
                 continue
             prefix = gw.doc.gateway if self.several else ""
             found |= {t.name: tool_listing(t, prefix) for t in gw.tools.values()}
+            if self.guide:  # a command of the gateway's own with that name wins
+                found.setdefault(guide_name(gw.doc.gateway), self.guide_tool(gw))
             found[refresh_name(gw.doc.gateway)] = self.refresh_tool(gw)
         if any(gw.doc is None or self.clash(gw) for gw in self.gws):
             found[refresh_name(None)] = self.refresh_tool(None)
@@ -1840,6 +1899,34 @@ class Server:
 
     def offered(self) -> list[str]:
         return sorted(t["name"] for t in self.listing())
+
+    def guide_tool(self, gw: Gateway) -> dict:
+        title = "How to use the devices"
+        if self.several:
+            title = f"{gw.doc.gateway}: {title}"
+        targets = [t.name for t in gw.doc.targets]
+        return {
+            "name": guide_name(gw.doc.gateway),
+            "title": title,
+            "description": "How to use this gateway's tools well: the rules for every device, and with target the "
+                           "paths, examples and pitfalls of that one. Read it before your first call to a device. "
+                           "It's kept with this server, so nothing is sent.",
+            "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+                "target": {"type": "string", "description": "the device you're about to use",
+                           **({"enum": targets} if targets else {})}}},
+            "annotations": {"title": title, "readOnlyHint": True, "destructiveHint": False,
+                            "idempotentHint": True, "openWorldHint": False},
+        }
+
+    def call_guide(self, req: Request, doc: HelpDoc) -> None:
+        args = req.params.get("arguments") or {}
+        name = args.get("target") if isinstance(args, dict) else None
+        target = next((t for t in doc.targets if t.name == name), None)
+        if not isinstance(args, dict) or set(args) - {"target"} or (name is not None and target is None):
+            return self.result(req, tool_error(
+                f"the guide takes only target, one of: {', '.join(t.name for t in doc.targets)}"))
+        self.result(req, {"content": [{"type": "text", "text": guide_text(self.guide, doc, target)}],
+                          "isError": False})
 
     def refresh_tool(self, gw: Gateway | None) -> dict:
         """The refresh tool of one gateway, or the one that asks them all."""
@@ -2219,6 +2306,8 @@ class Server:
                     f"the gateway's tools aren't loaded ({missing[0][1]})")
             return self.result(req, tool_error(
                 f"nothing sent: {what}. The server keeps trying; {refresh_name(None)} tries now"))
+        if tool is None and doc is not None and self.guide and name == guide_name(doc.gateway):
+            return self.call_guide(req, doc)
         if tool is None:
             return self.error(req, INVALID_PARAMS, f"Unknown tool: {name}")
         try:
@@ -2486,6 +2575,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(str(e))
     download_dir = a.download_dir and os.path.abspath(os.path.expanduser(a.download_dir))
     server = Server([Gateway(h, a.ssh, a.timeout, a.max_output, a.read_only or ro, download_dir) for h, ro in hosts])
+    if not server.guide:
+        log("no guide tool: put the labgate-api skill's SKILL.md beside this file as guide.md to have one")
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     sys.stdout.reconfigure(encoding="utf-8")
     # Only the first one stops it: another would cut short what stop() still does, such as removing a stream

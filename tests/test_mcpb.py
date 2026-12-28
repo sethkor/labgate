@@ -38,7 +38,10 @@ class Extension(unittest.TestCase):
 
     def test_holds_the_server_and_nothing_unexpected(self):
         self.assertEqual(set(self.files),
-                         {"manifest.json", "pyproject.toml", "server/labgate_mcp.py", "icon.png", "LICENSE"})
+                         {"manifest.json", "pyproject.toml", "server/labgate_mcp.py", "server/guide.md", "icon.png",
+                          "LICENSE"})
+        self.assertEqual(self.files["server/guide.md"],
+                         (ROOT / "plugin" / "skills" / "labgate-api" / "SKILL.md").read_bytes())
         self.assertEqual(self.files["server/labgate_mcp.py"], (ROOT / "mcp" / "labgate_mcp.py").read_bytes())
         self.assertIn(self.manifest["server"]["entry_point"], self.files)
         self.assertIn(self.manifest["icon"], self.files)

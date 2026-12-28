@@ -44,6 +44,10 @@ flowchart LR
   hour, and until it ends, changes to that device wait their turn. While a `_fetch_write` runs, other changes on the
   same gateway wait too.
 - **Live video has a tool of its own**, `<gw>_<target>_watch`, for UniFi Protect: [below](#live-video).
+- **A guide**, `<gw>_guide`, gives the agent the rules for every device and, with `target`, the paths, examples and
+  pitfalls of that one. It's the text of the plugin's skill, for clients that have no skills, such as Claude Desktop, and
+  for agents that skip them. Nothing is sent to the gateway. It's there when the server finds that text: the plugin and
+  the extension have it. A copy of `labgate_mcp.py` on its own needs it [beside it](#install), and says so on stderr.
 - **It can't send files.** An upload tool would let the model name any file on your machine. Where `writes:` allows an
   upload, the agent can use [SSH](../docs/design.md#uploads-sending-a-file).
 - **No credentials, no HTTP, no shell.** It holds nothing but the host alias, and for [live video](#live-video) a
@@ -78,7 +82,8 @@ answers as one array, once they're all there.
    with `BatchMode=yes`, which never asks: the host key must already be in `known_hosts`, and a key with a passphrase
    must be loaded in `ssh-agent`.
 2. Get `labgate_mcp.py`: it's one file, in `mcp/` of a checkout or an unpacked
-   [release](https://github.com/sethkor/labgate/releases/latest). Copy it anywhere. For Claude Code, skip to the
+   [release](https://github.com/sethkor/labgate/releases/latest). Copy it anywhere, and
+   `plugin/skills/labgate-api/SKILL.md` beside it as `guide.md`, for the guide tool. For Claude Code, skip to the
    [plugin](#claude-code) below, which ships it,
    and for Claude Desktop to the [extension](#claude-desktop).
 3. Check it on its own: `python3 labgate_mcp.py --host labgate </dev/null` prints how many tools it found, the gateway's
@@ -196,6 +201,7 @@ types turned on (`packaging/config/labgate.yaml.example`); use the tool names yo
       "mcp__labgate__labgate_frigate_call",
       "mcp__labgate__labgate_check",
       "mcp__labgate__labgate_classify",
+      "mcp__labgate__labgate_guide",
       "mcp__labgate__labgate_help",
       "mcp__labgate__labgate_refresh_tools"
     ]
@@ -251,6 +257,7 @@ only; Linux may work, but nobody has tried it:
 
 Desktop starts servers without your shell's `PATH`, so give full paths: `which python3` prints
 Python's (3.11 or later), and add `"--ssh", "/path/to/ssh"` to `args` if it can't find `ssh`.
+For the guide tool, `guide.md` goes beside `labgate_mcp.py` ([Install](#install), step 2).
 Restart Desktop; the tools appear under the server's name and Desktop asks before each call unless you
 allow it.
 
@@ -304,11 +311,11 @@ To offer only the reads of one of them, put `=read-only` after it: `labgate,labg
 ## Read-only
 
 `--read-only` leaves out every tool that isn't a read: the `_write` tools, a backup, and any call the gateway doesn't
-publish read rules for. The [live video](#live-video) tool stays, but plays only streams that are set up already. It's
-for trying labgate out, or for a session that should only look, whatever your key's role may do. In the plugin it's the
-"Read-only" setting, off by default (`--config read_only=true` when you install it, or `/plugin configure
-labgate@labgate` later), and the Claude Desktop extension has the same one. `--read-only false` is the same as leaving
-it out.
+publish read rules for. The [live video](#live-video) tool stays, but plays only streams that are set up already.
+Read-only is for trying labgate out, or for a session that should only look, whatever your key's role may do. In the
+plugin it's the "Read-only" setting, off by default (`--config read_only=true` when you install it, or `/plugin
+configure labgate@labgate` later), and the Claude Desktop extension has the same one. `--read-only false` is the same
+as leaving it out.
 
 That covers every gateway. **For one of [several](#several-gateways)**, put `=read-only` after its host instead, with no
 spaces (since v0.6.0): `--host labgate --host labgate2=read-only`, or `gateway_host=labgate,labgate2=read-only` in the
@@ -362,9 +369,10 @@ With [several gateways](#several-gateways), all of this is for each one separate
   gets in `help --json`, and its checks are a convenience: a modified adapter gains nothing the key couldn't do with
   plain `ssh`.
 - **Annotations are hints.** `readOnlyHint` is set only for calls the gateway's own rules treat as reads (it posts
-  nothing for them, unless your role is set to post every call); everything else is `destructiveHint`.
-  Clients may use them for prompting, but set permissions
-  per tool name as above.
+  nothing for them, unless your role is set to post every call); everything else is `destructiveHint`, but for the live
+  video tool: it removes only a stream it set up, so it isn't, and in read-only mode it's a read, since it changes no
+  device, though it opens a window on your computer. Clients may use them for prompting, but set permissions per tool
+  name as above.
 - **Arguments are checked before ssh runs:** unknown arguments, values outside the method list or path pattern
   (Python `re.fullmatch`, as the gateway matches), option values starting with `-`, control characters, and anything
   a read tool's rules or a write allowlist rejects are refused with a tool error, and nothing is sent.

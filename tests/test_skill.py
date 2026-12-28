@@ -64,6 +64,16 @@ class Skill(unittest.TestCase):
     def test_its_targets_are_the_device_types(self):
         self.assertEqual(set(re.findall(r"^## .*\(target `([a-z-]+)`", self.text, re.MULTILINE)), set(self.targets))
 
+    def test_the_guide_tool_finds_every_target(self):
+        sections = labgate_mcp.read_guide(os.path.join(ROOT, "plugin", "server"))
+        self.assertEqual(sections, labgate_mcp.read_guide(os.path.join(ROOT, "mcp")))
+        for name, target in self.targets.items():
+            with self.subTest(target=name):
+                text = labgate_mcp.guide_text(sections, self.doc, target)
+                self.assertIn("## Rules", text)
+                self.assertEqual(re.findall(r"^## .*\(target `([a-z-]+)`", text, re.MULTILINE), [name])
+                self.assertNotIn("<gw>", text)
+
     def test_every_option_exists(self):
         real = {"--json"} | {p.flag for p in self.doc.options}
         for t in self.raw["targets"]:

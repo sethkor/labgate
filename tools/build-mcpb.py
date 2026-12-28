@@ -2,10 +2,11 @@
 """Build the Claude Desktop extension: tools/build-mcpb.py OUTPUT.mcpb
 
 An .mcpb is a zip with a manifest.json (https://github.com/modelcontextprotocol/mcpb). This one holds the MCP server
-(mcp/labgate_mcp.py, as it is), desktop/manifest.json with VERSION added, the icon, the licence, and a pyproject.toml
-that asks for Python 3.11 or later and no packages: Claude Desktop runs it with uv, which fetches a Python if it needs
-one. Standard library only, and the same files give the same bytes with the same zlib. It isn't signed: `mcpb sign`
-2.1.2 makes files Claude Desktop refuses (https://github.com/modelcontextprotocol/mcpb/issues/278).
+(mcp/labgate_mcp.py, as it is), the plugin's skill as server/guide.md for its guide tool, desktop/manifest.json with
+VERSION added, the icon, the licence, and a pyproject.toml that asks for Python 3.11 or later and no packages: Claude
+Desktop runs it with uv, which fetches a Python if it needs one. Standard library only, and the same files give the
+same bytes with the same zlib. It isn't signed: `mcpb sign` 2.1.2 makes files Claude Desktop refuses
+(https://github.com/modelcontextprotocol/mcpb/issues/278).
 """
 
 import json
@@ -42,6 +43,7 @@ def contents(root: Path = ROOT) -> dict[str, bytes]:
         "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode(),
         "pyproject.toml": PYPROJECT.format(version=version).encode(),
         "server/labgate_mcp.py": (root / "mcp" / "labgate_mcp.py").read_bytes(),
+        "server/guide.md": (root / "plugin" / "skills" / "labgate-api" / "SKILL.md").read_bytes(),
         "icon.png": (root / "plugin" / "icon.png").read_bytes(),
         "LICENSE": (root / "LICENSE").read_bytes(),
     }

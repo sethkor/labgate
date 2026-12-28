@@ -638,7 +638,8 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 ([details](docs/upgrading.md)).
 
 **From 0.15.0 to 0.15.1:** nothing to change. Update the Claude Code plugin or the Claude Desktop extension, and your
-agent can show a UniFi Protect camera live in a window ([details](docs/upgrading.md#from-0150-to-0151)).
+agent can show a UniFi Protect camera live in a window. Claude Desktop also gets the plugin's advice on using your
+devices ([details](docs/upgrading.md#from-0150-to-0151)).
 
 **From 0.14.1 to 0.15.0:** upgrade the gateway: it's stricter about which calls count as reads, and it no longer follows a
 device's redirects. Most people have nothing to change, but read

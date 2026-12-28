@@ -107,7 +107,7 @@ class ToolGeneration(FakeSSH):
             "gw_home-assistant_call", "gw_home-assistant_call_write",
             "gw_home-assistant_ws", "gw_home-assistant_ws_write",
             "gw_pve_call", "gw_pve_call_write", "gw_pbs_call", "gw_pbs_call_write",
-            "gw_check", "gw_classify", "gw_help", "gw_refresh_tools"])
+            "gw_check", "gw_classify", "gw_help", "gw_guide", "gw_refresh_tools"])
 
     def test_annotations(self):
         s, out = self.server()
@@ -272,12 +272,14 @@ class ToolGeneration(FakeSSH):
         full, _ = self.server()
         # The live video tool is there both ways: read-only, it plays only a stream that is set up already
         self.assertEqual(sorted(tools), sorted([n for n, t in full.gws[0].tools.items() if t.read_only]
-                                               + ["gw_unvr_watch", "gw_refresh_tools"]))
+                                               + ["gw_unvr_watch", "gw_guide", "gw_refresh_tools"]))
         self.assertIsNone(s.gws[0].tools["gw_unvr_watch"].via[1])
         self.assertNotIn("gw_udm_backup", tools)
         self.assertIn("gw_udm_backups", tools)
         for t in tools.values():
-            self.assertTrue(t["annotations"]["readOnlyHint"], t["name"])
+            # Live video changes no device there, but opens a window: a client shouldn't take it for a plain read
+            self.assertEqual(t["annotations"]["readOnlyHint"], t["name"] != "gw_unvr_watch", t["name"])
+            self.assertFalse(t["annotations"]["destructiveHint"], t["name"])
             self.assertNotIn("_write", t["description"])
         before = len(self.calls())
         for name in ("gw_pve_call_write", "gw_udm_backup"):
@@ -1172,7 +1174,7 @@ class Protocol(FakeSSH):
         self.assertEqual(p.returncode, 0, p.stderr)
         replies = [json.loads(x) for x in p.stdout.splitlines()]
         self.assertEqual([r["id"] for r in replies], [1, 2, 3])
-        self.assertEqual(len(replies[1]["result"]["tools"]), 19)
+        self.assertEqual(len(replies[1]["result"]["tools"]), 20)
         self.assertFalse(replies[2]["result"]["isError"])
         self.assertEqual(self.calls()[-1]["words"], ["pve", "--jq", ".x", "--", "GET", "/version"])
         self.assertIn("18 tools from gateway gw", p.stderr)
@@ -1370,7 +1372,7 @@ class StartUp(Serving):
         self.out.answer(3)
         self.assertNotIn(2, [x.get("id") for x in self.out.msgs()])
         self.gw.answers.put(HELP_OK)
-        self.assertEqual(len(self.out.answer(2)["result"]["tools"]), 19)
+        self.assertEqual(len(self.out.answer(2)["result"]["tools"]), 20)
         # it has the tools already: nothing to announce
         self.assertNotIn("notifications/tools/list_changed", [x.get("method") for x in self.out.msgs()])
 
@@ -1383,7 +1385,7 @@ class StartUp(Serving):
             self.gw.answers.put(HELP_OK)
             self.out.wait(lambda x: x.get("method") == "notifications/tools/list_changed", "list_changed")
             self.send(3, "tools/list")
-            self.assertEqual(len(self.out.answer(3)["result"]["tools"]), 19)
+            self.assertEqual(len(self.out.answer(3)["result"]["tools"]), 20)
 
     def test_late_tools_and_a_modern_client(self):
         with unittest.mock.patch.object(m, "LIST_WAIT", 0):
@@ -1394,7 +1396,7 @@ class StartUp(Serving):
             self.assertTrue(self.gw.first_try.wait(20))
             self.send(3, "tools/list", modern=True)
             r = self.out.answer(3)["result"]
-            self.assertEqual((len(r["tools"]), r["ttlMs"]), (19, 60_000))
+            self.assertEqual((len(r["tools"]), r["ttlMs"]), (20, 60_000))
             # the modern protocol has no unsolicited notifications
             self.assertEqual([x for x in self.out.msgs() if "method" in x], [])
 
@@ -1728,7 +1730,7 @@ class Several(Serving):
         self.both()
         self.send(10, "tools/list")
         tools = {t["name"]: t for t in self.out.answer(10)["result"]["tools"]}
-        self.assertEqual(len(tools), 38)
+        self.assertEqual(len(tools), 40)
         self.assertNotIn("labgate_refresh_tools", tools)
         for name, tool in tools.items():
             for title in (tool["title"], tool["annotations"]["title"]):
@@ -1749,7 +1751,7 @@ class Several(Serving):
         with unittest.mock.patch.object(m, "tool_listing", listing):
             self.load(self.b, help_from("two"))
             names = self.names(10)
-        self.assertEqual(len(names), 20)
+        self.assertEqual(len(names), 21)
         self.assertEqual({n.partition("_")[0] for n in names}, {"one", "labgate"})
         self.assertIsNone(self.b.doc)   # so it's fetched again
 
@@ -1759,7 +1761,7 @@ class Several(Serving):
             self.initialize()
             self.load(self.a, help_from("one"))
             names = self.names(10)
-            self.assertEqual(len(names), 20)
+            self.assertEqual(len(names), 21)
             self.assertEqual(names[-2:], ["one_refresh_tools", "labgate_refresh_tools"])
             self.send(11, "tools/list", modern=True)
             self.assertEqual(self.out.answer(11)["result"]["ttlMs"], 5_000)
@@ -1772,7 +1774,7 @@ class Several(Serving):
             self.out.wait(lambda x: x.get("method") == "notifications/tools/list_changed", "list_changed")
             self.b.wait_call(0).end("from b")
             self.assertEqual(self.out.answer(12)["result"]["content"][0]["text"], "from b")
-            self.assertEqual(len(self.names(14)), 38)
+            self.assertEqual(len(self.names(14)), 40)
             self.assertEqual(len(self.a.calls), 1)
             self.send(15, "tools/list", modern=True)
             self.assertEqual(self.out.answer(15)["result"]["ttlMs"], 60_000)
@@ -1821,7 +1823,7 @@ class Several(Serving):
         self.both("same", "same")
         r = self.refresh(10, "labgate", (self.a, help_from("same")), (self.b, help_from("two")))
         self.assertFalse(r["isError"], r)
-        self.assertEqual(len(self.names(11)), 38)
+        self.assertEqual(len(self.names(11)), 40)
         self.rest(12, "same")
         self.a.wait_call(0).end()
         self.out.answer(12)
@@ -1866,7 +1868,7 @@ class Several(Serving):
         self.assertTrue(r["isError"])
         self.assertIn("18 tools from gateway one", r["content"][0]["text"])
         self.assertIn("help --json from host-b failed", r["content"][0]["text"])
-        self.assertEqual(len(self.names(11)), 38)       # b keeps its old tools
+        self.assertEqual(len(self.names(11)), 40)       # b keeps its old tools
 
     def test_a_refresh_stuck_on_one_gateway_holds_nothing_of_the_other(self):
         self.both()
@@ -1879,7 +1881,7 @@ class Several(Serving):
             self.a.answers.put(help_from("one"))        # and b doesn't answer
             self.a.wait_call(0).end()
             self.out.answer(11)
-            self.assertEqual(len(self.names(12)), 38)
+            self.assertEqual(len(self.names(12)), 40)
         self.assertNotIn(10, self.answers())
         self.b.answers.put(help_from("two"))
         self.assertFalse(self.out.answer(10)["result"]["isError"])
@@ -1903,7 +1905,7 @@ class Several(Serving):
     def test_a_gateway_named_labgate(self):
         self.both("labgate", "two")
         names = self.names(10)
-        self.assertEqual((len(names), len(set(names))), (38, 38))
+        self.assertEqual((len(names), len(set(names))), (40, 40))
         self.refresh(11, "labgate", (self.a, help_from("labgate")), (self.b, help_from("two")))
         self.assertEqual((self.a.fetches, self.b.fetches), (2, 2))
 
@@ -2686,6 +2688,82 @@ class Watch(FakeSSH):
         for args in ({}, {"camera": " "}, {"camera": "x", "quality": "best"}, {"camera": "x", "url": "y"}):
             self.assertIn("refused before sending", self.text(self.call(s, out, "gw_unvr_watch", args)))
         self.assertEqual(self.asked, [])
+
+
+class Guide(FakeSSH):
+    def test_gives_the_rules_and_the_targets_part_under_its_own_name(self):
+        s, out = self.server()
+        before = len(self.calls())
+        text = self.text(self.call(s, out, "gw_guide", {"target": "unvr"}))
+        self.assertIn("## Rules", text)
+        self.assertIn("## UniFi Protect", text)
+        self.assertTrue(text.startswith("On this gateway, the target the guide calls `unifi-protect` is `unvr`."), text)
+        self.assertIn("gw_unvr_watch", text)
+        self.assertNotIn("## Home Assistant", text)
+        self.assertNotIn("_unifi-protect_", text)       # in the part for every device too
+        self.assertIn("gw_refresh_tools", text)
+        self.assertIn("<gw>_unifi-network_backup", text)    # none of that kind here: still only an example
+        self.assertNotIn("name: labgate-api", text)     # the skill's front matter
+        self.assertEqual(len(self.calls()), before)     # nothing sent
+
+    def test_without_a_target_and_for_one_it_does_not_know(self):
+        s, out = self.server()
+        text = self.text(self.call(s, out, "gw_guide"))
+        self.assertIn("## Rules", text)
+        self.assertNotIn("(target `", text)
+        text = self.text(self.call(s, out, "gw_guide", {"target": "udm"}))   # its title isn't a kind's name
+        self.assertIn("The guide has nothing on udm", text)
+
+    def test_two_of_a_kind_each_get_their_own_tools(self):
+        doc = json.loads(FIXTURE.read_text())
+        doc["targets"].append({**next(t for t in doc["targets"] if t["name"] == "home-assistant"), "name": "ha2"})
+        self.help.write_text(json.dumps(doc))
+        s, out = self.server()
+        text = self.text(self.call(s, out, "gw_guide", {"target": "ha2"}))
+        self.assertIn("gw_ha2_ws_write", text)
+        self.assertNotIn("gw_home-assistant_", text)
+        self.assertIn("<gw>_home-assistant_ws", self.text(self.call(s, out, "gw_guide")))   # which one isn't known
+
+    def test_a_title_that_only_starts_like_a_kind(self):
+        doc = json.loads(FIXTURE.read_text())
+        next(t for t in doc["targets"] if t["name"] == "home-assistant")["title"] = "Home Assistant Voice"
+        self.help.write_text(json.dumps(doc))
+        s, out = self.server()
+        text = self.text(self.call(s, out, "gw_guide", {"target": "home-assistant"}))
+        self.assertTrue(text.startswith("The guide has nothing on home-assistant"), text)
+
+    def test_wrong_arguments(self):
+        s, out = self.server()
+        for args in ({"target": "nosuch"}, {"target": ["unvr"]}, {"device": "unvr"}, ["unvr"]):
+            r = self.call(s, out, "gw_guide", args)
+            self.assertTrue(r["isError"], args)
+            self.assertIn("one of: udm, unvr", self.text(r))
+
+    def test_no_text_no_tool(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(m.read_guide(d), [])
+            (Path(d) / "guide.md").write_text("# Somebody else's guide\n")
+            self.assertEqual(m.read_guide(d), [])
+        s, out = self.server()
+        s.guide = []
+        self.assertNotIn("gw_guide", [t["name"] for t in self.rpc(s, out, "tools/list")["result"]["tools"]])
+        self.assertEqual(self.rpc(s, out, "tools/call", {"name": "gw_guide"})["error"]["code"], -32602)
+
+    def test_a_gateways_own_guide_command_wins(self):
+        doc = json.loads(FIXTURE.read_text())
+        check = next(c for c in doc["commands"] if c["name"] == "check")
+        doc["commands"].append({**check, "name": "guide", "description": "its own"})
+        self.help.write_text(json.dumps(doc))
+        s, out = self.server()
+        tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
+        self.assertIn("its own", tools["gw_guide"]["description"])
+        before = len(self.calls())
+        self.call(s, out, "gw_guide")
+        self.assertEqual(len(self.calls()), before + 1)
+
+    def test_the_instructions_name_it(self):
+        s, out = self.server()
+        self.assertIn("_guide tool", self.rpc(s, out, "server/discover")["result"]["instructions"])
 
 
 class FindPlayer(unittest.TestCase):

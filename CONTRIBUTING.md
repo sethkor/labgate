@@ -186,7 +186,8 @@ rest. A tag push on its own releases nothing.
    What this doesn't cover:
 
    - the released gateway's code, unless the gateway you ask runs this release;
-   - the plugin's skill, since the sessions have only labgate's tools;
+   - whether an agent loads the plugin's skill, since the sessions have only labgate's tools (they can read its text
+     with the guide tool);
    - prompts that change something, fetch a picture or a file, play live video or wait for something to happen: they
      need a person there, and some act on real doors and lights;
    - Frigate, or any other device you skipped.

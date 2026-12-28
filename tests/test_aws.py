@@ -320,6 +320,8 @@ class AwsPlugin(unittest.TestCase):
             (("prod", "iam", "get-role", "--role-name", "file://etc/passwd"), "file://"),
             (("prod", "iam", "get-role", "--role-name", "HTTPS://x"), "https://"),
             (("prod", "iam", "get-role", "--x=--debug"), "starting with -"),
+            (("prod", "iam", "list-roles", "--query=--debug"), "--query: a value starting with -"),
+            (("prod", "iam", "list-roles", "--query", "-d"), "--query: a value starting with -"),
             (("prod", "iam", "list-roles", "-d"), "single-dash"),
             (("prod", "iam", "list-roles", "--region", "ap-south-1"), "isn't one of us-east-1"),
             (("prod", "iam", "list-roles", "--output", "yaml"), "only json or text"),
@@ -639,6 +641,34 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertIn("isn't for the pending key", p.stderr)
         self.assertFalse(os.path.lexists(os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki", "current")))
+
+    @unittest.skipUnless(have_openssl3(), "needs OpenSSL 3")
+    def test_install_reads_only_the_field_for_client_use(self):
+        """The words for client use anywhere else in the certificate, here a comment, don't make it one."""
+        gw = self.gateway()
+        ca = os.path.join(self.tmp, "ca")
+        ssh = self.ssh_stub(gw)
+        self.assertEqual(self.ca(ssh, "init", ca).returncode, 0)
+        p = subprocess.run([ssh, "gw", "csr"], capture_output=True, text=True, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        csr, ext, cert = (os.path.join(self.tmp, n) for n in ("csr", "ext", "cert.pem"))
+        with open(csr, "w") as f:
+            f.write(p.stdout)
+        current = os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki", "current")
+        words = "nsComment = TLS Web Client Authentication\n"
+        for lines, code in ((words, 3), (words + "extendedKeyUsage = serverAuth\n", 3),
+                            ("extendedKeyUsage = critical, serverAuth, clientAuth\n", 0)):
+            with open(ext, "w") as f:
+                f.write(lines)
+            subprocess.run(["openssl", "x509", "-req", "-in", csr, "-CA", os.path.join(ca, "ca.crt"), "-CAkey",
+                            os.path.join(ca, "ca.key"), "-set_serial", "2", "-days", "1", "-extfile", ext, "-out",
+                            cert], capture_output=True, check=True)
+            with open(cert) as crt:
+                p = subprocess.run([ssh, "gw", "install"], stdin=crt, capture_output=True, text=True, check=False)
+            self.assertEqual(p.returncode, code, (lines, p.stderr))
+            if code:
+                self.assertIn("isn't for client use", p.stderr)
+            self.assertEqual(os.path.lexists(current), code == 0, lines)
 
     def test_renew_role_runs_nothing_else(self):
         gw = self.gateway()

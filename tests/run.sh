@@ -24,7 +24,7 @@ seconds() {
     test_aws.py) echo 26 ;;
     test-labgate-listen.sh) echo 24 ;;
     test-labgate-jq.sh) echo 22 ;;
-    test_gh.py) echo 21 ;;
+    test_gh.py | test_try_prompts.py) echo 21 ;;
     test_fuzz.py) echo 20 ;;
     test-labgate-downloads.sh | test-labgate-uploads.sh) echo 18 ;;
     test-labgate-setup.sh) echo 15 ;;

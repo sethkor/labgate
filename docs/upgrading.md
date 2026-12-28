@@ -18,24 +18,82 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
-## From 0.14.1 to 0.14.2
+## From 0.14.1 to 0.15.0
 
-Run the new release's `install.sh` soon: this release hardens the gateway. There's nothing to change in `labgate.yaml`, and
-your agent can do nothing it couldn't before.
+Run the new release's `install.sh` soon: this release hardens the gateway. Your agent can do nothing it couldn't before.
+(There was no 0.14.2.) For most people there's nothing to change.
 
-- **Fewer calls count as reads.** A path with a `;`, a `\` or a `#` in it is now always a write, so a read-only target
-  refuses it. No device labgate knows needs one. A `;` or `#` in the query string, after the `?`, is judged as before.
+**Check these first.** Each stops something that worked by luck, or not at all:
+
+- **A device that redirects.** labgate no longer follows a redirect, since it checked the call for the address you gave,
+  not the next one. If a target's `url:` sends you on to another name or port, its calls now fail with `Redirected`, and
+  the error says where to. Put that address in `url:`.
+- **A quote at one end only of a value in `secrets.env`** is now part of the value. It used to be dropped. If you have
+  one there by mistake, take it out. A matching pair of quotes is still taken off.
+- **A port that can't exist** (0, or over 65535) in a `url:`, or in the GitHub plugin's `api_url:`, now stops every call,
+  and the error names the line.
+- **The plugins for GitHub and AWS:** after `install.sh`, run
+  [`packaging/gh/install-gh.sh`](github.md) or [`packaging/aws/install-aws.sh`](aws.md) again on a gateway that has one.
+  Without it, the GitHub plugin's downloads of logs and artifacts fail with `Redirected`.
+- **`--no-auto-updates`:** if you installed with it, [give it again](design.md#installshs-options), as at every upgrade.
+
+**Which calls are refused, or count as writes**
+
+- **Fewer calls count as reads.** A path with a `;`, a `\`, a `.` or `..` segment or a `//` in it is now always a write, so
+  a read-only target refuses it. No device labgate knows needs one. What's in the query string, after the `?`, is judged
+  as before.
+- **A `#` in a path is refused**, in the query string too, because what follows it never reached the device. In a value,
+  write `%23`.
+- **A path over 1,000 characters is refused**, not counting its query string. So is a body on stdin over 16 MiB.
+- **A `GET` or `HEAD` that only reads takes no body**, not even an empty `{}`: leave it out. The admin key may still send
+  one.
+- **More words after the body are refused.** They used to be dropped without a word.
 - **Home Assistant's answers that never end aren't reads any more:** its event stream, a camera's live stream and a log
   that is followed. For events, use [listen](design.md#listen-a-devices-events-for-a-while). A camera's still picture is
   still a read.
+- **The AWS plugin's `s3 ls` refuses `--query` and `--output json`**, which it used to ignore. Use
+  `s3api list-buckets` or `s3api list-objects-v2`.
+- **The AWS plugin refuses a value that starts with `-`** for `--query`, `--region`, `--output` and `--max-items`. A new
+  certificate that isn't marked for client use is refused at its install.
+- **The GitHub plugin finds more** addresses and MACs in text for a public repository, and refuses it.
+
+**What happens after a call is sent**
+
 - **Several Proxmox VE nodes: a change is never sent twice.** If a node was slow to answer, the call used to go to the next
   node too. Now only reads do that.
 - **A clearer error when a change got no answer:** the call fails with `WriteUnsure`, which says that the change may have
   been made, so check before you repeat it. In the journal it's `status=error:WriteUnsure`, where it was
   `error:URLError` or `error:TimeoutError`.
-- **A download stops after an hour.**
+- **`--jq` on an answer that isn't JSON** prints the answer as it came and exits 5. It used to exit 0, as if the filter had
+  run. An answer that is one JSON string is now filtered like any other JSON, so `--jq .` prints it in quotes.
+- **Time limits:** a download stops after an hour, and a Home Assistant `ws` call after a minute (a template gets up to 30
+  seconds more).
 
-**Going back to 0.14.1:** nothing to take out.
+**On the gateway**
+
+- **An upgrade keeps `--shared-host`.** Leaving the option out used to lock everyone but the gateway's user out of SSH on
+  that machine. Now `install.sh` sees that you used it, keeps it and says so. To give the machine over to the gateway,
+  use the new `--dedicated-host`. Going back to 0.14.1 or older, give `--shared-host` again.
+- **The journal shows the whole path of a call.** `path=` can now be about 2,000 characters long, where it was cut at 200.
+- **`install.sh` restarts sshd and journald at every full run.** Open SSH sessions stay up. It also stops at the first
+  file it can't write, and puts the old sshd settings back if sshd refuses the new ones.
+- **A `setkey-keys` file over 4,096 characters** makes `setkey` refuse every name. It used to read only the start of it.
+- **The Slack and actions timers run with less access** to the machine: no hardware, no kernel settings. Only a plugin's
+  action that uses hardware or Bluetooth needs a change: [the line to add](extending.md).
+
+**In your agent's MCP server** (the Claude Code plugin or the Claude Desktop extension; update it too)
+
+- **Times come back in your own time zone.** Devices mostly give them in UTC. The server now tells your agent to convert
+  them, and to say that they're in UTC if it can't find your zone.
+- **A request is no longer left without an answer**, and one gateway's faulty help no longer hides another gateway's
+  tools.
+
+**If you wrote a plugin:** its `allowed` is now also asked before a body on stdin is read, with `writes.UNKNOWN_BODY`; a
+verb that answers in plain text returns `http.PlainText`, or `--jq` reads the text as a JSON string; and the MCP server
+refuses help with a wrong type in it, saying which. [How to write one](extending.md) has all three.
+
+**Going back to 0.14.1:** nothing to take out. Run its `install.sh`, and a plugin's own installer, as you would for an
+upgrade.
 
 ## From 0.14.0 to 0.14.1
 

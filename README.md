@@ -436,12 +436,19 @@ over SSH, reads and writes are the same command to it.
 
 ## Install
 
-On Proxmox VE, the guided installer, `labgate-install.sh`, does it all: it makes a small Debian container on a node,
-installs labgate in it, sets up your first device and checks that it answers. You need a Proxmox VE node you can be
-root on, the computer your AI agent runs on, and an API key for one device.
+The guided installer, `labgate-install.sh`, does it all: it installs labgate, sets up your first device and checks that
+it answers. Run it as root on one of these:
 
-**1. Download it and check it.** On a Proxmox VE node, as root (put the [latest
-release](https://github.com/sethkor/labgate/releases/latest)'s number in `v`):
+- **a Proxmox VE node:** it makes a small Debian container there and installs labgate in it;
+- **any other Debian 12 or 13 machine**, such as a spare PC or a virtual machine on a NAS: it installs labgate on that
+  machine. Set the machine aside for labgate, and **don't use the one your AI agent runs on**: an agent there could get at
+  the keys ([where to run it](docs/placement.md)). (Not in 0.15.1 or older: there, use [`install.sh`](#install-by-hand).)
+
+You also need the computer your AI agent runs on, and an API key for one device.
+
+**1. Download it and check it.** On the node or the Debian machine, as root (put the [latest
+release](https://github.com/sethkor/labgate/releases/latest)'s number in `v`; no `curl` there? `apt-get install curl`
+first):
 
 ```sh
 v=X.Y.Z
@@ -465,8 +472,8 @@ gh attestation verify labgate-install.sh --bundle labgate-v$v.tar.gz.sigstore.js
   --signer-workflow sethkor/labgate/.github/workflows/release.yml --source-ref refs/heads/main
 ```
 
-If that's another computer, compare the file with the node's: `sha256sum labgate-install.sh` (`shasum -a 256` on a Mac)
-must print the same on both.
+If that's another computer, compare the file with the one you'll run: `sha256sum labgate-install.sh` (`shasum -a 256`
+on a Mac) must print the same on both.
 
 **2. Run it and answer its questions:**
 
@@ -495,12 +502,16 @@ installer numbers them:
 2. **An admin key** (optional, recommended): lets you change device keys later. Make it on the computer you work
    from, never on the agent machine, and give the address the gateway sees that computer connect from, as above
    ([docs/admin-keys.md](docs/admin-keys.md)).
-3. **The container's settings**: it suggests an ID, the host name `labgate`, a disk, the bridge `vmbr0` and an
-   address from DHCP; change any you like. A fixed address (or one reserved in your router) is best, since the agent
+3. **On Proxmox VE, the container's settings**: it suggests an ID, the host name `labgate`, a disk, the bridge `vmbr0`
+   and an address from DHCP; change any you like. A fixed address (or one reserved in your router) is best, since the agent
    connects to it.
+
+   **On a Debian machine, its other SSH logins**: keep them if SSH is how you reach that machine. Letting only labgate's
+   own user log in over SSH is safer, but then you need the machine's own screen and keyboard, or its VM console.
+   With no SSH server there yet it doesn't ask: only labgate's own user is let in.
 4. **Your first device**: its type, a short name, its address (what you type in a browser to reach it) and its API
-   key, which is typed hidden and goes straight into the container. To add more devices later, run
-   `labgate-api init --add` in the container ([how](#change-settings-or-add-a-device)).
+   key, which is typed hidden and goes straight to the gateway. To add more devices later, run
+   `labgate-api init --add` there as root ([how](#change-settings-or-add-a-device)).
 5. **Slack alerts** (optional): a webhook URL ([docs/slack.md](docs/slack.md)); press Enter to skip.
 
 At the end it checks that the device answers, then prints a `Host labgate` block to add to the agent machine's
@@ -512,8 +523,10 @@ check again. Up to 0.13.0 it prints `Host gw` and `Host gw-admin`: change them t
 **Scripted installs.** `--non-interactive` asks nothing and takes every answer from a flag
 (`bash labgate-install.sh --help` lists them all); the container settings keep their suggested values unless you
 give `--vmid`, `--hostname`, `--storage`, `--bridge`, `--vlan`, `--ip` (`dhcp`, or an address like
-`192.0.2.50/24` with `--gw`). Keys and secrets come from files, never the command line. For example, a UniFi console
-named `unifi.home.arpa`, an agent connecting from `192.0.2.10` and an admin computer at `192.0.2.20`:
+`192.0.2.50/24` with `--gw`). On a Debian machine, give `--shared-host` (keep its other SSH logins) or
+`--dedicated-host` (only labgate's user) in their place. Keys and secrets come from files, never the command line. For
+example, a UniFi console named `unifi.home.arpa`, an agent connecting from `192.0.2.10` and an admin computer at
+`192.0.2.20`:
 
 ```sh
 bash labgate-install.sh --non-interactive \
@@ -536,7 +549,8 @@ without changing anything. Its exit code says how it went:
 - **anything else** (usually 1; 130 after Ctrl-C): it refused or failed, and in most cases says why. If that
   happened after it started making the container, the container may be left part-made. The installer's own refusals
   say so and how to remove it; if it stopped any other way, look for the container in Proxmox VE (the ID it
-  suggested or you gave) and remove it (`pct stop <ID>; pct destroy <ID>`) before you run the installer again.
+  suggested or you gave) and remove it (`pct stop <ID>; pct destroy <ID>`) before you run the installer again. On a
+  Debian machine, run the installer again: it finishes what it started.
 
 Most home devices come with a certificate nothing can check, which fails the device check (exit 3): the right fix is
 in [docs/names-and-certificates.md](docs/names-and-certificates.md), and `--device-tls-insecure` turns
@@ -559,7 +573,7 @@ version tag and the tarball's sha256, from the [releases page](https://github.co
 | **Proxmox LXC** | Proxmox VE users who'd rather do each step themselves | On a node, as root: `packaging/proxmox/create-lxc.sh --keys ./authorized_keys --version vX.Y.Z --sha256 <sha256>`: an unprivileged Debian container, 1 core, 256 MB, then `install.sh` inside it |
 | **Proxmox LXC image built by pvebakery** | Proxmox VE users who rebuild guests rather than patch them | pvebakery's [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate): a container image built from a pinned release with `install.sh`, your keys supplied at launch, the device keys kept on a data volume across refreshes. An example to adapt; it hasn't been run on a real node yet |
 | **VM through cloud-init** | Any hypervisor or cloud with Debian cloud images | [`packaging/cloud-init/user-data.yaml`](packaging/cloud-init/user-data.yaml): fill in the version, sha256 and keys |
-| **install.sh** | A Debian 12/13 machine you've set aside for it | `sudo ./install.sh --keys ./authorized_keys` from the unpacked release. It installs what it needs, python3-yaml included. To see first what it would change, add `--dry-run`, which installs nothing: on a fresh machine, run `apt-get install python3-yaml` before a dry run, which needs it to read `labgate.yaml` |
+| **install.sh** | A Debian 12/13 machine you've set aside for it, if you'd rather do each step yourself than use the guided installer | `sudo ./install.sh --keys ./authorized_keys` from the unpacked release. It installs what it needs, python3-yaml included. To see first what it would change, add `--dry-run`, which installs nothing: on a fresh machine, run `apt-get install python3-yaml` before a dry run, which needs it to read `labgate.yaml` |
 | Docker | Trying it only | [Below](#try-it-in-10-minutes-docker-try-only) |
 
 Then, whichever path you took (pvebakery's example says where its keys and secrets go):

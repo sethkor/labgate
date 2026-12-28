@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329   # the answer checks are called by name (ask's CHECK), which shellcheck 0.11 can't see
-# labgate's guided installer for Proxmox VE: one command on a node, as root, then plain questions, ending with a check
-# and the agent's first command. It makes the SSH keys file, downloads and checks the pinned release, creates the
-# container with that release's create-lxc.sh (which runs install.sh inside it), writes labgate.yaml through
-# `labgate-api init`'s own render and checks, stores the device's key in the container the way setkey does, runs
-# `check`, and prints the agent's SSH command, an ~/.ssh/config block and a first read.
+# labgate's guided installer: one command, as root, then plain questions, ending with a check and the agent's first
+# command. Where it runs decides where labgate goes (HERE, below):
+#   - on a Proxmox VE node, into a container it makes there with the release's create-lxc.sh (which runs install.sh
+#     inside it);
+#   - on any other Debian 12 or 13 machine (a spare PC, a VM), onto that machine, with the release's install.sh.
+# Either way it makes the SSH keys file, downloads and checks the pinned release, writes labgate.yaml through
+# `labgate-api init`'s own render and checks, stores the device's key the way setkey does, runs `check`, and prints
+# the agent's SSH command, an ~/.ssh/config block and a first read.
 #
 #   bash labgate-install.sh                       # asks its questions
 #   bash labgate-install.sh --non-interactive ... # every answer as a flag (--help lists them)
@@ -16,6 +19,7 @@
 # (it refuses an older one: their gateway can't store a key for it). It never pipes a download into a
 # shell, and never keeps a private key: if it makes the agent's key pair, it shows the private key once and deletes it.
 set -euo pipefail
+PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin; export PATH   # Debian's plain su keeps a user's PATH, without these
 
 PROG=labgate-install
 REPO_URL=https://github.com/sethkor/labgate
@@ -36,6 +40,12 @@ CT_WEBHOOK=/root/labgate-guided-webhook
 CT_LIB=/etc/labgate/lib
 CT_HOME=/var/lib/labgate
 CT_PATH=/usr/sbin:/usr/bin:/sbin:/bin
+OS_RELEASE=${LABGATE_OS_RELEASE:-/etc/os-release}   # install.sh's own override, only so tests can fake a system
+KEYS_DEST=/etc/ssh/authorized_keys/labgate   # install.sh's
+# There from just before install.sh changes this machine until the device's key is stored: a run that stopped between
+# the two may be run again, where a finished gateway is refused (HERE only). Holds that run's answer about SSH logins
+# (shared or dedicated): by the second run there's an SSH server, so "none here yet" can't be told any more
+UNFINISHED=/etc/labgate-install-unfinished
 
 INTERACTIVE=1 DRY_RUN=0
 VERSION="" SHA256="" TARBALL=""
@@ -45,10 +55,14 @@ AGENT_IDENTITY="~/.ssh/labgate_gw" ADMIN_IDENTITY="~/.ssh/labgate_gw_admin"
 VMID="" CT_HOSTNAME="" STORAGE="" BRIDGE="" VLAN="" IP="" GW=""
 GATEWAY_NAME="" DEVICE_TYPE="" DEVICE_NAME="" DEVICE_ADDRESS="" DEVICE_URL="" DEVICE_SITE="" DEVICE_CERT=""
 DEVICE_TOKEN_ID="" DEVICE_USERNAME="" DEVICE_KEY_FILE="" DEVICE_TLS_INSECURE=0 SLACK_FILE=""
+SSH_LOGINS=""   # HERE only: shared (other users may still log in over SSH) or dedicated (only labgate's user may)
 
 usage() {
   cat <<EOF
-Usage: $0 [options]   (as root on a Proxmox VE node; without options it asks for each answer)
+Usage: $0 [options]   (as root; without options it asks for each answer)
+
+On a Proxmox VE node it installs labgate in a container it makes. On any other Debian 12 or 13 machine it installs
+labgate on that machine, which should be set aside for it and must not be the one your AI agent runs on.
 
 The release (a release's own copy of this file has both built in${PINNED_VERSION:+: $PINNED_VERSION}):
   --version vX.Y.Z           the release to install, with --sha256
@@ -69,7 +83,12 @@ Keys (who may call the gateway):
   --admin-identity PATH      (default $ADMIN_IDENTITY)
   --no-admin-key             no admin key now (add one later with install.sh --keys)
 
-Container (defaults shown before it's made):
+SSH logins (not on a Proxmox VE node; --non-interactive needs one of them if the machine has an SSH server):
+  --shared-host              leave this machine's other SSH logins as they are, yours included
+  --dedicated-host           let only the gateway's user log in over SSH (safer): you then need the machine's own
+                             screen and keyboard, or its VM console
+
+Container (on a Proxmox VE node; defaults shown before it's made):
   --vmid N --hostname NAME --storage ID --bridge BR --vlan TAG --ip dhcp|CIDR --gw ADDR
 
 Device (the first one; add more later with labgate-api init --add):
@@ -84,7 +103,7 @@ Device (the first one; add more later with labgate-api init --add):
   --device-key-file FILE     a file holding its API key, token, token secret or password (one line); never on the
                              command line
   --device-tls-insecure      don't check the device's certificate (encrypted, not verified; not recommended)
-  --gateway-name NAME        the gateway's name in logs and Slack (default: the container's host name)
+  --gateway-name NAME        the gateway's name in logs and Slack (default: the container's host name, else labgate)
   --slack-webhook FILE       a file holding a Slack webhook URL for alerts (optional)
 
   --non-interactive          ask nothing: every answer from the flags (or its default)
@@ -112,6 +131,9 @@ while [[ $# -gt 0 ]]; do
     --admin-address) ADMIN_ADDRESS=${2:?}; shift 2 ;;
     --admin-identity) ADMIN_IDENTITY=${2:?}; shift 2 ;;
     --no-admin-key) NO_ADMIN=1; shift ;;
+    --shared-host|--dedicated-host)
+      [[ -z $SSH_LOGINS || --$SSH_LOGINS-host == "$1" ]] || die "--shared-host or --dedicated-host, not both"
+      SSH_LOGINS=${1#--}; SSH_LOGINS=${SSH_LOGINS%-host}; shift ;;
     --vmid) VMID=${2:?}; shift 2 ;;
     --hostname) CT_HOSTNAME=${2:?}; shift 2 ;;
     --storage) STORAGE=${2:?}; shift 2 ;;
@@ -138,6 +160,35 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 (( ! NO_ADMIN )) || [[ -z $ADMIN_KEY$ADMIN_ADDRESS ]] || die "--no-admin-key or --admin-key/--admin-address, not both"
+
+# debian_ok: true on Debian 12 or 13 (as install.sh's check_os reads it, which checks it again)
+debian_ok() {
+  local id version
+  id=$(sed -n 's/^ID=//p' "$OS_RELEASE" 2>/dev/null | tr -d '"' | head -1)
+  version=$(sed -n 's/^VERSION_ID=//p' "$OS_RELEASE" 2>/dev/null | tr -d '"' | head -1)
+  [[ $id == debian && ( $version == 12 || $version == 13 ) ]]
+}
+# HERE: 1 installs on this machine, 0 in a container on this Proxmox VE node. A node is Debian too, so it's looked for
+# first. A dry run anywhere else shows the container's steps.
+HERE=0
+if ! command -v pct >/dev/null && ! command -v pveversion >/dev/null && [[ ! -d /etc/pve ]]; then
+  if debian_ok; then
+    HERE=1
+  elif (( ! DRY_RUN )); then
+    die "this is neither a Proxmox VE node nor Debian 12 or 13: run it on one of those"
+  fi
+fi
+# The words that differ, and how a command is run where the gateway is (IN: a prefix, empty when that's here)
+IN=()
+if (( HERE )); then
+  [[ -z $VMID$CT_HOSTNAME$STORAGE$BRIDGE$VLAN$IP$GW ]] ||
+    die "--vmid, --hostname, --storage, --bridge, --vlan, --ip and --gw are for a container on a Proxmox VE node, and this isn't one"
+  BEFORE="installing anything" ON="on this machine"
+else
+  [[ -z $SSH_LOGINS ]] ||
+    die "--shared-host and --dedicated-host are for installing on a machine of its own: in the container only labgate's user ever logs in over SSH"
+  BEFORE="making the container" ON="in the container"
+fi
 
 # --- Asking ----------------------------------------------------------------------------------------------------------
 
@@ -324,10 +375,18 @@ one_line() {
 # --- Before anything else --------------------------------------------------------------------------------------------
 
 if (( ! DRY_RUN )); then
-  [[ $(id -u) == 0 ]] || die "run this as root on a Proxmox VE node (or try --dry-run first)"
-  for c in pct pvesh pveam sha256sum tar; do
-    command -v "$c" >/dev/null || die "$c not found: run this on a Proxmox VE node, as root"
+  [[ $(id -u) == 0 ]] || die "run this as root: sudo bash $0 (or try --dry-run first)"
+  need=(sha256sum tar)
+  (( HERE )) || need+=(pct pvesh pveam)
+  if (( HERE )) && [[ -z $TARBALL ]] && ! command -v curl >/dev/null; then
+    die "curl not found, which downloads the release: run apt-get install curl, then this again"
+  fi
+  for c in "${need[@]}"; do
+    command -v "$c" >/dev/null || die "$c not found: $( (( HERE )) && echo "install it first" || echo "run this on a Proxmox VE node, as root")"
   done
+fi
+if (( HERE )) && [[ ! -e $UNFINISHED && ( -e /etc/labgate/labgate.yaml || -e $KEYS_DEST ) ]]; then
+  die "labgate is already installed on this machine: nothing was changed. To add a device, run labgate-api init --add as root. To upgrade it, see README.md, \"Upgrading and checking a release\""
 fi
 if (( INTERACTIVE )) && [[ ! -t 0 ]]; then
   die "no terminal to ask on: run it in a terminal, or give every answer as a flag with --non-interactive (--help)"
@@ -354,11 +413,28 @@ fi
 [[ -z $SHA256 || $SHA256 =~ ^[0-9a-f]{64}$ ]] || die "--sha256 must be 64 lower-case hex digits (the release page's)"
 
 cat <<EOF
-labgate guided install${VERSION:+ ($VERSION)}. It asks a few questions, then makes a small container on this node
-that holds your devices' keys, so the computer your AI agent runs on never has them.
+labgate guided install${VERSION:+ ($VERSION)}. It asks a few questions, then $( (( HERE )) && echo "installs labgate on this machine," || echo "makes a small container on this node")
+$( (( HERE )) && echo "which will hold" || echo "that holds") your devices' keys, so the computer your AI agent runs on never has them.
 EOF
 if (( INTERACTIVE )); then echo "Nothing changes until you say yes at the end. Ctrl-C stops it at any time."; fi
 (( ! DRY_RUN )) || say "dry run: nothing will change"
+if (( HERE )); then
+  if [[ -e $UNFINISHED ]]; then
+    say "an earlier run on this machine didn't finish: this one starts again, and replaces /etc/labgate/labgate.yaml and the SSH keys in $KEYS_DEST (a key pair made by that run stops working)"
+    say "if you finished that install by hand since, stop here (Ctrl-C) and delete $UNFINISHED"
+    if [[ -z $SSH_LOGINS ]]; then
+      was=$(head -c 20 "$UNFINISHED" 2>/dev/null) || was=""   # a dry run may not be root's
+      [[ $was != shared && $was != dedicated ]] || SSH_LOGINS=$was
+      [[ -z $SSH_LOGINS ]] || say "SSH logins as that run was told: --$SSH_LOGINS-host (give the other option to change it)"
+    fi
+  fi
+  if (( INTERACTIVE )); then
+    note "Use a machine set aside for labgate. If your AI agent runs on this one, it could get at the keys, which is what
+labgate is there to prevent."
+    yes_no "Is this a different machine from the one your agent runs on?" n ||
+      die "stopped: run this on another machine. Nothing was changed"
+  fi
+fi
 
 # --- 1. Keys ---------------------------------------------------------------------------------------------------------
 
@@ -368,6 +444,19 @@ through a jump host, give the jump host's address; from behind NAT (or a VPN tha
 it comes out on, such as the NAT router's (agent 192.0.2.10 behind a router at 198.51.100.7: give 198.51.100.7)."
 ask AGENT_ADDRESS --agent-address "The address the gateway sees it connect from: an IP address or DNS name (like 192.0.2.10 or agent.example.com)" "" check_from
 [[ -z $RESOLVED_NOTE ]] || say "${RESOLVED_NOTE%; }. The key will work only from $AGENT_ADDRESS: SSH's from= takes addresses, not names, so if the machine's address changes, update the key"
+# This machine's own address as the agent's: the agent would run beside the keys. A network that holds it passes: the
+# agent's machine and this one are often on the same one, and it says nothing about where the agent runs.
+# It catches a mistake and isn't a security limit: an IPv6 address spelled another way than `hostname -I` does passes
+if (( HERE )); then
+  own=" $(hostname -I 2>/dev/null || true) "
+  IFS=, read -ra froms <<<"$AGENT_ADDRESS"
+  for a in "${froms[@]}"; do
+    one=${a%/32}; [[ $a != *:* ]] || one=${a%/128}
+    if [[ $a == 127.* || $one == ::1 || $own == *" $one "* ]]; then
+      die "$a is this machine's own address: labgate must not run on the machine your agent runs on. Nothing was changed"
+    fi
+  done
+fi
 
 AGENT_PRIV=""
 # The agent's key pair made here, in memory-backed storage where there is one: the private key is kept only in this
@@ -378,7 +467,7 @@ gen_agent_key() {
   [[ -z $AGENT_KEY ]] || die "--agent-key or --generate-agent-key, not both"
   if (( DRY_RUN )); then
     AGENT_KEY="ssh-ed25519 DryRunNoKeyMade"
-    say "would make the agent's key pair, show its private key once before making the container (on a terminal, then wait for Enter), and keep neither"
+    say "would make the agent's key pair, show its private key once before $BEFORE (on a terminal, then wait for Enter), and keep neither"
     return 0
   fi
   [[ -t 1 ]] || die "--generate-agent-key shows the private key on the terminal, and this output isn't one (a log?): make the key on the agent machine and give --agent-key"
@@ -398,7 +487,7 @@ elif [[ -z $AGENT_KEY ]] && (( INTERACTIVE )); then
   note "Its SSH public key. Best made on the agent machine itself: ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw
 then paste the line from ~/.ssh/labgate_gw.pub here (it starts ssh-ed25519), or give that file's path.
 No key yet? Type make and one is made here: its private key is shown once, after you say yes
-and before the container is made, for you to copy; it's never kept."
+and before $BEFORE, for you to copy; it's never kept."
   ask AGENT_KEY --agent-key "The agent's public key, its .pub file, or make" "" check_key_or_make
   if [[ $AGENT_KEY == make ]]; then AGENT_KEY=""; GEN_AGENT_KEY=1; gen_agent_key; fi
 else
@@ -423,7 +512,7 @@ if (( ! NO_ADMIN )); then
   ask ADMIN_ADDRESS --admin-address "The address the gateway sees the computer you work from connect from (IP address or DNS name; see step 1)" "" check_from
   [[ -z $RESOLVED_NOTE ]] || say "${RESOLVED_NOTE%; }"
 else
-  say "no admin key: you can still change keys from this node (pct enter), or add one later"
+  say "no admin key: you can still change keys $( (( HERE )) && echo "as root on this machine" || echo "from this node (pct enter)"), or add one later"
 fi
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -435,7 +524,28 @@ KEYS=$work/authorized_keys
 } > "$KEYS"
 chmod 0600 "$KEYS"
 
-# --- 2. Container ----------------------------------------------------------------------------------------------------
+# --- 2. Container, or this machine's SSH logins ----------------------------------------------------------------------
+
+# On this machine: install.sh by default lets only the gateway's user log in over SSH, which on a machine with no
+# screen would shut out whoever is installing it. So it's asked, and --non-interactive never guesses.
+ssh_logins() {
+  if [[ -z $SSH_LOGINS ]]; then
+    if [[ ! -x /usr/sbin/sshd ]]; then
+      SSH_LOGINS=dedicated   # nobody logs in over SSH yet, so nobody is shut out
+      say "this machine has no SSH server yet: one is installed, and only the gateway's user can log in through it"
+      return 0
+    fi
+    (( INTERACTIVE )) ||
+      die "give --shared-host (other SSH logins to this machine stay as they are) or --dedicated-host (only labgate's user can log in over SSH)"
+    note "3. SSH logins to this machine. Safest is to let only labgate's own user in over SSH. But then nobody else can log
+in that way, you included: you'd need this machine's own screen and keyboard, or its VM console."
+    if yes_no "Keep the other SSH logins as they are? (say yes if SSH is how you reach this machine)" y; then
+      SSH_LOGINS=shared
+    else
+      SSH_LOGINS=dedicated
+    fi
+  fi
+}
 
 default_storage() {
   local list s
@@ -443,62 +553,66 @@ default_storage() {
   for s in local-lvm local-zfs; do grep -qx "$s" <<<"$list" && { echo "$s"; return; }; done
   echo "${list%%$'\n'*}" | grep . || echo local-lvm
 }
-if [[ -z $VMID ]]; then
-  if command -v pvesh >/dev/null; then
-    VMID_DEF=$(pvesh get /cluster/nextid) || die "couldn't ask Proxmox VE for a free container ID (pvesh get /cluster/nextid): give --vmid"
+
+container_settings() {
+  if [[ -z $VMID ]]; then
+    if command -v pvesh >/dev/null; then
+      VMID_DEF=$(pvesh get /cluster/nextid) || die "couldn't ask Proxmox VE for a free container ID (pvesh get /cluster/nextid): give --vmid"
+    else
+      VMID_DEF=900
+    fi
   else
-    VMID_DEF=900
+    VMID_DEF=$VMID
   fi
-else
-  VMID_DEF=$VMID
-fi
-STORAGE_DEF=${STORAGE:-$(default_storage)}
-note "3. The container that runs the gateway: Debian, 1 core, 256 MB memory, 2 GB disk. Suggested settings:
+  STORAGE_DEF=${STORAGE:-$(default_storage)}
+  note "3. The container that runs the gateway: Debian, 1 core, 256 MB memory, 2 GB disk. Suggested settings:
    ID $VMID_DEF, host name ${CT_HOSTNAME:-labgate}, disk on $STORAGE_DEF, network ${BRIDGE:-vmbr0}${VLAN:+ (VLAN $VLAN)}, address ${IP:-from DHCP}
 A fixed address is better than DHCP's (the agent connects to it); you can also reserve one in your router."
-change=0
-(( INTERACTIVE )) && yes_no "Change any of these?" n && change=1
-if (( change )); then
-  ask VMID --vmid "Container ID" "$VMID_DEF" check_vmid
-  ask CT_HOSTNAME --hostname "Host name" labgate check_hostname
-  ask STORAGE --storage "Storage for its disk" "$STORAGE_DEF" check_word
-  ask BRIDGE --bridge "Network bridge" vmbr0 check_word
-  ask VLAN --vlan "VLAN (none if you don't use VLANs)" none check_vlan
-  ask IP --ip "Address: dhcp, or a fixed one with its network size (192.0.2.50/24)" dhcp check_ip
-  [[ $IP == dhcp ]] || ask GW --gw "Its router (gateway) address" "" check_gw
-else
-  VMID=${VMID:-$VMID_DEF} STORAGE=$STORAGE_DEF
-  check_vmid "$VMID" || die "--vmid: $ERR"
-  check_hostname "${CT_HOSTNAME:=labgate}" || die "--hostname: $ERR"
-  check_word "$STORAGE" || die "--storage: $ERR"
-  check_word "${BRIDGE:=vmbr0}" || die "--bridge: $ERR"
-  [[ -z $VLAN ]] || check_vlan "$VLAN" || die "--vlan: $ERR"
-  check_ip "${IP:=dhcp}" || die "--ip: $ERR"
-  [[ -z $GW ]] || check_gw "$GW" || die "--gw: $ERR"
-fi
-[[ $VLAN != none ]] || VLAN=""
-GW_NONE=0; [[ $GW != none ]] || { GW=""; GW_NONE=1; }
-[[ -z $GW || $IP != dhcp ]] || die "--gw goes with a fixed --ip"
-# A gateway container left by an earlier run that stopped part-way still lets its keys in: refuse to make a second.
-# And an ID that's taken anywhere in the cluster (a VM's too): create-lxc.sh would fail on it, and the advice after that
-# failure isn't for someone else's guest. /cluster/nextid with a vmid says whether that one is free.
-if (( ! DRY_RUN )); then
-  pvesh get /cluster/nextid --vmid "$VMID" >/dev/null ||
-    die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say, above): pick another container ID (--vmid)"
-  # On any node in the cluster: "<vmid> <node>" of the first container with that name. If the cluster's guests
-  # can't be listed, this check is skipped with a warning (fails open: create-lxc.sh still refuses a taken ID).
-  # python3 is on every Proxmox VE node (ifupdown2 is written in it).
-  old=$(pvesh get /cluster/resources --type vm --output-format json 2>/dev/null | python3 -I -c '
+  change=0
+  (( INTERACTIVE )) && yes_no "Change any of these?" n && change=1
+  if (( change )); then
+    ask VMID --vmid "Container ID" "$VMID_DEF" check_vmid
+    ask CT_HOSTNAME --hostname "Host name" labgate check_hostname
+    ask STORAGE --storage "Storage for its disk" "$STORAGE_DEF" check_word
+    ask BRIDGE --bridge "Network bridge" vmbr0 check_word
+    ask VLAN --vlan "VLAN (none if you don't use VLANs)" none check_vlan
+    ask IP --ip "Address: dhcp, or a fixed one with its network size (192.0.2.50/24)" dhcp check_ip
+    [[ $IP == dhcp ]] || ask GW --gw "Its router (gateway) address" "" check_gw
+  else
+    VMID=${VMID:-$VMID_DEF} STORAGE=$STORAGE_DEF
+    check_vmid "$VMID" || die "--vmid: $ERR"
+    check_hostname "${CT_HOSTNAME:=labgate}" || die "--hostname: $ERR"
+    check_word "$STORAGE" || die "--storage: $ERR"
+    check_word "${BRIDGE:=vmbr0}" || die "--bridge: $ERR"
+    [[ -z $VLAN ]] || check_vlan "$VLAN" || die "--vlan: $ERR"
+    check_ip "${IP:=dhcp}" || die "--ip: $ERR"
+    [[ -z $GW ]] || check_gw "$GW" || die "--gw: $ERR"
+  fi
+  [[ $VLAN != none ]] || VLAN=""
+  GW_NONE=0; [[ $GW != none ]] || { GW=""; GW_NONE=1; }
+  [[ -z $GW || $IP != dhcp ]] || die "--gw goes with a fixed --ip"
+  # A gateway container left by an earlier run that stopped part-way still lets its keys in: refuse to make a second.
+  # And an ID that's taken anywhere in the cluster (a VM's too): create-lxc.sh would fail on it, and the advice after that
+  # failure isn't for someone else's guest. /cluster/nextid with a vmid says whether that one is free.
+  if (( ! DRY_RUN )); then
+    pvesh get /cluster/nextid --vmid "$VMID" >/dev/null ||
+      die "ID $VMID is already used by a guest in this cluster (or Proxmox VE couldn't say, above): pick another container ID (--vmid)"
+    # On any node in the cluster: "<vmid> <node>" of the first container with that name. If the cluster's guests
+    # can't be listed, this check is skipped with a warning (fails open: create-lxc.sh still refuses a taken ID).
+    # python3 is on every Proxmox VE node (ifupdown2 is written in it).
+    old=$(pvesh get /cluster/resources --type vm --output-format json 2>/dev/null | python3 -I -c '
 import json, sys
 print(next(("%s %s" % (r.get("vmid"), r.get("node")) for r in json.load(sys.stdin)
             if r.get("type") == "lxc" and r.get("name") == sys.argv[1]), ""))' "$CT_HOSTNAME" 2>/dev/null) ||
-    { old=""; say "warning: couldn't list the cluster's guests, so an earlier run's container wasn't looked for"; }
-  [[ -z $old ]] ||
-    die "container ${old% *} on node ${old#* } is already called $CT_HOSTNAME (an earlier run's?): remove it first (on that node: pct stop ${old% *}; pct destroy ${old% *}) if it's a leftover, or give another --hostname"
-fi
-if [[ $IP != dhcp && -z $GW && $GW_NONE == 0 ]]; then
-  die "a fixed --ip needs --gw: your router's address (without one the container can't reach the internet to install), or --gw none"
-fi
+      { old=""; say "warning: couldn't list the cluster's guests, so an earlier run's container wasn't looked for"; }
+    [[ -z $old ]] ||
+      die "container ${old% *} on node ${old#* } is already called $CT_HOSTNAME (an earlier run's?): remove it first (on that node: pct stop ${old% *}; pct destroy ${old% *}) if it's a leftover, or give another --hostname"
+  fi
+  if [[ $IP != dhcp && -z $GW && $GW_NONE == 0 ]]; then
+    die "a fixed --ip needs --gw: your router's address (without one the container can't reach the internet to install), or --gw none"
+  fi
+}
+if (( HERE )); then ssh_logins; else container_settings; fi
 
 # --- 3. Device -------------------------------------------------------------------------------------------------------
 
@@ -582,7 +696,7 @@ case $DEVICE_TYPE in
     SECRET_HELP="In Frigate, under Settings, Users, add a user for labgate with the viewer role." ;;
 esac
 note "Its $SECRET_WHAT. $SECRET_HELP
-It goes straight into the container and is never shown or kept here. labgate only reads with it until you allow
+$( (( HERE )) && echo "It's kept on this machine, readable only by root and labgate's own user, and never shown." || echo "It goes straight into the container and is never shown or kept here.") labgate only reads with it until you allow
 writes in labgate.yaml."
 # The key names the gateway itself refuses for a device (config.py's RESERVED_KEYS and its SLACK rule, and the
 # plugins' secrets: gateway.PLUGIN_SECRET_KEYS; its _URL and _TLS_INSECURE endings can't match a key name made
@@ -651,7 +765,9 @@ fi
 
 note "Ready. This will:
   - $([[ -n $VERSION ]] && echo "download labgate $VERSION" || echo "use $TARBALL"), and check its sha256${SHA256:+ ($SHA256)}
-  - create container $VMID ($CT_HOSTNAME) on $STORAGE, network $BRIDGE${VLAN:+ VLAN $VLAN}, address $IP, and install labgate in it
+  - $( (( HERE )) && echo "install labgate on this machine, with the Debian packages it needs and automatic security updates
+  - $( [[ $SSH_LOGINS == shared ]] && echo "leave this machine's other SSH logins as they are" || echo "let ONLY labgate's user log in to this machine over SSH: nobody else, you included")" ||
+    echo "create container $VMID ($CT_HOSTNAME) on $STORAGE, network $BRIDGE${VLAN:+ VLAN $VLAN}, address $IP, and install labgate in it")
   - let the agent's key in from $AGENT_ADDRESS (API calls only)$( (( NO_ADMIN )) || echo "
   - let your admin key in from $ADMIN_ADDRESS (also setkey and delkey)")
   - add $DEVICE_NAME ($DEVICE_TYPE) at $DEVICE_URL${DEVICE_SITE:+, site $DEVICE_SITE}, read-only, and store its $SECRET_WHAT as $SECRET_NAME${DEVICE_USERNAME:+ and its user name as ${PREFIX}_USERNAME}
@@ -696,6 +812,9 @@ if [[ -f $TARBALL ]]; then
   # Nor can a release from before this device's type (a target's file is its type, - as _) load its labgate.yaml
   [[ -f $SRC/lib/labgate/targets/${DEVICE_TYPE//-/_}.py ]] ||
     die "$(basename "$TARBALL") is a release from before labgate had $DEVICE_TYPE: use a newer release. Nothing was changed"
+  # On this machine its install.sh is always told about SSH logins, with an option that came in 0.15.0
+  (( ! HERE )) || grep -q '^ *--dedicated-host) ' "$SRC/install.sh" ||
+    die "$(basename "$TARBALL") is a release from before 0.15.0, which this installer can't put on a plain Debian machine: use a newer release. Nothing was changed"
   say "release checked: sha256 $SHA256"
   # The keys file, checked by the release's own install.sh (the rules the gateway itself keeps)
   bash "$SRC/install.sh" --check-keys --keys "$KEYS" || die "the keys file above was refused: nothing was changed"
@@ -703,18 +822,29 @@ fi
 
 # --- The container ---------------------------------------------------------------------------------------------------
 
-lxc=(--keys "$KEYS" --tarball "$TARBALL" --sha256 "$SHA256" --vmid "$VMID" --hostname "$CT_HOSTNAME"
+lxc=()
+(( HERE )) || lxc=(--keys "$KEYS" --tarball "$TARBALL" --sha256 "$SHA256" --vmid "$VMID" --hostname "$CT_HOSTNAME"
      --storage "$STORAGE" --bridge "$BRIDGE" --ip "$IP")
 [[ -z $VLAN ]] || lxc+=(--vlan "$VLAN")
 [[ -z $GW ]] || lxc+=(--gw "$GW")
-if (( DRY_RUN )); then
+if (( DRY_RUN && HERE )); then
+  # install.sh's own dry run reads labgate.yaml, so it needs python3-yaml, which a new machine hasn't got yet
+  if [[ -n $SRC ]] && python3 -I -c 'import yaml' 2>/dev/null; then
+    bash "$SRC/install.sh" --dry-run --keys "$KEYS" "--$SSH_LOGINS-host"
+  else
+    run "<the release's install.sh>" --keys "$KEYS" --config "<labgate.yaml>" "--$SSH_LOGINS-host"
+    say "install.sh's own commands aren't shown: that needs --tarball FILE (the release's tarball) and python3-yaml"
+  fi
+elif (( DRY_RUN )); then
   if [[ -n $SRC ]]; then
     bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" --dry-run
   else
     run "<the release's packaging/proxmox/create-lxc.sh>" "${lxc[@]}"
     say "a dry run without --tarball downloads nothing, so the keys file isn't checked by install.sh, the release isn't checked to be new enough for this installer and for $DEVICE_TYPE, and create-lxc.sh's own commands aren't shown: give --tarball FILE (the release's tarball) for those"
   fi
-  say "would then, in container $VMID: write labgate.yaml (gateway $GATEWAY_NAME; $DEVICE_NAME, $DEVICE_TYPE, $DEVICE_URL, read-only) through init's checks and install it with install.sh --config$([[ $WEBHOOK == none ]] || echo " --slack-webhook")"
+fi
+if (( DRY_RUN )); then
+  say "would $( (( HERE )) && echo "also, on this machine" || echo "then, in container $VMID"): write labgate.yaml (gateway $GATEWAY_NAME; $DEVICE_NAME, $DEVICE_TYPE, $DEVICE_URL, read-only) through init's checks and install it with install.sh --config$([[ $WEBHOOK == none ]] || echo " --slack-webhook")"
   say "would store $SECRET_NAME${DEVICE_TOKEN_ID:+ and ${PREFIX}_TOKEN_ID}${DEVICE_USERNAME:+ and ${PREFIX}_USERNAME}$( (( ! DEVICE_TLS_INSECURE )) || echo " and ${PREFIX}_TLS_INSECURE") as setkey does, then run labgate-api check"
   exit 0
 fi
@@ -730,17 +860,12 @@ $AGENT_PRIV
 ========================================================================================================================
 EOF
   AGENT_PRIV=""
-  # Making the container prints a lot, which could scroll the key away before it's copied (a web shell keeps little)
+  # What comes next prints a lot, which could scroll the key away before it's copied (a web shell keeps little)
   if [[ -t 0 ]]; then
-    read -r -p "Saved it? Press Enter to make the container: " _ || die "the input ended: nothing was changed (the key above isn't used anywhere yet)"
+    read -r -p "Saved it? Press Enter to $( (( HERE )) && echo "install labgate" || echo "make the container"): " _ || die "the input ended: nothing was changed (the key above isn't used anywhere yet)"
   fi
 fi
-bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" ||
-  die "creating the container failed (above). If the lines above say container $VMID was left, do what they say before you run this again"
-say "(create-lxc.sh's \"next:\" line above is for a manual install: this installer does those steps itself)"
-LEFT="container $VMID is made but not finished, and it already lets the keys above in: remove it (pct stop $VMID; pct destroy $VMID) before you run this again, or finish it by hand (README.md, Install)"
-
-# In the container: Python with the gateway's own modules (/etc/labgate/lib), as root for the config and as the
+# Where the gateway is: Python with the gateway's own modules (/etc/labgate/lib), as root for the config and as the
 # gateway user for its keys. Never a secret on a command line: the key value goes in on stdin.
 PY=$(cat <<'PY'
 import os, sys
@@ -771,13 +896,13 @@ if cmd == "config":
 elif cmd == "setkey":
     # setkey's own checks and lock (labgate.keys.store), the value from stdin rather than a terminal
     from labgate import gateway, keys, policy
-    name = args[0]
+    name, where = args
     n = keys.store(name, sys.stdin.readline())
     print(f"{P}: {name} stored ({n} characters)")
     # setkey's audit line is written only for an SSH caller: a notice line under the gateway's name instead (outside
     # the audit lines' format), so the change is on record even with notify: none; and with a notifier, the same line
     # setkey posts (a certificate override with its emergency icon). Never the value.
-    text = (f"{keys._icon('setkey', name)} {gateway.GW}: the guided installer, on the Proxmox VE node: "
+    text = (f"{keys._icon('setkey', name)} {gateway.GW}: the guided installer, on {where}: "
             f"`setkey {name}` saved")
     policy.journal_notice(text)
     if policy.notifying() and not policy.post(text):
@@ -786,42 +911,74 @@ else:
     sys.exit(f"{P}: unknown helper command {cmd}")
 PY
 )
-# as_gw CMD...: CMD in the container as the gateway user, in a session of its own, its output stripped to plain text
+# as_gw CMD...: CMD where the gateway is, as the gateway user, in a session of its own, its output stripped to plain text
 # and given at most 15 minutes, as install.sh's as_user does (nothing it prints can drive your terminal). Its stdin is
 # the caller's: a pipe for a key, /dev/null for check (run_check), never this terminal.
 as_gw() {
-  timeout -k 10 900 pct exec "$VMID" -- setsid -w runuser -u labgate -- env -i HOME=$CT_HOME PATH=$CT_PATH "$@" 2>&1 |
+  timeout -k 10 900 "${IN[@]}" setsid -w runuser -u labgate -- env -i HOME=$CT_HOME PATH=$CT_PATH "$@" 2>&1 |
     LC_ALL=C tr -cd '\11\12\40-\176'
 }
+SETKEY_FROM="$( (( HERE )) && echo "the gateway itself" || echo "the Proxmox VE node")"
 ct_setkey() {   # ct_setkey NAME VALUE
-  printf '%s\n' "$2" | as_gw python3 -I -c "$PY" "$CT_LIB" setkey "$1" || die "storing $1 failed (above): $LEFT"
+  printf '%s\n' "$2" | as_gw python3 -I -c "$PY" "$CT_LIB" setkey "$1" "$SETKEY_FROM" || die "storing $1 failed (above): $LEFT"
 }
 
-say "writing labgate.yaml in container $VMID"
 cfg_site=""; [[ $DEVICE_TYPE != unifi-network ]] || cfg_site=$DEVICE_SITE
 if [[ $WEBHOOK == none ]]; then notify=none wfile=""; else notify=slack wfile=/etc/labgate/slack-webhook; fi
-pct exec "$VMID" -- python3 -I -c "$PY" "$CT_LIB" config "$CT_CONFIG" "$GATEWAY_NAME" "$notify" "$wfile" \
-  "$DEVICE_NAME" "$DEVICE_TYPE" "$DEVICE_URL" "$cfg_site" "$DEVICE_CERT" || die "labgate.yaml wasn't written (above): $LEFT"
-# Installed by the release's own install.sh, which checks it again (and the webhook) before it's used
-pct push "$VMID" "$TARBALL" /root/labgate.tar.gz --perms 0600 || die "couldn't copy the release into container $VMID: $LEFT"
-iargs=(--config "$CT_CONFIG")
-if [[ $WEBHOOK != none ]]; then
-  pct push "$VMID" "$work/slack-webhook" "$CT_WEBHOOK" --perms 0600 || die "couldn't copy the webhook into container $VMID: $LEFT"
-  iargs+=(--slack-webhook "$CT_WEBHOOK")
-fi
-pct exec "$VMID" -- sh -c 'rm -rf /root/labgate-src && mkdir /root/labgate-src && tar -xzf /root/labgate.tar.gz -C /root/labgate-src --strip-components=1' ||
-  die "couldn't unpack the release in container $VMID: $LEFT"
-pct exec "$VMID" -- /root/labgate-src/install.sh "${iargs[@]}" || die "install.sh refused the config (above): $LEFT"
-pct exec "$VMID" -- rm -rf /root/labgate.tar.gz /root/labgate-src "$CT_CONFIG" "$CT_WEBHOOK" ||
-  say "warning: couldn't remove the copies in container $VMID's /root (the release, its config and webhook): remove them by hand"
-say "(install.sh's \"Next:\" line above is for a manual install: this installer does those steps itself)"
+cfg=("$GATEWAY_NAME" "$notify" "$wfile" "$DEVICE_NAME" "$DEVICE_TYPE" "$DEVICE_URL" "$cfg_site" "$DEVICE_CERT")
 
-say "storing the device's $SECRET_WHAT in container $VMID"
+install_in_container() {
+  bash "$SRC/packaging/proxmox/create-lxc.sh" "${lxc[@]}" ||
+    die "creating the container failed (above). If the lines above say container $VMID was left, do what they say before you run this again"
+  say "(create-lxc.sh's \"next:\" line above is for a manual install: this installer does those steps itself)"
+  LEFT="container $VMID is made but not finished, and it already lets the keys above in: remove it (pct stop $VMID; pct destroy $VMID) before you run this again, or finish it by hand (README.md, Install)"
+  IN=(pct exec "$VMID" --)
+  say "writing labgate.yaml in container $VMID"
+  pct exec "$VMID" -- python3 -I -c "$PY" "$CT_LIB" config "$CT_CONFIG" "${cfg[@]}" || die "labgate.yaml wasn't written (above): $LEFT"
+  # Installed by the release's own install.sh, which checks it again (and the webhook) before it's used
+  pct push "$VMID" "$TARBALL" /root/labgate.tar.gz --perms 0600 || die "couldn't copy the release into container $VMID: $LEFT"
+  iargs=(--config "$CT_CONFIG")
+  if [[ $WEBHOOK != none ]]; then
+    pct push "$VMID" "$work/slack-webhook" "$CT_WEBHOOK" --perms 0600 || die "couldn't copy the webhook into container $VMID: $LEFT"
+    iargs+=(--slack-webhook "$CT_WEBHOOK")
+  fi
+  pct exec "$VMID" -- sh -c 'rm -rf /root/labgate-src && mkdir /root/labgate-src && tar -xzf /root/labgate.tar.gz -C /root/labgate-src --strip-components=1' ||
+    die "couldn't unpack the release in container $VMID: $LEFT"
+  pct exec "$VMID" -- /root/labgate-src/install.sh "${iargs[@]}" || die "install.sh refused the config (above): $LEFT"
+  pct exec "$VMID" -- rm -rf /root/labgate.tar.gz /root/labgate-src "$CT_CONFIG" "$CT_WEBHOOK" ||
+    say "warning: couldn't remove the copies in container $VMID's /root (the release, its config and webhook): remove them by hand"
+  say "(install.sh's \"Next:\" line above is for a manual install: this installer does those steps itself)"
+}
+
+# On this machine labgate.yaml is made first, with the release's own code, so one run of install.sh puts everything in
+# place: the gateway never runs with the example's settings
+install_here() {
+  if ! python3 -I -c 'import yaml' 2>/dev/null; then
+    say "installing python3-yaml, which reads and checks labgate.yaml"
+    local apt=(env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600)
+    if ! "${apt[@]}" update -q || ! "${apt[@]}" install -y -q --no-install-recommends python3 python3-yaml; then
+      die "couldn't install python3-yaml (above): labgate isn't installed. Check that this machine reaches the internet, then run this again"
+    fi
+  fi
+  python3 -I -c "$PY" "$SRC/lib" config "$work/labgate.yaml" "${cfg[@]}" ||
+    die "labgate.yaml wasn't written (above): labgate isn't installed"
+  local args=(--keys "$KEYS" --config "$work/labgate.yaml" "--$SSH_LOGINS-host")
+  [[ $WEBHOOK == none ]] || args+=(--slack-webhook "$work/slack-webhook")
+  LEFT="labgate is only partly installed on this machine, and may already let the keys above in: run this installer again to finish it (or finish by hand, then delete $UNFINISHED)"
+  echo "$SSH_LOGINS" > "$UNFINISHED" || die "couldn't write $UNFINISHED: labgate isn't installed"
+  bash "$SRC/install.sh" "${args[@]}" || die "install.sh failed (above): $LEFT"
+  say "(install.sh's \"Next:\" line above is for a manual install: this installer does those steps itself)"
+}
+
+if (( HERE )); then install_here; else install_in_container; fi
+
+say "storing the device's $SECRET_WHAT $ON"
 ct_setkey "$SECRET_NAME" "$DEVICE_SECRET"
 DEVICE_SECRET=""
 [[ -z $DEVICE_TOKEN_ID ]] || ct_setkey "${PREFIX}_TOKEN_ID" "$DEVICE_TOKEN_ID"
 [[ -z $DEVICE_USERNAME ]] || ct_setkey "${PREFIX}_USERNAME" "$DEVICE_USERNAME"
 (( ! DEVICE_TLS_INSECURE )) || ct_setkey "${PREFIX}_TLS_INSECURE" 1
+(( ! HERE )) || rm -f "$UNFINISHED"
 
 # --- Check -----------------------------------------------------------------------------------------------------------
 
@@ -839,14 +996,14 @@ if ! run_check; then
     note "The gateway couldn't check $DEVICE_NAME's certificate: most home devices come with one that nothing can check.
 The right fix is a certificate the gateway can check (docs/names-and-certificates.md). For now you can turn the check
 off for this device: the connection stays encrypted, but something on your network could pretend to be it.
-Turn it back on later: $( (( NO_ADMIN )) && echo "on this node, pct enter $VMID, then remove ${PREFIX}_TLS_INSECURE from the gateway user's secrets.env" || echo "ssh labgate-admin delkey ${PREFIX}_TLS_INSECURE")"
+Turn it back on later: $( (( NO_ADMIN )) && echo "$( (( HERE )) && echo "as root on this machine," || echo "on this node, pct enter $VMID, then") remove ${PREFIX}_TLS_INSECURE from the gateway user's secrets.env" || echo "ssh labgate-admin delkey ${PREFIX}_TLS_INSECURE")"
     if (( INTERACTIVE )) && yes_no "Turn off certificate checks for $DEVICE_NAME for now?" n; then
       # The gateway is installed and its key stored by now: a failure here is said, and the run goes on to print how
       # to connect (and exits 3), rather than dying with advice to remove a working gateway
-      if printf '1\n' | as_gw python3 -I -c "$PY" "$CT_LIB" setkey "${PREFIX}_TLS_INSECURE"; then
+      if printf '1\n' | as_gw python3 -I -c "$PY" "$CT_LIB" setkey "${PREFIX}_TLS_INSECURE" "$SETKEY_FROM"; then
         run_check && OK=1
       else
-        say "warning: the override wasn't stored (above). Set it later: $( (( NO_ADMIN )) && echo "pct enter $VMID, then add ${PREFIX}_TLS_INSECURE=1 to the gateway user's secrets.env" || echo "ssh labgate-admin setkey ${PREFIX}_TLS_INSECURE (the Host block below), and type 1")"
+        say "warning: the override wasn't stored (above). Set it later: $( (( NO_ADMIN )) && echo "$( (( HERE )) && echo "as root on this machine," || echo "pct enter $VMID, then") add ${PREFIX}_TLS_INSECURE=1 to the gateway user's secrets.env" || echo "ssh labgate-admin setkey ${PREFIX}_TLS_INSECURE (the Host block below), and type 1")"
       fi
     fi
   fi
@@ -854,9 +1011,15 @@ fi
 
 # --- What the agent runs ---------------------------------------------------------------------------------------------
 
-ADDR=$(pct exec "$VMID" -- hostname -I 2>/dev/null | awk '{print $1}') || ADDR=""
-ADDR=${ADDR:-"<the container's address>"}
-HOSTKEY=$(pct exec "$VMID" -- ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $2}') || HOSTKEY=""
+ADDR=$("${IN[@]}" hostname -I 2>/dev/null | awk '{print $1}') || ADDR=""
+ADDR=${ADDR:-"<the gateway's address>"}
+MORE=""   # a PC with several network ports: the first may not be the one the agent reaches
+if (( HERE )); then
+  all=$(hostname -I 2>/dev/null) || all=""
+  read -ra addrs <<<"$all"
+  (( ${#addrs[@]} < 2 )) || MORE="This machine has several addresses (${addrs[*]}): use the one the agent can reach."
+fi
+HOSTKEY=$("${IN[@]}" ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $2}') || HOSTKEY=""
 TRUST="The first time, ssh asks whether to trust the gateway."
 [[ -z $HOSTKEY ]] || TRUST="The first time, ssh asks whether to trust the gateway: its key's fingerprint is $HOSTKEY,
 so say yes only if that's the one it shows."
@@ -871,8 +1034,9 @@ esac
 
 cat <<EOF
 
-labgate is running in container $VMID ($CT_HOSTNAME) at $ADDR.
-$([[ $IP == dhcp ]] && echo "Its address came from DHCP: reserve it in your router so it doesn't change.")
+labgate is running $( (( HERE )) && echo "on this machine" || echo "in container $VMID ($CT_HOSTNAME)") at $ADDR.
+$( (( HERE )) && echo "If its address comes from DHCP, reserve it in your router so it doesn't change." || true)$([[ $IP == dhcp ]] && echo "Its address came from DHCP: reserve it in your router so it doesn't change.")${MORE:+
+$MORE}
 
 On the agent machine, add this to ~/.ssh/config:
 
@@ -911,7 +1075,7 @@ fi
 cat <<EOF
 
 $PROG: installed, but $DEVICE_NAME didn't answer the check yet (above). Common causes: the URL or the key is wrong,
-the device's certificate can't be checked (docs/names-and-certificates.md), or the container can't reach the device.
-Fix it, then check again on this node: pct exec $VMID -- runuser -u labgate -- /etc/labgate/labgate-api check
+the device's certificate can't be checked (docs/names-and-certificates.md), or $( (( HERE )) && echo "this machine" || echo "the container") can't reach the device.
+Fix it, then check again $( (( HERE )) && echo "as root on this machine: " || echo "on this node: pct exec $VMID -- ")runuser -u labgate -- /etc/labgate/labgate-api check
 EOF
 exit 3

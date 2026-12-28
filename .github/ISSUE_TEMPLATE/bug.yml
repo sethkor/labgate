@@ -20,6 +20,8 @@ body:
     attributes:
       label: How it's installed
       options:
+        - Guided installer on Proxmox VE (labgate-install.sh)
+        - Guided installer on a Debian machine (labgate-install.sh)
         - Proxmox LXC (packaging/proxmox/create-lxc.sh)
         - Proxmox LXC image built by pvebakery (its labgate example)
         - VM through cloud-init (packaging/cloud-init)

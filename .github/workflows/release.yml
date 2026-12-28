@@ -191,8 +191,9 @@ jobs:
             printf 'labgate %s\n\n%s\n\n' "$TAG" "$(cat summary/summary.md)"
             printf 'sha256 of %s:\n\n    %s\n\n' "$tarball" "$sha"
             printf 'Pin both the version and the sha256 (README.md, "Install").\n\n'
-            printf 'On Proxmox VE, the guided installer (labgate-install.sh) has this version and that sha256 built\n'
-            printf 'in. Check its own sha256 before you run it (as root on a node; it asks its questions):\n\n'
+            printf 'On Proxmox VE or a Debian 12 or 13 machine, the guided installer (labgate-install.sh) has this\n'
+            printf 'version and that sha256 built in. Check its own sha256 before you run it (as root; it asks its\n'
+            printf 'questions):\n\n'
             printf '    %s  labgate-install.sh\n\n' "$isha"
             printf '    curl -fLO https://github.com/%s/releases/download/%s/labgate-install.sh\n' "$GH_REPO" "$TAG"
             printf '    echo "%s  labgate-install.sh" | sha256sum -c - && bash labgate-install.sh\n\n' "$isha"

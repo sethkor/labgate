@@ -9,7 +9,7 @@ not also be able to read the gateway's files or memory.
 |---|---|
 | **Its own unprivileged LXC container** on a hypervisor (for example Proxmox VE) | Recommended. Small, quick to rebuild, isolated from the agent by the host |
 | **Its own VM** | Also good: its own kernel, so a container-escape bug in the host kernel doesn't reach it. Costs more memory and a slower boot |
-| A separate small machine | Fine |
+| A separate small machine | Fine: a spare PC, say. The [guided installer](../README.md#install) sets it up |
 | **Docker on the agent's host** | For trying only. See below |
 | On the agent's host directly | Defeats the design |
 

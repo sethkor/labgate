@@ -155,7 +155,8 @@ jobs:
   install:
     # install.sh for real, as root, in a clean Debian 12 and 13 (no systemd in a container: the part it skips
     # there is reload_services), twice, so the second run proves it's idempotent; once on a dedicated gateway (the
-    # default) and once with --shared-host, which the second run leaves out: it must be kept.
+    # default) and once with --shared-host, which the second run leaves out: it must be kept. Last, the guided installer
+    # puts it on the same machine from nothing.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -460,6 +461,45 @@ jobs:
         run: |
           mkdir /etc/pve
           if ./install.sh --dry-run; then echo "ran on a fake Proxmox VE host" >&2; exit 1; fi
+      - name: The guided installer, on this machine
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          rmdir /etc/pve   # the step above's
+          # The same machine as new: labgate and python3-yaml gone, so the installer has to bring both
+          rm -rf /etc/labgate /etc/labgate-victim* /var/lib/labgate /etc/ssh/authorized_keys /etc/ssh/sshd_config.d/50-labgate.conf
+          userdel labgate
+          apt-get purge -y -q python3-yaml
+          tar --exclude=./.git --transform 's,^\.,labgate-v9.9.9,' -czf /tmp/labgate.tar.gz .
+          sha=$(sha256sum /tmp/labgate.tar.gz | cut -d' ' -f1)
+          echo test-api-key-1234 > /tmp/devkey
+          guided() {  # guided <args...>: its output in /tmp/guided, its exit code in rc
+            rc=0
+            bash packaging/proxmox/labgate-install.sh --non-interactive --tarball /tmp/labgate.tar.gz --sha256 "$sha" \
+              --agent-address 192.0.2.10 --agent-key /tmp/k.pub --no-admin-key --device-type unifi-network \
+              --device-url https://127.0.0.1:1 --device-key-file /tmp/devkey "$@" > /tmp/guided 2>&1 || rc=$?
+            cat /tmp/guided
+          }
+          installed() {  # what each finished run leaves
+            test "$rc" = 3   # installed, and the device (there is none) didn't answer
+            grep -q 'labgate is running on this machine' /tmp/guided
+            test ! -e /etc/labgate-install-unfinished
+            grep -q 'url: "https://127.0.0.1:1"' /etc/labgate/labgate.yaml
+            test "$(stat -c '%a %U:%G' /etc/labgate/labgate.yaml)" = "644 root:root"
+            grep -qx 'UNIFI_NETWORK_API_KEY=test-api-key-1234' /var/lib/labgate/.config/labgate/secrets.env
+            if grep -q test-api-key-1234 /tmp/guided; then echo 'the device key was shown' >&2; exit 1; fi
+            sshd -t
+            if [ "$HOST" = dedicated ]; then
+              sshd -T -C host=client,addr=192.0.2.10,user=someone | grep -qx 'allowusers labgate'
+            elif sshd -T -C host=client,addr=192.0.2.10,user=someone | grep -q '^allowusers'; then
+              echo 'AllowUsers set with --shared-host' >&2; exit 1
+            fi
+          }
+          guided "--$HOST-host"; installed
+          # Finished: refused. Stopped part-way: it may be run again
+          guided "--$HOST-host"; test "$rc" = 1; grep -q 'already installed on this machine' /tmp/guided
+          touch /etc/labgate-install-unfinished
+          guided "--$HOST-host"; installed; grep -q "an earlier run on this machine didn't finish" /tmp/guided
 
   docker:
     # The README's try-it path, end to end as far as it goes without a device: build the try-only image, start it

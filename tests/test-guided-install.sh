@@ -10,7 +10,8 @@
 # bad one asked again, the key typed hidden), the dry run (nothing made), the release pin
 # (tools/pin-installer.sh), and refusals of bad answers before anything is made: a pattern or an unknown name as an
 # address, a too-wide network, a wrong sha256, a release from before the installer, a private key, the admin key the
-# agent's, http://, an unknown type, a reserved name, no key file. Needs root (CI's Debian container), python3-yaml, openssh-client.
+# agent's, http://, an unknown type, a reserved name, no key file. And on a plain Debian machine (no pct): its
+# questions, dry run and refusals; CI's install job runs that install for real. Needs root (CI's Debian container), python3-yaml, openssh-client.
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(dirname "$here")
@@ -123,6 +124,7 @@ args=(); for a in "$@"; do args+=("$(rw "$a")"); done
 exec "${args[@]}"
 EOF
 chmod +x "$B"/*
+plain_path=$PATH   # no Proxmox VE tools on it: a plain Debian machine
 export PATH=$B:$PATH
 
 fresh() { rm -rf "$STUB_ROOT" "$STUB_LOG"; mkdir -p "$STUB_ROOT/root"; : > "$STUB_LOG"; }
@@ -383,6 +385,60 @@ on_pty "$T/answers" bash "$inst" --dry-run --tarball "$T/labgate-$ver.tar.gz" --
 expect "interactive: every answer asked for, a bad address asked again, a changed URL kept, the dry run shown" \
   "grep -qx 'EXIT 0' '$T/out' && grep -qx 'UNUSED 0' '$T/out' && grep -q \"isn't an IP address, a network or a DNS name\" '$T/out' && grep -q 'home-assistant (home-assistant) at https://192.0.2.31:8123' '$T/out' && grep -q 'restrict,from=\"192.0.2.10\"' '$T/out' && grep -q \"would make the agent's key pair\" '$T/out' && grep -q 'Slack: none' '$T/out' && grep -q 'HOME_ASSISTANT_TOKEN' '$T/out'" "$T/out"
 expect "interactive: the key typed is hidden" "! grep -q hidden-secret-5678 '$T/out'" "$T/out"
+
+# --- On a plain Debian machine: no pct, so labgate goes on this machine ----------------------------------------------
+node_path=$PATH
+export PATH=$plain_path
+printf 'ID=debian\nVERSION_ID="13"\n' > "$T/debian"
+printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$T/ubuntu"
+export LABGATE_OS_RELEASE=$T/debian
+# It asks about SSH logins only where there's an SSH server: a stand-in, if this container has none
+sshd=/usr/sbin/sshd made_sshd=0
+if [[ ! -e $sshd ]]; then
+  trap 'rm -rf "$T"; rm -f "$sshd"' EXIT
+  printf '#!/bin/sh\nexit 0\n' > "$sshd"; chmod 0755 "$sshd"; made_sshd=1
+fi
+plain=("${base[@]}" "${good[@]}" --agent-address 192.0.2.10)
+bash "$inst" "${plain[@]}" --shared-host --dry-run > "$T/out" 2>&1
+rc=$?
+expect "plain Debian, dry run: this machine, not a container; the other SSH logins kept" \
+  "[[ $rc == 0 ]] && grep -q 'install labgate on this machine' '$T/out' && grep -q \"leave this machine's other SSH logins as they are\" '$T/out' && ! grep -qE 'pct|container|Proxmox' '$T/out'" "$T/out"
+expect "plain Debian, dry run: nothing made" "[[ ! -e /etc/labgate-install-unfinished && ! -e /etc/labgate ]]"
+bash "$inst" "${plain[@]}" --dedicated-host --dry-run > "$T/out" 2>&1
+expect "plain Debian, --dedicated-host: says that nobody else can log in over SSH" \
+  "grep -q \"let ONLY labgate's user log in to this machine over SSH: nobody else, you included\" '$T/out'" "$T/out"
+refused "give --shared-host .* or --dedicated-host" "plain Debian: no answer about SSH logins is never guessed" "${plain[@]}"
+refused "--shared-host or --dedicated-host, not both" "both SSH answers" "${plain[@]}" --shared-host --dedicated-host
+refused "are for a container on a Proxmox VE node" "container settings on a plain machine" "${plain[@]}" --shared-host --vmid 123
+for own in 127.0.0.1 ::1 $(hostname -I | awk '{print $1}'); do
+  refused "is this machine's own address" "the agent on this machine ($own)" "${base[@]}" "${good[@]}" --shared-host \
+    --agent-address "$own"
+done
+LABGATE_OS_RELEASE=$T/ubuntu refused "neither a Proxmox VE node nor Debian 12 or 13" "another system" "${plain[@]}" --shared-host
+if [[ ! -e /etc/ssh/authorized_keys/labgate ]]; then
+  mkdir -p /etc/ssh/authorized_keys; : > /etc/ssh/authorized_keys/labgate
+  refused "already installed on this machine" "a machine that has labgate" "${plain[@]}" --shared-host
+  rm /etc/ssh/authorized_keys/labgate; rmdir /etc/ssh/authorized_keys 2>/dev/null || true
+fi
+# Its questions: a different machine from the agent's (yes), then the keys, SSH logins (Enter keeps them) and the device
+printf '%s\n' y 192.0.2.10 make n '' home-assistant '' 192.0.2.30 '' hidden-secret-5678 '' > "$T/answers"
+on_pty "$T/answers" bash "$inst" --dry-run --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" > "$T/out" 2>&1
+expect "plain Debian, interactive: every answer asked for, Enter keeps the other SSH logins" \
+  "grep -qx 'EXIT 0' '$T/out' && grep -qx 'UNUSED 0' '$T/out' && grep -q \"leave this machine's other SSH logins as they are\" '$T/out' && ! grep -q hidden-secret-5678 '$T/out'" "$T/out"
+printf '\n' > "$T/answers"
+on_pty "$T/answers" bash "$inst" --dry-run --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" > "$T/out" 2>&1
+expect "plain Debian, interactive: Enter at 'a different machine?' stops it" \
+  "grep -qx 'EXIT 1' '$T/out' && grep -q 'run this on another machine' '$T/out'" "$T/out"
+if (( made_sshd )); then
+  rm -f "$sshd"
+  bash "$inst" "${plain[@]}" --dry-run > "$T/out" 2>&1
+  expect "plain Debian with no SSH server: not asked, only the gateway's user" \
+    "grep -q 'has no SSH server yet' '$T/out' && grep -q 'let ONLY' '$T/out'" "$T/out"
+fi
+unset LABGATE_OS_RELEASE
+export PATH=$node_path
+refused "are for installing on a machine of its own" "an SSH answer on a Proxmox VE node" "${base[@]}" "${good[@]}" \
+  --agent-address 192.0.2.10 --shared-host
 
 # --- The release's pin -----------------------------------------------------------------------------------------------
 pinned=$T/labgate-install.sh

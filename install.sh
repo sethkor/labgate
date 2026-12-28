@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# labgate install.sh: installs the API gateway (labgate-api) on a dedicated Debian 12 or 13 or Ubuntu
-# Server 24.04 or 26.04 LTS machine (an LXC
-# container, a VM, or the try-only Docker image). Every other install path wraps this one. Idempotent: run it again
-# to upgrade (from a newer release tree) or to replace the SSH keys or config.
+# labgate install.sh: installs the API gateway (labgate-api) on a dedicated machine with Debian 12 or 13, or Ubuntu
+# Server 24.04 or 26.04 LTS (an LXC container, a VM, or the try-only Docker image). Every other install path wraps this
+# one. Idempotent: run it again to upgrade (from a newer release tree) or to replace the SSH keys or config.
 #
 #   sudo ./install.sh --keys ./authorized_keys [--config ./labgate.yaml] [--slack-webhook ./webhook] [--dry-run]
 #
 # What it does, run from an unpacked release tree:
-#   - installs python3 and python3-yaml (the config's loader; from the system's packages, never pip), openssh-server, jq (the CLI's
-#     --jq runs jq(1)), ca-certificates, tzdata (and unattended-upgrades unless --no-auto-updates);
+#   - installs python3 and python3-yaml (the config's loader; from the system's packages, never pip), openssh-server, jq
+#     (the CLI's --jq runs jq(1)), ca-certificates, tzdata (and unattended-upgrades unless --no-auto-updates);
 #   - creates the service user `labgate` (no password; home /var/lib/labgate, which holds its secrets and state);
 #   - installs the gateway into the install dir /etc/labgate, all root-owned so the service user can't change its own
 #     code or config: the entry labgate-api, the wrapper labgate-ssh, lib/labgate/ (swapped whole), lib/plugins/
@@ -847,6 +846,20 @@ EOF
     die "sshd -t refused sshd's config with $SSHD_DROPIN (above): removed it, sshd's config is as before"
   fi
   rm -f "$old"
+  (( shared )) || warn_passwords
+}
+
+# warn_passwords: sshd keeps the first value it reads, so a file that sorts before the drop-in can leave password logins
+# on (cloud-init writes such a 50-cloud-init.conf on some servers). Nobody gets in by one: AllowUsers lets in only the
+# gateway user, whose Match block takes keys only. But strangers are still asked for a password, so say so.
+warn_passwords() {
+  local effective files
+  effective=$(sshd -T -C user=root,host=client,addr=192.0.2.1 2>/dev/null) || return 0
+  [[ $'\n'$effective$'\n' == *$'\npasswordauthentication yes\n'* ]] || return 0
+  files=$(grep -lisE '^[[:space:]]*PasswordAuthentication[[:space:]=]+yes' "$(dirname "$SSHD_DROPIN")"/*.conf | tr '\n' ' ') || true
+  say "warning: sshd still asks for passwords: ${files:-another of its files }has PasswordAuthentication yes, read before" \
+    "$SSHD_DROPIN. No password gets anyone in (only $USER_NAME may log in, by key), but to stop the asking, set it to" \
+    "no there and run this again"
 }
 
 install_units() {

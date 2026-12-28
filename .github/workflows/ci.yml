@@ -98,8 +98,8 @@ jobs:
 
   tests-part:
     # Every test (tests/run.sh), in parts that run side by side: the gateway's suites against local HTTPS stubs (no
-    # real device), the installer's key checks and the site-data scanner's, on the system's own python3 and python3-yaml, as
-    # the gateway runs; and the loader's and writes: matching's fuzz tests (test_fuzz.py) with Debian's
+    # real device), the installer's key checks and the site-data scanner's, on the system's own python3 and
+    # python3-yaml, as the gateway runs; and the loader's and writes: matching's fuzz tests (test_fuzz.py) with its
     # python3-hypothesis, a test-only package (the gateway doesn't need it), from apt like the rest rather than pip.
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -246,6 +246,24 @@ jobs:
             sshd -T | grep -qx 'logingracetime 120'
             sshd -T | grep -qx 'maxstartups 10:30:100'
           fi
+      - name: Says so when another file leaves password logins on
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          # As cloud-init writes it on some servers: read before labgate's drop-in, so it wins
+          f=/etc/ssh/sshd_config.d/50-cloud-init.conf
+          echo 'PasswordAuthentication yes' > "$f"
+          ./install.sh | tee /tmp/out
+          if [ "$HOST" = dedicated ]; then
+            grep -q "warning: sshd still asks for passwords: $f has PasswordAuthentication yes" /tmp/out
+            sshd -T -C host=client,addr=192.0.2.10,user=someone | grep -qx 'allowusers labgate'
+            sshd -T -C host=client,addr=192.0.2.10,user=labgate | grep -qx 'authenticationmethods publickey'
+          elif grep -q 'still asks for passwords' /tmp/out; then
+            echo 'warned on a shared host, whose other logins are its own' >&2; exit 1
+          fi
+          rm "$f"
+          ./install.sh | tee /tmp/out
+          if grep -q 'still asks for passwords' /tmp/out; then echo 'warned without such a file' >&2; exit 1; fi
       - name: The installed gateway answers through its forced command
         run: |
           # As sshd would run the key's command: labgate-ssh agent, as the gateway user, the words in

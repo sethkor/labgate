@@ -352,7 +352,7 @@ targets:
 
 A gateway updated another way refuses **every call** if a rule has a placeholder after `webhook`, and the other old lines
 start to work. Prepare the file first, with the script `install.sh` uses. It needs Python's YAML package (`python3-yaml`
-on Debian). In the unpacked new release:
+on Debian and Ubuntu). In the unpacked new release:
 
 ```sh
 HOME=/var/lib/labgate python3 tools/upgrade-config.py --from 0.6.0 /etc/labgate/labgate.yaml > labgate-new.yaml

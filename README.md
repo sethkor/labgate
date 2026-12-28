@@ -570,7 +570,8 @@ an unknown key and the agent's key from another address must all be refused.
 ### Install by hand
 
 Every path runs the same [`install.sh`](install.sh) on a dedicated machine with Debian 12 or 13, or Ubuntu Server
-24.04 or 26.04 LTS, from a pinned release (a version tag and the tarball's sha256, from the [releases page](https://github.com/sethkor/labgate/releases)):
+24.04 or 26.04 LTS (0.15.1 and older: Debian only), from a pinned release (a version tag and the tarball's sha256, from
+the [releases page](https://github.com/sethkor/labgate/releases)):
 
 | Path | For | How |
 |---|---|---|

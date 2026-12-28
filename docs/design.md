@@ -913,7 +913,7 @@ pin and verify it.
 The options below are **suggestions, untested by us**. The commands are a starting point: check your tool's docs
 for its exact flags and output, and test with a fetch and `check` before you rely on one.
 
-**systemd-creds: a suggestion, untested by us. The free, simple one** (already on Debian 12 and 13). Each secret
+**systemd-creds: a suggestion, untested by us. The free, simple one** (already on Debian 12 and 13 and Ubuntu 24.04 and 26.04). Each secret
 is a file encrypted with the host's key or its TPM (`systemd-creds encrypt`). Reading one usually needs root (the
 host key is root's), so let systemd do it: `LoadCredentialEncrypted=` in the boot fetch's unit decrypts each one,
 for that unit alone, into `$CREDENTIALS_DIRECTORY` (`/run/credentials/<unit>/`, readable by the unit's user), and

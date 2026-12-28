@@ -9,7 +9,7 @@ What they check is what the modules' docstrings promise:
   is refused, so a traversal or encoded variant of an allowed path never matches; and an allowed call is one a rule
   names (its method, its fixed segments, a {name} value its match: takes, a body it allows).
 
-Hypothesis comes from Debian's python3-hypothesis in CI (ci.yml's tests-part job), like python3-yaml. Without it the
+Hypothesis comes from the system's python3-hypothesis in CI (ci.yml's tests-part job), like python3-yaml. Without it the
 file is skipped, outside CI only. Examples per test: LABGATE_FUZZ_EXAMPLES (default 150) for a longer local run.
 """
 import os

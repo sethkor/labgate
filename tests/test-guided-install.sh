@@ -10,8 +10,9 @@
 # bad one asked again, the key typed hidden), the dry run (nothing made), the release pin
 # (tools/pin-installer.sh), and refusals of bad answers before anything is made: a pattern or an unknown name as an
 # address, a too-wide network, a wrong sha256, a release from before the installer, a private key, the admin key the
-# agent's, http://, an unknown type, a reserved name, no key file. And on a plain Debian machine (no pct): its
-# questions, dry run and refusals; CI's install job runs that install for real. Needs root (CI's Debian container), python3-yaml, openssh-client.
+# agent's, http://, an unknown type, a reserved name, no key file. And on a plain Debian or Ubuntu machine (no pct): its
+# questions, dry run and refusals; CI's install job runs that install for real. Needs root (CI's containers),
+# python3-yaml, openssh-client.
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(dirname "$here")
@@ -22,7 +23,7 @@ pass() { echo "ok: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
 expect() { if eval "$2"; then pass "$1"; else fail "$1"; [[ -z ${3:-} ]] || sed 's/^/    /' "$3" | tail -40; fi; }
 
-if [[ $(id -u) != 0 ]]; then echo "skipped: needs root (CI's Debian container)"; exit 0; fi
+if [[ $(id -u) != 0 ]]; then echo "skipped: needs root (CI's containers)"; exit 0; fi
 
 # A release tarball of this tree, as release.yml's (no .git, no tests)
 ver=v9.9.9

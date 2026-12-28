@@ -444,12 +444,14 @@ through a jump host, give the jump host's address; from behind NAT (or a VPN tha
 it comes out on, such as the NAT router's (agent 192.0.2.10 behind a router at 198.51.100.7: give 198.51.100.7)."
 ask AGENT_ADDRESS --agent-address "The address the gateway sees it connect from: an IP address or DNS name (like 192.0.2.10 or agent.example.com)" "" check_from
 [[ -z $RESOLVED_NOTE ]] || say "${RESOLVED_NOTE%; }. The key will work only from $AGENT_ADDRESS: SSH's from= takes addresses, not names, so if the machine's address changes, update the key"
-# This machine's own address as the agent's: the agent would run beside the keys
+# This machine's own address as the agent's: the agent would run beside the keys. A network that holds it passes: the
+# agent's machine and this one are often on the same one, and it says nothing about where the agent runs
 if (( HERE )); then
   own=" $(hostname -I 2>/dev/null || true) "
   IFS=, read -ra froms <<<"$AGENT_ADDRESS"
   for a in "${froms[@]}"; do
-    if [[ $a == 127.* || $a == ::1 || $own == *" ${a%/32} "* ]]; then
+    one=${a%/32}; [[ $a != *:* ]] || one=${a%/128}
+    if [[ $a == 127.* || $one == ::1 || $own == *" $one "* ]]; then
       die "$a is this machine's own address: labgate must not run on the machine your agent runs on. Nothing was changed"
     fi
   done

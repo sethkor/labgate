@@ -415,10 +415,15 @@ expect "plain Debian, root's PATH without sbin (plain su): the installer adds it
   "grep -q '^PATH=.PATH:.*:/usr/sbin:/sbin; export PATH' '$inst' && grep -q 'install labgate on this machine' '$T/out'" "$T/out"
 refused "--shared-host or --dedicated-host, not both" "both SSH answers" "${plain[@]}" --shared-host --dedicated-host --dry-run
 refused "are for a container on a Proxmox VE node" "container settings on a plain machine" "${plain[@]}" --shared-host --vmid 123 --dry-run
-for own in 127.0.0.1 ::1 $(hostname -I | awk '{print $1}'); do
+for own in 127.0.0.1 ::1 ::1/128 $(hostname -I | awk '{print $1}'); do
   refused "is this machine's own address" "the agent on this machine ($own)" "${base[@]}" "${good[@]}" --shared-host --dry-run \
     --agent-address "$own"
 done
+net=$(hostname -I | awk '{print $1}'); net=${net%.*}.0/24
+bash "$inst" "${base[@]}" "${good[@]}" --shared-host --dry-run --agent-address "$net" > "$T/out" 2>&1
+rc=$?
+expect "a network this machine is on is a fair answer for the agent's" \
+  "[[ $rc == 0 ]] && grep -qF 'restrict,from=\"$net\"' '$T/out'" "$T/out"
 # (not a dry run, which shows the container's steps elsewhere; install.sh would refuse this system too)
 LABGATE_OS_RELEASE=$T/ubuntu refused "neither a Proxmox VE node nor Debian 12 or 13" "another system" "${plain[@]}" --shared-host
 if [[ ! -e /etc/ssh/authorized_keys/labgate ]]; then

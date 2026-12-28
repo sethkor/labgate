@@ -13,6 +13,7 @@ run by the project. The maintainers never receive your device data, your keys or
 | Your AI client | The MCP server, on the same machine | The calls the agent makes |
 | The MCP server | Your gateway, over SSH with your own key | Those calls |
 | Your gateway | Your devices | Those calls, with the device's API key |
+| A window the MCP server opens for live video | Your UniFi Protect console, straight from your machine | The request for that camera's video, which comes back the same way and isn't kept |
 | Your devices | Back the same way to your AI client | Their answers, which can hold names, addresses, logs and camera pictures |
 
 An agent with a shell can also run `ssh` to the gateway itself, without the MCP server. The rest is the same, but a file
@@ -49,7 +50,8 @@ On the gateway:
 Elsewhere:
 
 - **On the machine that runs the MCP server:** files the agent downloads through it, readable only by you. A small
-  picture is passed to the AI client and not kept. Any other file stays until you or your system deletes it.
+  picture is passed to the AI client and not kept. Any other file stays until you or your system deletes it. After you watch live video, also the console's public
+  certificate, in `~/.config/labgate/`, until you delete it.
 - **In Slack**, if you use it: the posts, by your workspace's rules.
 - **In your AI client:** its own history and logs, by its own rules.
 
@@ -57,7 +59,8 @@ The MCP server holds no credentials of its own: `ssh` uses your key as it does f
 
 ## Removing your data
 
-Uninstall the plugin or the extension and delete any files it downloaded. Then delete the gateway's whole guest, which
+Uninstall the plugin or the extension and delete any files it downloaded, and
+`~/.config/labgate/protect-stream-*.pem` if you watched live video. Then delete the gateway's whole guest, which
 takes its keys, log and state with it, and any backups you made of it. Revoke the device keys on the devices, and the
 Slack webhook if there is one. Posts in Slack and your AI client's history are deleted there. The project holds nothing
 to delete.

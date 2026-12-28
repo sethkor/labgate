@@ -17,6 +17,9 @@ Design rules:
     for instructions or acted on here.
   * A downloaded file is an image in the answer when it's a small one, else a file of its own in a
     private directory, under a name made here. It's never opened, unpacked or run.
+  * A live video window's stream is removed when the window closes, outside that order: no call is waiting then.
+  * The one other program it starts is ffplay, for a watch tool: an argv list, an address that has passed STREAM_RE,
+    and a certificate check that is never off. The address is a secret, so no answer or log line has it.
   * A call goes only to the gateway whose help defined its tool. A gateway name that two
     hosts answer with is refused for both, and never passes from one host to another.
   * On each gateway, reads run side by side, writes one at a time and in order with what
@@ -37,7 +40,9 @@ import os
 import re
 import select
 import shlex
+import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -151,12 +156,32 @@ INSTRUCTIONS = (
     "write that timed out, was cancelled or lost its connection may still have been made: read the current state "
     "before you repeat it. Devices mostly give times in UTC or as Unix time: convert every time to the user's own "
     "time zone before you answer. If you don't know the zone, read it: Home Assistant's GET /config has time_zone. "
-    "If you can't find it, don't guess: say the times are in UTC."
+    "If you can't find it, don't guess: say the times are in UTC. To show a camera's live video, use its _watch tool, "
+    "not a browser or another player."
 )
+
+# Live video from UniFi Protect
+PROTECT_API = "/proxy/protect/integration/v1"
+QUALITIES = ("high", "medium", "low")  # the order an existing stream is picked in
+NEW_QUALITY = "medium"
+STREAM_PORT = 7441
+STREAM_RE = re.compile(r"rtsps://([A-Za-z0-9][A-Za-z0-9.-]{0,252}):7441/[A-Za-z0-9]{1,128}(?:\?enableSrtp)?")
+CAMERA_ID_RE = re.compile(r"[A-Za-z0-9]{1,64}")
+CERT_NAME = "unifi.local"  # the name in the certificate a console makes for its stream port
+CERT_TIMEOUT = 5  # less than PLAYER_STOP, which waits for it
+# How long ffplay must keep running before the answer says it's open
+PLAYER_START = 4.0
+PLAYER_STOP = 8.0  # how long stop() waits for the windows to close and their streams to be removed
+# A Mac app's PATH doesn't have Homebrew's or MacPorts' directory
+PLAYER_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin")
 
 
 class HelpError(Exception):
     """The gateway's help document can't be used."""
+
+
+class WatchError(Exception):
+    """Live video that can't be shown; the text is for the user."""
 
 
 class ArgError(Exception):
@@ -670,6 +695,8 @@ class Tool:
     write_tool: str | None = None
     no_write: str = ""
     download: bool = False  # it asks for the answer as a file
+    # For a watch tool: the read and write tools its calls go through, with all their checks
+    via: tuple[Tool, Tool | None] | None = None
 
     @property
     def read_only(self) -> bool:
@@ -747,6 +774,17 @@ def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
         if others:
             add(base + "_write", fetch, t, "write", methods, download=True)
 
+    def add_watch(base: str, v: Verb, t: Target) -> None:
+        """UniFi Protect's live video tool. Without a write tool it plays only streams that are set up already."""
+        if any(x.name == "watch" for x in t.verbs):
+            return  # the gateway has one of its own
+        made = {x.name: x for x in tools}
+        read, write = made.get(base), made.get(base + "_write")
+        if read is not None and "GET" in (read.method_enum or ()):
+            watch = replace(v, name="watch", effect="write" if write else "read", read_when=None)
+            tools.append(Tool(name=f"{doc.gateway}_{t.name}_watch", verb=watch, target=t, variant="plain", params=[],
+                              doc_posts_all=doc.posts == "all", via=(read, write)))
+
     for t in doc.targets:
         for v in t.verbs:
             if v.interactive:
@@ -777,6 +815,8 @@ def build_tools(doc: HelpDoc, read_only: bool = False) -> list[Tool]:
             # depends with no read_when: every call is treated as a write here.
             if can_write:
                 add(base + "_write", v, t, "write", write_methods)
+            if v.read_when == "access" and PROTECT_API in v.description:
+                add_watch(base, v, t)
             if t.access.downloads is not None and v.read_when == "access":
                 add_downloads(f"{doc.gateway}_{t.name}_fetch", v, t)
     for c in doc.commands:
@@ -850,9 +890,21 @@ def download_description(t: Tool) -> str:
     return " ".join(p + "." for p in parts)
 
 
+def watch_description(t: Tool) -> str:
+    text = (f"{t.target.title}: show a camera's live video in a window on the user's computer (it needs ffplay, part "
+            "of FFmpeg). Use this when the user asks to see or watch a camera live, not a browser. The video goes on "
+            "until the user closes the window. ")
+    if t.via[1]:
+        return text + ("If the camera has no stream set up, this sets one up and removes it when the window closes, "
+                       "if the gateway allows both; one that was there already is left alone.")
+    return text + "It can only play a stream that is set up already: there are no writes here."
+
+
 def tool_description(t: Tool) -> str:
     if t.download:
         return download_description(t)
+    if t.via:
+        return watch_description(t)
     v = t.verb
     parts = [f"{t.target.title}: {v.description}" if t.target is not None else v.description]
     if t.variant == "read":
@@ -884,6 +936,12 @@ def tool_description(t: Tool) -> str:
 
 
 def tool_schema(t: Tool) -> dict:
+    if t.via:
+        return {"type": "object", "additionalProperties": False, "required": ["camera"], "properties": {
+            "camera": {"type": "string", "description": "the camera's name, a part of it that fits only one, or "
+                                                        "its id"},
+            "quality": {"type": "string", "enum": list(QUALITIES),
+                        "description": f"default: a stream that is set up already, else {NEW_QUALITY}"}}}
     props = {}
     required = []
     for p in t.params:
@@ -912,7 +970,7 @@ def tool_listing(t: Tool, gateway: str = "") -> dict:
         "annotations": {
             "title": title,
             "readOnlyHint": read_only,
-            "destructiveHint": not read_only,
+            "destructiveHint": not read_only and not t.via,  # a watch removes only the stream it set up
             "idempotentHint": read_only,
             "openWorldHint": True,
         },
@@ -980,6 +1038,18 @@ def _check_value(p: Param, val: Any, method_enum=None) -> Any:
 def compact(val: Any) -> str:
     """A JSON argument as it's sent, in an option, a word or a body alike."""
     return json.dumps(val, separators=(",", ":"), ensure_ascii=False)
+
+
+def watch_args(args: Any) -> tuple[str, str | None]:
+    """A watch tool's (camera, quality). Raises ArgError."""
+    if not isinstance(args, dict) or not isinstance(args.get("camera"), str) or not args["camera"].strip():
+        raise ArgError("camera: required, a name or an id")
+    unknown = sorted(set(args) - {"camera", "quality"})
+    if unknown:
+        raise ArgError(f"unknown arguments: {', '.join(unknown)}")
+    if args.get("quality") not in (None, *QUALITIES):
+        raise ArgError(f"quality: one of {', '.join(QUALITIES)}")
+    return args["camera"].strip(), args.get("quality")
 
 
 @dataclass
@@ -1270,6 +1340,267 @@ class Gateway:
                     ctl.proc.kill()
 
 
+# --------------------------------------------------------------------------- live video
+
+
+def find_player() -> str:
+    """ffplay's path. WatchError when it isn't here, or there's no screen to show it on."""
+    path = shutil.which("ffplay") or shutil.which("ffplay", path=os.pathsep.join(PLAYER_DIRS))
+    if path is None:
+        raise WatchError("live video needs ffplay, which comes with FFmpeg, on the computer this MCP server runs on. "
+                         "Install FFmpeg (on a Mac with Homebrew: brew install ffmpeg) and ask again")
+    if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        raise WatchError("the computer this MCP server runs on has no screen to show live video on")
+    return path
+
+
+def stream_cert(host: str) -> str:
+    """The path of the certificate ffplay must see at this console's stream port. The first time, it's the one the port
+    has now, and it's saved: the console made it itself, so nothing else vouches for it. After that no other will do."""
+    path = os.path.join(os.path.expanduser("~"), ".config", "labgate", f"protect-stream-{host}.pem")
+    try:
+        now = ssl.get_server_certificate((host, STREAM_PORT), timeout=CERT_TIMEOUT)
+    except (OSError, ValueError) as e:
+        raise WatchError(f"this computer can't reach the console's stream port ({host}:{STREAM_PORT}): {e}. The video "
+                         "comes straight from the console, not through the gateway") from e
+    try:
+        with contextlib.suppress(FileNotFoundError), open(path, encoding="ascii", errors="replace") as f:
+            saved = f.read().strip()
+            if saved:
+                try:
+                    same = ssl.PEM_cert_to_DER_cert(saved) == ssl.PEM_cert_to_DER_cert(now)
+                except ValueError:
+                    same = False
+                if not same:
+                    raise WatchError(
+                        f"not played: {host}:{STREAM_PORT} has another certificate than the one saved in {path}. "
+                        "That's expected if the console was reset, replaced or renewed it; otherwise something else "
+                        "may be answering in its place. Only the user can tell: if it's expected, they can delete "
+                        "that file and ask again. Don't delete it for them")
+                return path
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd, new = tempfile.mkstemp(prefix=".protect-stream-", dir=os.path.dirname(path))
+        with open(fd, "w", encoding="ascii") as f:
+            f.write(now)
+        os.replace(new, path)
+    except OSError as e:
+        raise WatchError(f"can't keep the console's certificate in {path}: {e.strerror or e}") from e
+    log(f"saved the certificate of {host}:{STREAM_PORT} in {path}")
+    return path
+
+
+def pick_camera(cameras: Any, wanted: str) -> tuple[str, str]:
+    """(id, name) of the camera meant: by id, by its whole name, else by a part that only one name has."""
+    found = [(c["id"], c["name"] if isinstance(c.get("name"), str) else c["id"])
+             for c in (cameras if isinstance(cameras, list) else [])
+             if isinstance(c, dict) and isinstance(c.get("id"), str) and CAMERA_ID_RE.fullmatch(c["id"])]
+    want = " ".join(wanted.casefold().split())
+    names = [(c, " ".join(c[1].casefold().split())) for c in found]
+    for fits in ([c for c in found if c[0] == wanted], [c for c, n in names if n == want],
+                 [c for c, n in names if want and want in n]):
+        if len(fits) == 1:
+            return fits[0]
+        if fits:
+            break
+    said = "more than one camera fits" if fits else "no camera fits"
+    raise WatchError(f"{said} {shown(wanted, 100)!r}. The cameras: "
+                     + listed([shown(n, 100) for _, n in fits or found]))
+
+
+@dataclass(eq=False)
+class Stream:
+    """A camera's stream that windows here show."""
+
+    windows: int = 0
+    ours: bool = False  # set up here, so removed after its last window
+
+
+REMOVED = ", and removes the stream that was set up for it."
+
+
+class Watcher:
+    """The live video windows of this server, and the streams it set up for them."""
+
+    def __init__(self):
+        # One for each gateway: guards its streams, and is held while one is set up or removed
+        self.locks: dict[Gateway, threading.Lock] = {}
+        self.streams: dict[tuple[Gateway, str, str], Stream] = {}
+        self.changed = threading.Condition()  # guards what's below
+        self.opening = 0  # open() calls not finished: each may have a stream to remove
+        self.players: dict[subprocess.Popen, threading.Thread] = {}
+        self.stopped = False
+
+    @staticmethod
+    def ask(gw: Gateway, doc: HelpDoc, tool: Tool, args: dict, ctl: Control) -> tuple[Result, Any]:
+        """One call through a tool, checked like any other: its result and its JSON, None if it has none."""
+        if "jq" in args and "jq" not in {p.name for p in tool.params}:
+            args = {k: v for k, v in args.items() if k != "jq"}
+        try:
+            call = build_call(doc, tool, args, gw.timeout)
+        except ArgError as e:
+            return Result(3, "", f"refused before sending: {shown(str(e), LIST_MAX)}"), None
+        res = gw.run(call.words, call.stdin, call.timeout, ctl)
+        try:
+            return res, json.loads(res.stdout) if res.code == 0 else None
+        except ValueError:
+            return res, None
+
+    def open(self, gw: Gateway, doc: HelpDoc, tool: Tool, camera: str, quality: str | None, ctl: Control) -> str:
+        """Show a camera's live video; returns what to tell the user. WatchError when it can't."""
+        with self.changed:
+            self.opening += 1
+        try:
+            return self.show(gw, doc, tool, camera, quality, ctl)
+        finally:
+            with self.changed:
+                self.opening -= 1
+                self.changed.notify_all()
+
+    def show(self, gw: Gateway, doc: HelpDoc, tool: Tool, camera: str, quality: str | None, ctl: Control) -> str:
+        player = find_player()  # before anything is changed on the console
+        read, _ = tool.via
+        res, cameras = self.ask(gw, doc, read, {"method": "GET", "path": f"{PROTECT_API}/cameras",
+                                                "jq": "[.[]|{id,name}]"}, ctl)
+        if cameras is None:
+            raise WatchError(f"can't list the cameras: {why(res)}")
+        cam, name = pick_camera(cameras, camera)
+        key, url, after = self.take(gw, doc, tool, cam, quality, ctl)
+        opened = False
+        try:
+            match = STREAM_RE.fullmatch(url)
+            if match is None:
+                raise WatchError("not played: the console gave a stream address of a form this doesn't know")
+            cert = stream_cert(match[1])
+            err = bytearray()
+            with self.changed:
+                if self.stopped or ctl.cancelled:
+                    raise WatchError("stopped before it was opened")
+                try:
+                    # ffplay found above, an argv list, no shell; the address passed STREAM_RE
+                    proc = subprocess.Popen(  # noqa: S603
+                        [player, "-hide_banner", "-loglevel", "error", "-autoexit", "-window_title",
+                         shown(name, 100), "-x", "1280", "-rtsp_transport", "tcp", "-tls_verify", "1",
+                         "-ca_file", cert, "-verifyhost", CERT_NAME, url],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                        start_new_session=True)
+                except OSError as e:
+                    raise WatchError(f"can't run {player}: {e.strerror or e}") from e
+                opened = True
+                ended = threading.Event()
+                closer = threading.Thread(target=self.close, args=(proc, key, doc, tool, ended), name="watch",
+                                          daemon=True)
+                self.players[proc] = closer
+                errors = threading.Thread(target=read_first, args=(proc.stderr, ERR_MAX, err), daemon=True)
+                errors.start()
+                closer.start()
+            if ended.wait(PLAYER_START):
+                errors.join(1)
+                said = shown(err.decode("utf-8", "replace").replace(url, "<address>"), ERROR_MAX)
+                said = re.sub(r"rtsps?://\S+", "<address>", said).strip()
+                raise WatchError("the video window closed at once" + (f": {said}" if said else ""))
+            if ctl.cancelled:
+                proc.terminate()  # nobody will hear that it opened
+                raise WatchError("cancelled")
+        finally:
+            if not opened:
+                self.release(key, doc, tool)
+        return (f"{shown(name, 100)} is opening in a window on the user's computer, live, in {key[2]} quality. Closing "
+                "the window ends it" + after)
+
+    def take(self, gw: Gateway, doc: HelpDoc, tool: Tool, cam: str, quality: str | None,
+             ctl: Control) -> tuple[tuple[Gateway, str, str], str, str]:
+        """A stream of this camera, set up if need be, counted as shown in one more window; its address; and how to end
+        "Closing the window ends it" for the user."""
+        read, write = tool.via
+        path = f"{PROTECT_API}/cameras/{cam}/rtsps-stream"
+        with self.locks.setdefault(gw, threading.Lock()):
+            res, have = self.ask(gw, doc, read, {"method": "GET", "path": path}, ctl)
+            if not isinstance(have, dict):
+                raise WatchError(f"can't read the camera's streams: {why(res)}")
+            for q in (quality,) if quality else QUALITIES:
+                if isinstance(have.get(q), str):
+                    key = (gw, cam, q)
+                    stream = self.streams.setdefault(key, Stream())
+                    stream.windows += 1
+                    return key, have[q], REMOVED if stream.ours else "."
+            if write is None:
+                raise WatchError("this camera has no such stream set up, and there are no writes here to set one up. "
+                                 "The user can set one up in Protect, or allow it with writes: in labgate.yaml. A "
+                                 "still picture may work instead")
+            key = (gw, cam, quality or NEW_QUALITY)
+            try:
+                build_call(doc, write, self.removal(key), gw.timeout)
+                removable = True
+            except ArgError:  # a writes: list may leave it out on purpose
+                removable = False
+            if self.stopped:
+                raise WatchError("stopped before it was opened")
+            res, made = self.ask(gw, doc, write, {"method": "POST", "path": path, "body": {"qualities": [key[2]]}}, ctl)
+            url = made.get(key[2]) if isinstance(made, dict) else None
+            if isinstance(url, str):
+                # A window may still be open on a stream that something else removed: count it too
+                stream = self.streams.setdefault(key, Stream())
+                stream.windows, stream.ours = stream.windows + 1, removable
+                return key, url, REMOVED if removable else (
+                    f", but the {key[2]} stream set up for it stays on the camera: the gateway's writes: don't allow "
+                    "removing it. Anyone who has its address and can reach the console can watch, so the user may want "
+                    "to remove it in Protect.")
+            left = ""
+            if res.code != 3:  # it may have been set up all the same
+                left = self.remove(key, doc, tool) if removable else f". A {key[2]} stream may be left on the camera"
+            raise WatchError(f"can't set up a stream on this camera: {why(res)}{left}")
+
+    @staticmethod
+    def removal(key: tuple[Gateway, str, str]) -> dict:
+        return {"method": "DELETE", "path": f"{PROTECT_API}/cameras/{key[1]}/rtsps-stream?qualities={key[2]}"}
+
+    def remove(self, key: tuple[Gateway, str, str], doc: HelpDoc, tool: Tool) -> str:
+        """Remove a stream set up here. Returns what to add to an error when that failed. Hold the gateway's lock."""
+        gw, cam, quality = key
+        res, _ = self.ask(gw, doc, tool.via[1], self.removal(key), Control(write=True))
+        if res.code == 0:
+            return ""
+        log(f"the {quality} stream set up on camera {cam} may still be there: {why(res)}")
+        return f". A {quality} stream may be left on the camera"
+
+    def release(self, key: tuple[Gateway, str, str], doc: HelpDoc, tool: Tool) -> None:
+        with self.locks[key[0]]:
+            stream = self.streams[key]
+            stream.windows -= 1
+            if stream.windows == 0:
+                del self.streams[key]
+                if stream.ours:
+                    self.remove(key, doc, tool)
+
+    def close(self, proc: subprocess.Popen, key, doc: HelpDoc, tool: Tool, ended: threading.Event) -> None:
+        """A window's thread: wait until it closes, then remove its stream if that was set up for it."""
+        proc.wait()
+        ended.set()
+        try:
+            self.release(key, doc, tool)
+        finally:
+            with self.changed:
+                self.players.pop(proc, None)
+                self.changed.notify_all()
+
+    def stop(self) -> None:
+        """Close every window and give their streams' removal a moment, and that of one being opened. Before the
+        gateways stop, which would refuse it."""
+        with self.changed:
+            self.stopped = True  # no window opens from here on
+            for proc in self.players:
+                proc.terminate()
+            if not self.changed.wait_for(lambda: not self.players and not self.opening, PLAYER_STOP):
+                log("stopping: a stream set up for a live video window may be left on its camera")
+
+
+def why(res: Result) -> str:
+    """Why a call failed, for the user. Never its output: that may hold a stream's address."""
+    if res.code == 0:
+        return "the answer wasn't what this expects"
+    return res.note or shown(res.stderr.strip(), ERROR_MAX) or f"exit {res.code}"
+
+
 # --------------------------------------------------------------------------- the server
 
 
@@ -1369,6 +1700,7 @@ class Server:
         self.requests: list[Request] = []  # tools/list and tools/call not finished yet, in the order they came
         self.ticker: threading.Thread | None = None
         self.gone = False  # stdout is closed: nobody reads the answers
+        self.watcher = Watcher()
 
     # ----- help
 
@@ -1890,7 +2222,8 @@ class Server:
         if tool is None:
             return self.error(req, INVALID_PARAMS, f"Unknown tool: {name}")
         try:
-            call = build_call(doc, tool, req.params.get("arguments"), gw.timeout)
+            call = watch_args(req.params.get("arguments")) if tool.via else build_call(
+                doc, tool, req.params.get("arguments"), gw.timeout)
         except ArgError as e:
             return self.result(req, tool_error(f"refused before sending: {shown(str(e), LIST_MAX)}"))
         with req.lock:
@@ -1899,8 +2232,16 @@ class Server:
             req.label, req.target = name, tool.target.name if tool.target else None
             req.ctl.write = not tool.read_only
             req.gws = [gw]
-            req.run = lambda: self.call_gateway(req, gw, call, doc)
+            req.run = (lambda: self.watch(req, gw, tool, doc, *call)) if tool.via else (
+                lambda: self.call_gateway(req, gw, call, doc))
         return None
+
+    def watch(self, req: Request, gw: Gateway, tool: Tool, doc: HelpDoc, camera: str, quality: str | None) -> None:
+        try:
+            text = self.watcher.open(gw, doc, tool, camera, quality, req.ctl)
+        except WatchError as e:
+            return self.result(req, tool_error(str(e)))
+        self.result(req, {"content": [{"type": "text", "text": text}], "isError": False})
 
     def call_refresh(self, req: Request) -> None:
         asked, got = list(req.gws), {}
@@ -2047,6 +2388,7 @@ class Server:
             self.turn.notify_all()
         if waiting:
             log(f"stopping: {len(waiting)} waiting call(s) not sent")
+        self.watcher.stop()
         for gw in self.gws:
             gw.stop()
         with self.turn:
@@ -2146,7 +2488,8 @@ def main(argv: list[str] | None = None) -> int:
     server = Server([Gateway(h, a.ssh, a.timeout, a.max_output, a.read_only or ro, download_dir) for h, ro in hosts])
     sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     sys.stdout.reconfigure(encoding="utf-8")
-    signal.signal(signal.SIGTERM, on_sigterm)
+    # Only the first one stops it: another would cut short what stop() still does, such as removing a stream
+    signal.signal(signal.SIGTERM, lambda *_: None if server.stopping.is_set() else on_sigterm())
     server.serve()
     if server.gone:
         # Python flushes stdout once more at exit: give it somewhere to go

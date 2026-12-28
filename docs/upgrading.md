@@ -18,6 +18,18 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.15.0 to 0.15.1
+
+**Live video from UniFi Protect opens in a window.** Ask your agent *"Show me the front door live"*. The new tool,
+`<gw>_unifi-protect_watch`, is in `labgate-mcp`, so update the Claude Code plugin or the Claude Desktop extension to get
+it. The gateway needs no upgrade for it, and your `labgate.yaml` no change. It needs `ffplay` on your computer
+([how it works](../mcp/README.md#live-video)).
+
+- Where the target's `writes:` allows it, the tool sets up a stream on a camera that has none, and removes it when the
+  window closes, if `writes:` allows that too. The agent could already do both with the same `writes:`.
+- It saves the console's stream certificate on your computer the first time, without asking.
+- To turn it off, block that tool in your client. With `--read-only`, it only plays streams that are set up already.
+
 ## From 0.14.1 to 0.15.0
 
 Run the new release's `install.sh` soon: this release hardens the gateway. Your agent can do nothing it couldn't before.

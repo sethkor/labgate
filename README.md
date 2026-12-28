@@ -127,8 +127,9 @@ first](docs/threat-model.md#residual-risks)):
 - Proxmox VE: *"Get this file out of last night's backup of the web server."*
   ([how](docs/devices.md#8-files-from-a-backup))
 
-**Live video** plays in a player on your computer, not in the chat. The camera needs a stream, which the agent can set up
-if `writes:` allows it:
+**Live video** opens in a window on your computer, not in the chat. It needs `ffplay`, which comes with FFmpeg, and the
+Claude Code plugin or the Claude Desktop extension. If the camera has no stream yet, the agent can set one up for as long
+as the window is open, if `writes:` allows it:
 
 - UniFi Protect: *"Show me a live stream of the front door."* ([how](docs/devices.md#9-live-video))
 
@@ -635,6 +636,9 @@ don't need to give `--shared-host` again: the new release's `install.sh` sees th
 you made it). It keeps your config, keys and secrets. If a version since yours changed what a line in your
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
+
+**From 0.15.0 to 0.15.1:** nothing to change. Update the Claude Code plugin or the Claude Desktop extension, and your
+agent can show a UniFi Protect camera live in a window ([details](docs/upgrading.md#from-0150-to-0151)).
 
 **From 0.14.1 to 0.15.0:** upgrade the gateway: it's stricter about which calls count as reads, and it no longer follows a
 device's redirects. Most people have nothing to change, but read

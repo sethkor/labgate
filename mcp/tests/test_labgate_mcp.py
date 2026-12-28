@@ -103,7 +103,7 @@ class ToolGeneration(FakeSSH):
         names = [t["name"] for t in self.rpc(s, out, "tools/list")["result"]["tools"]]
         self.assertEqual(names, [
             "gw_udm_call", "gw_udm_call_write", "gw_udm_backup", "gw_udm_backups",
-            "gw_unvr_call", "gw_unvr_call_write",
+            "gw_unvr_call", "gw_unvr_call_write", "gw_unvr_watch",
             "gw_home-assistant_call", "gw_home-assistant_call_write",
             "gw_home-assistant_ws", "gw_home-assistant_ws_write",
             "gw_pve_call", "gw_pve_call_write", "gw_pbs_call", "gw_pbs_call_write",
@@ -270,8 +270,10 @@ class ToolGeneration(FakeSSH):
         self.assertIn("read-only: no write tools", s.refresh(s.gws[0]))
         tools = {t["name"]: t for t in self.rpc(s, out, "tools/list")["result"]["tools"]}
         full, _ = self.server()
+        # The live video tool is there both ways: read-only, it plays only a stream that is set up already
         self.assertEqual(sorted(tools), sorted([n for n, t in full.gws[0].tools.items() if t.read_only]
-                                               + ["gw_refresh_tools"]))
+                                               + ["gw_unvr_watch", "gw_refresh_tools"]))
+        self.assertIsNone(s.gws[0].tools["gw_unvr_watch"].via[1])
         self.assertNotIn("gw_udm_backup", tools)
         self.assertIn("gw_udm_backups", tools)
         for t in tools.values():
@@ -1013,7 +1015,7 @@ class Errors(FakeSSH):
         os.environ.pop("FAKE_SSH_HELP_EXIT")
         r = self.call(s, out, "labgate_refresh_tools")
         self.assertFalse(r["isError"])
-        self.assertIn("17 tools from gateway gw", self.text(r))
+        self.assertIn("18 tools from gateway gw", self.text(r))
 
     def test_bad_help_keeps_old_tools(self):
         s, out = self.server()
@@ -1170,10 +1172,10 @@ class Protocol(FakeSSH):
         self.assertEqual(p.returncode, 0, p.stderr)
         replies = [json.loads(x) for x in p.stdout.splitlines()]
         self.assertEqual([r["id"] for r in replies], [1, 2, 3])
-        self.assertEqual(len(replies[1]["result"]["tools"]), 18)
+        self.assertEqual(len(replies[1]["result"]["tools"]), 19)
         self.assertFalse(replies[2]["result"]["isError"])
         self.assertEqual(self.calls()[-1]["words"], ["pve", "--jq", ".x", "--", "GET", "/version"])
-        self.assertIn("17 tools from gateway gw", p.stderr)
+        self.assertIn("18 tools from gateway gw", p.stderr)
 
 
 class Out(io.StringIO):
@@ -1368,7 +1370,7 @@ class StartUp(Serving):
         self.out.answer(3)
         self.assertNotIn(2, [x.get("id") for x in self.out.msgs()])
         self.gw.answers.put(HELP_OK)
-        self.assertEqual(len(self.out.answer(2)["result"]["tools"]), 18)
+        self.assertEqual(len(self.out.answer(2)["result"]["tools"]), 19)
         # it has the tools already: nothing to announce
         self.assertNotIn("notifications/tools/list_changed", [x.get("method") for x in self.out.msgs()])
 
@@ -1381,7 +1383,7 @@ class StartUp(Serving):
             self.gw.answers.put(HELP_OK)
             self.out.wait(lambda x: x.get("method") == "notifications/tools/list_changed", "list_changed")
             self.send(3, "tools/list")
-            self.assertEqual(len(self.out.answer(3)["result"]["tools"]), 18)
+            self.assertEqual(len(self.out.answer(3)["result"]["tools"]), 19)
 
     def test_late_tools_and_a_modern_client(self):
         with unittest.mock.patch.object(m, "LIST_WAIT", 0):
@@ -1392,7 +1394,7 @@ class StartUp(Serving):
             self.assertTrue(self.gw.first_try.wait(20))
             self.send(3, "tools/list", modern=True)
             r = self.out.answer(3)["result"]
-            self.assertEqual((len(r["tools"]), r["ttlMs"]), (18, 60_000))
+            self.assertEqual((len(r["tools"]), r["ttlMs"]), (19, 60_000))
             # the modern protocol has no unsolicited notifications
             self.assertEqual([x for x in self.out.msgs() if "method" in x], [])
 
@@ -1464,10 +1466,10 @@ class StartUp(Serving):
         self.send(2, "tools/call", {"name": "gw_refresh_tools"})       # from a list the client kept
         self.gw.answers.put(HELP_OK)
         self.gw.answers.put(HELP_OK)
-        self.assertIn("17 tools", self.out.answer(2)["result"]["content"][0]["text"])
+        self.assertIn("18 tools", self.out.answer(2)["result"]["content"][0]["text"])
         self.send(3, "tools/call", {"name": "labgate_refresh_tools"})  # the name in the first, short list
         self.gw.answers.put(HELP_OK)
-        self.assertIn("17 tools", self.out.answer(3)["result"]["content"][0]["text"])
+        self.assertIn("18 tools", self.out.answer(3)["result"]["content"][0]["text"])
 
     def test_call_without_tools_says_why_and_sends_nothing(self):
         self.gw.answers.put(HELP_BAD)
@@ -1726,7 +1728,7 @@ class Several(Serving):
         self.both()
         self.send(10, "tools/list")
         tools = {t["name"]: t for t in self.out.answer(10)["result"]["tools"]}
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 38)
         self.assertNotIn("labgate_refresh_tools", tools)
         for name, tool in tools.items():
             for title in (tool["title"], tool["annotations"]["title"]):
@@ -1747,7 +1749,7 @@ class Several(Serving):
         with unittest.mock.patch.object(m, "tool_listing", listing):
             self.load(self.b, help_from("two"))
             names = self.names(10)
-        self.assertEqual(len(names), 19)
+        self.assertEqual(len(names), 20)
         self.assertEqual({n.partition("_")[0] for n in names}, {"one", "labgate"})
         self.assertIsNone(self.b.doc)   # so it's fetched again
 
@@ -1757,7 +1759,7 @@ class Several(Serving):
             self.initialize()
             self.load(self.a, help_from("one"))
             names = self.names(10)
-            self.assertEqual(len(names), 19)
+            self.assertEqual(len(names), 20)
             self.assertEqual(names[-2:], ["one_refresh_tools", "labgate_refresh_tools"])
             self.send(11, "tools/list", modern=True)
             self.assertEqual(self.out.answer(11)["result"]["ttlMs"], 5_000)
@@ -1770,7 +1772,7 @@ class Several(Serving):
             self.out.wait(lambda x: x.get("method") == "notifications/tools/list_changed", "list_changed")
             self.b.wait_call(0).end("from b")
             self.assertEqual(self.out.answer(12)["result"]["content"][0]["text"], "from b")
-            self.assertEqual(len(self.names(14)), 36)
+            self.assertEqual(len(self.names(14)), 38)
             self.assertEqual(len(self.a.calls), 1)
             self.send(15, "tools/list", modern=True)
             self.assertEqual(self.out.answer(15)["result"]["ttlMs"], 60_000)
@@ -1819,7 +1821,7 @@ class Several(Serving):
         self.both("same", "same")
         r = self.refresh(10, "labgate", (self.a, help_from("same")), (self.b, help_from("two")))
         self.assertFalse(r["isError"], r)
-        self.assertEqual(len(self.names(11)), 36)
+        self.assertEqual(len(self.names(11)), 38)
         self.rest(12, "same")
         self.a.wait_call(0).end()
         self.out.answer(12)
@@ -1853,7 +1855,7 @@ class Several(Serving):
         self.out.answer(12)
         self.assertEqual(self.a.calls, [])              # 11 waits for the refresh
         self.a.answers.put(help_from("one"))
-        self.assertIn("17 tools from gateway one", self.out.answer(10)["result"]["content"][0]["text"])
+        self.assertIn("18 tools from gateway one", self.out.answer(10)["result"]["content"][0]["text"])
         self.a.wait_call(0).end()
         self.out.answer(11)
         self.assertEqual((self.a.fetches, self.b.fetches), (2, 1))
@@ -1862,9 +1864,9 @@ class Several(Serving):
         self.both()
         r = self.refresh(10, "labgate", (self.a, help_from("one")), (self.b, HELP_BAD))
         self.assertTrue(r["isError"])
-        self.assertIn("17 tools from gateway one", r["content"][0]["text"])
+        self.assertIn("18 tools from gateway one", r["content"][0]["text"])
         self.assertIn("help --json from host-b failed", r["content"][0]["text"])
-        self.assertEqual(len(self.names(11)), 36)       # b keeps its old tools
+        self.assertEqual(len(self.names(11)), 38)       # b keeps its old tools
 
     def test_a_refresh_stuck_on_one_gateway_holds_nothing_of_the_other(self):
         self.both()
@@ -1877,7 +1879,7 @@ class Several(Serving):
             self.a.answers.put(help_from("one"))        # and b doesn't answer
             self.a.wait_call(0).end()
             self.out.answer(11)
-            self.assertEqual(len(self.names(12)), 36)
+            self.assertEqual(len(self.names(12)), 38)
         self.assertNotIn(10, self.answers())
         self.b.answers.put(help_from("two"))
         self.assertFalse(self.out.answer(10)["result"]["isError"])
@@ -1887,7 +1889,7 @@ class Several(Serving):
         r = self.refresh(10, "labgate", (self.a, RuntimeError("a surprise")), (self.b, help_from("two")))
         self.assertTrue(r["isError"])
         self.assertIn("internal error on help --json from host-a", r["content"][0]["text"])
-        self.assertIn("17 tools from gateway two", r["content"][0]["text"])
+        self.assertIn("18 tools from gateway two", r["content"][0]["text"])
 
     def test_a_kept_refresh_name_asks_the_missing_one(self):
         self.start()
@@ -1901,7 +1903,7 @@ class Several(Serving):
     def test_a_gateway_named_labgate(self):
         self.both("labgate", "two")
         names = self.names(10)
-        self.assertEqual((len(names), len(set(names))), (36, 36))
+        self.assertEqual((len(names), len(set(names))), (38, 38))
         self.refresh(11, "labgate", (self.a, help_from("labgate")), (self.b, help_from("two")))
         self.assertEqual((self.a.fetches, self.b.fetches), (2, 2))
 
@@ -2312,7 +2314,7 @@ class StartUpProcess(FakeSSH):
     def test_check_with_no_input(self):
         p = self.run_server("")
         self.assertEqual((p.returncode, p.stdout), (0, ""))
-        self.assertIn("17 tools from gateway gw", p.stderr)
+        self.assertIn("18 tools from gateway gw", p.stderr)
         self.assertIn("role agent", p.stderr)
 
     def test_read_only_option(self):
@@ -2364,7 +2366,7 @@ class SeveralProcess(FakeSSH):
     def test_check_with_no_input_reports_each(self):
         p = self.run_server("host-a", "host-b")
         self.assertEqual((p.returncode, p.stdout), (0, ""))
-        self.assertIn("17 tools from gateway one", p.stderr)
+        self.assertIn("18 tools from gateway one", p.stderr)
         self.assertIn("help --json from host-b failed: ssh: connect to host host-b", p.stderr)
 
     def test_ssh_goes_to_the_host_that_defined_the_tool(self):
@@ -2440,6 +2442,267 @@ class PluginCopy(unittest.TestCase):
             self.skipTest("no plugin/ beside mcp/")
         self.assertEqual(copy_.read_bytes(), (MCP_DIR / "labgate_mcp.py").read_bytes(),
                          "plugin/server/labgate_mcp.py must be a copy of mcp/labgate_mcp.py (cp mcp/labgate_mcp.py plugin/server/)")
+
+
+class Watch(FakeSSH):
+    """The live video tool, with a fake console, a fake ffplay and a fake certificate."""
+
+    PEM = m.ssl.DER_cert_to_PEM_cert(b"not a real one")
+    OTHER = m.ssl.DER_cert_to_PEM_cert(b"nor is this")
+    URL = "rtsps://192.0.2.7:7441/SecretKey1?enableSrtp"
+
+    def setUp(self):
+        super().setUp()
+        self.dir = Path(self.tmp.name)
+        self.streams = dict.fromkeys(("high", "medium", "low", "package"))
+        self.asked = []
+        self.refuse = None
+        self.posted, self.gate = threading.Event(), threading.Event()  # a set-up was made; it may answer
+        self.gate.set()
+        self.player("exec sleep 60")
+        for patch in (unittest.mock.patch.dict(os.environ, {"HOME": self.tmp.name, "DISPLAY": ":0"}),
+                      unittest.mock.patch.object(m, "PLAYER_START", 0.3),
+                      unittest.mock.patch.object(m, "find_player", lambda: str(self.dir / "ffplay")),
+                      unittest.mock.patch.object(m.ssl, "get_server_certificate", lambda *_a, **_k: self.cert)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.cert = self.PEM
+        self.saved_cert = self.dir / ".config" / "labgate" / "protect-stream-192.0.2.7.pem"
+
+    def player(self, then):
+        path = self.dir / "ffplay"
+        path.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{self.dir}/args"\n{then}\n')
+        path.chmod(0o755)
+
+    def console(self, words, stdin=None, timeout=None, ctl=None, sink=None):
+        if words == ["help", "--json"]:
+            return HELP_OK
+        method, path = words[words.index("--") + 1:][:2]
+        self.asked.append((method, path.partition("/v1")[2]))
+        if self.refuse == method:
+            return m.Result(3, "", "refused by the stub")
+        if path.endswith("/cameras"):
+            return m.Result(0, json.dumps([{"id": "a1", "name": "Front Door"}, {"id": "b2", "name": "Back Door"},
+                                           {"id": "c3", "name": "Pool"}]), "")
+        if method == "POST":
+            for q in json.loads(stdin)["qualities"]:
+                self.streams[q] = self.URL
+            self.posted.set()
+            self.gate.wait(20)
+        elif method == "DELETE":
+            self.streams[path.rpartition("=")[2]] = None
+            return m.Result(0, "", "")
+        return m.Result(0, json.dumps(self.streams), "")
+
+    def start(self, read_only=False):
+        out = io.StringIO()
+        s = m.Server([m.Gateway(HOST, "ssh", 10, read_only=read_only)], out=out)
+        s.refresh(s.gws[0])
+        s.gws[0].run = self.console
+        self.addCleanup(s.watcher.stop)
+        return s, out
+
+    def watch(self, s, out, **args):
+        r = self.call(s, out, "gw_unvr_watch", {"camera": "front", **args})
+        self.assertNotIn("SecretKey1", self.text(r))
+        return r
+
+    def methods(self):
+        return [method for method, _ in self.asked]
+
+    def test_sets_a_stream_up_and_removes_it_when_the_window_closes(self):
+        s, out = self.start()
+        r = self.watch(s, out)
+        self.assertFalse(r["isError"], r)
+        self.assertIn("Front Door is opening", self.text(r))
+        self.assertEqual(self.streams["medium"], self.URL)
+        self.assertIn("removes the stream", self.text(r))
+        args, end = [], time.monotonic() + 20
+        while not args or args[-1] != self.URL:         # the player may be slow to start
+            self.assertLess(time.monotonic(), end, args)
+            with contextlib.suppress(FileNotFoundError):
+                args = (self.dir / "args").read_text().splitlines()
+            time.sleep(0.02)
+        self.assertEqual(args[args.index("-verifyhost") + 1], "unifi.local")
+        self.assertEqual(args[args.index("-tls_verify") + 1], "1")
+        self.assertEqual(args[args.index("-ca_file") + 1], str(self.saved_cert))
+        s.watcher.stop()
+        self.assertEqual(self.asked[-1], ("DELETE", "/cameras/a1/rtsps-stream?qualities=medium"))
+        self.assertIsNone(self.streams["medium"])
+        self.assertEqual(s.watcher.players, {})
+
+    def test_leaves_a_stream_that_was_there(self):
+        self.streams["low"] = self.URL
+        s, out = self.start()
+        self.assertIn("in low quality", self.text(self.watch(s, out)))
+        s.watcher.stop()
+        self.assertEqual(self.methods(), ["GET", "GET"])
+
+    def test_two_windows_share_a_stream_until_the_last_closes(self):
+        s, out = self.start()
+        self.watch(s, out)
+        first = next(iter(s.watcher.players))
+        closer = s.watcher.players[first]
+        self.watch(s, out)
+        first.terminate()
+        closer.join(5)
+        self.assertNotIn("DELETE", self.methods())
+        s.watcher.stop()
+        self.assertEqual(self.methods().count("DELETE"), 1)
+
+    def test_a_stream_removed_elsewhere_is_set_up_again_and_still_counted(self):
+        s, out = self.start()
+        self.watch(s, out)
+        self.streams["medium"] = None
+        self.watch(s, out)
+        s.watcher.stop()
+        self.assertEqual(self.methods().count("DELETE"), 1)
+        self.assertEqual(s.watcher.streams, {})
+
+    def test_a_player_that_fails_says_why_without_the_address(self):
+        self.player(f'echo "{self.URL}: failed" >&2; exit 1')
+        s, out = self.start()
+        with unittest.mock.patch.object(m, "PLAYER_START", 20):
+            r = self.watch(s, out)
+        self.assertTrue(r["isError"])
+        self.assertIn("<address>", self.text(r))
+        s.watcher.stop()
+        self.assertIsNone(self.streams["medium"])
+
+    def test_a_stop_during_the_set_up_still_removes_the_stream(self):
+        s, out = self.start()
+        self.gate.clear()
+        t = threading.Thread(target=self.watch, args=(s, out), daemon=True)
+        t.start()
+        self.assertTrue(self.posted.wait(20))
+        stop = threading.Thread(target=s.stop, daemon=True)
+        stop.start()
+        while not s.watcher.stopped:
+            time.sleep(0.01)
+        self.gate.set()
+        stop.join(20)
+        t.join(20)
+        self.assertFalse(stop.is_alive() or t.is_alive())
+        self.assertEqual(self.methods()[-1], "DELETE")
+        self.assertFalse((self.dir / "args").exists())
+
+    def test_a_cancel_during_the_set_up_removes_the_stream(self):
+        s, _ = self.start()
+        gw, ctl = s.gws[0], m.Control(write=True, cancelled=True)
+        with self.assertRaisesRegex(m.WatchError, "stopped before"):
+            s.watcher.open(gw, gw.doc, gw.tools["gw_unvr_watch"], "front", None, ctl)
+        self.assertEqual(self.methods()[-1], "DELETE")
+
+    def test_a_cancel_while_the_window_opens_closes_it(self):
+        s, _ = self.start()
+        gw, ctl = s.gws[0], m.Control(write=True)
+        with unittest.mock.patch.object(m, "PLAYER_START", 1), self.assertRaisesRegex(m.WatchError, "cancelled"):
+            threading.Timer(0.3, lambda: setattr(ctl, "cancelled", True)).start()
+            s.watcher.open(gw, gw.doc, gw.tools["gw_unvr_watch"], "front", None, ctl)
+        s.watcher.stop()
+        self.assertEqual(self.methods()[-1], "DELETE")
+
+    def test_says_so_when_it_may_not_remove_the_stream(self):
+        s, out = self.start()
+        tool = s.gws[0].tools["gw_unvr_watch"]
+        read, write = tool.via
+        only_post = m._rule({"methods": ["POST"], "path": "/proxy/protect/.*"}, "test")
+        access = m.replace(write.target.access, write_mode="allowlist", allow=[only_post])
+        tool.via = read, m.replace(write, target=m.replace(write.target, access=access))
+        r = self.watch(s, out)
+        self.assertFalse(r["isError"], r)
+        self.assertIn("stays on the camera", self.text(r))
+        s.watcher.stop()
+        self.assertEqual(self.methods(), ["GET", "GET", "POST"])
+
+    def test_through_serve_until_the_client_leaves(self):
+        out, stdin = Out(), queue.Queue()
+        gw = m.Gateway(HOST, "ssh", 10)
+        gw.run = self.console
+        s = m.Server([gw], out=out)
+        t = threading.Thread(target=s.serve, args=(iter(stdin.get, None),), daemon=True)
+        t.start()
+        for msg in ({"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+                    {"id": 2, "method": "tools/call", "params": {"name": "gw_unvr_watch",
+                                                                 "arguments": {"camera": "pool"}}}):
+            stdin.put(json.dumps({"jsonrpc": "2.0", **msg}))
+        self.assertFalse(out.answer(2)["result"]["isError"])
+        stdin.put(None)
+        t.join(20)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(self.asked[-1], ("DELETE", "/cameras/c3/rtsps-stream?qualities=medium"))
+
+    def test_a_gateways_own_watch_verb_wins(self):
+        doc = json.loads(FIXTURE.read_text())
+        target = next(t for t in doc["targets"] if t["name"] == "unvr")
+        target["verbs"].append({**target["verbs"][0], "name": "watch", "argv": ["unvr", "watch"]})
+        tools = {t.name: t for t in m.build_tools(m.parse_help(doc))}
+        self.assertIsNone(tools["gw_unvr_watch"].via)
+
+    def test_the_certificate_is_kept_and_no_other_is_taken(self):
+        self.streams["high"] = self.URL
+        s, out = self.start()
+        self.watch(s, out)
+        self.assertEqual(self.saved_cert.read_text(), self.PEM)
+        self.assertEqual(self.saved_cert.stat().st_mode & 0o777, 0o600)
+        self.cert = self.OTHER
+        r = self.watch(s, out)
+        self.assertTrue(r["isError"])
+        self.assertIn("another certificate", self.text(r))
+        self.assertEqual(self.saved_cert.read_text(), self.PEM)
+
+    def test_an_address_of_another_form_is_not_played(self):
+        for url in ("rtsp://192.0.2.7:7447/x", "rtsps://-x:7441/x", "rtsps://192.0.2.7:7441/x -y", "file:///etc/x"):
+            self.streams["high"] = url
+            s, out = self.start()
+            self.assertIn("not played", self.text(self.watch(s, out)))
+        self.assertFalse((self.dir / "args").exists())
+
+    def test_which_camera(self):
+        s, out = self.start()
+        r = self.call(s, out, "gw_unvr_watch", {"camera": "door"})
+        self.assertIn("more than one camera fits", self.text(r))
+        self.assertNotIn("Pool", self.text(r))
+        self.assertIn("no camera fits", self.text(self.call(s, out, "gw_unvr_watch", {"camera": "attic"})))
+        self.assertEqual(m.pick_camera([{"id": "a", "name": "Door"}, {"id": "b", "name": "Door 2"}], "door")[0], "a")
+        self.assertEqual(self.methods(), ["GET", "GET"])
+
+    def test_read_only_plays_only_what_is_set_up(self):
+        s, out = self.start(read_only=True)
+        self.assertTrue(s.gws[0].tools["gw_unvr_watch"].read_only)
+        self.assertIn("no writes here", self.text(self.watch(s, out)))
+        self.streams["high"] = self.URL
+        self.assertFalse(self.watch(s, out)["isError"])
+        self.assertEqual(set(self.methods()), {"GET"})
+
+    def test_a_refused_set_up_removes_nothing(self):
+        self.refuse = "POST"
+        s, out = self.start()
+        self.assertIn("refused by the stub", self.text(self.watch(s, out)))
+        self.assertNotIn("DELETE", self.methods())
+
+    def test_arguments(self):
+        s, out = self.start()
+        for args in ({}, {"camera": " "}, {"camera": "x", "quality": "best"}, {"camera": "x", "url": "y"}):
+            self.assertIn("refused before sending", self.text(self.call(s, out, "gw_unvr_watch", args)))
+        self.assertEqual(self.asked, [])
+
+
+class FindPlayer(unittest.TestCase):
+    def test_looks_beyond_path_and_says_when_there_is_none(self):
+        with (tempfile.TemporaryDirectory() as d,
+              unittest.mock.patch.dict(os.environ, {"PATH": "", "DISPLAY": ":0"}),
+              unittest.mock.patch.object(m, "PLAYER_DIRS", (d,))):
+            with self.assertRaisesRegex(m.WatchError, "needs ffplay"):
+                m.find_player()
+            path = Path(d) / "ffplay"
+            path.write_text("#!/bin/sh\n")
+            path.chmod(0o755)
+            self.assertEqual(m.find_player(), str(path))
+            with (unittest.mock.patch.object(m.sys, "platform", "linux"),
+                  unittest.mock.patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}),
+                  self.assertRaisesRegex(m.WatchError, "no screen")):
+                m.find_player()
 
 
 if __name__ == "__main__":

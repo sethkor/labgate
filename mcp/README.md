@@ -43,10 +43,11 @@ flowchart LR
   anything else private once you're done. A download that fails part-way leaves no file. A big one can take up to an
   hour, and until it ends, changes to that device wait their turn. While a `_fetch_write` runs, other changes on the
   same gateway wait too.
+- **Live video has a tool of its own**, `<gw>_<target>_watch`, for UniFi Protect: [below](#live-video).
 - **It can't send files.** An upload tool would let the model name any file on your machine. Where `writes:` allows an
   upload, the agent can use [SSH](../docs/design.md#uploads-sending-a-file).
-- **No credentials, no HTTP, no shell.** It holds nothing but the host alias. ssh gets an argv list; the call's words
-  are joined with shlex quoting into ssh's one remote-command argument, which the gateway splits again (it runs no
+- **No credentials, no HTTP, no shell.** It holds nothing but the host alias, and for [live video](#live-video) a
+  console's public certificate. ssh gets an argv list; the call's words are joined with shlex quoting into ssh's one remote-command argument, which the gateway splits again (it runs no
   shell either). Options come first, then `--` (the gateway parses no option after it), then the positionals, so a
   path can never be read as `--jq`. Request bodies go on stdin (`@-`), never on the command line.
 - **The gateway stays the enforcer.** The adapter checks every argument against the help document first (method
@@ -90,6 +91,27 @@ Options: `--host` (required: the alias or `user@host`; [several gateways](#sever
 least that plus 30, and a file an hour), `--max-output` (bytes kept from one call, default 1,000,000: the rest is thrown away as it
 comes, never held in memory; the gateway's own `max` cuts at 20,000 characters), `--download-dir` (where files are saved), `--read-only` (offer no write tools of any gateway, [below](#read-only)).
 Logs go to stderr.
+
+## Live video
+
+*"Show me the front door live"* opens a window on the computer `labgate-mcp` runs on. The tool,
+`<gw>_unifi-protect_watch`, takes a camera's name (or a part of it) and, if you like, a quality.
+
+- **It needs `ffplay`**, which comes with FFmpeg (`brew install ffmpeg` on a Mac), and your computer must reach the
+  console on port 7441: the video doesn't go through the gateway.
+- **It plays a stream that is set up already, or sets one up** (medium quality) where the target's `writes:` allows it,
+  and removes that one when its last window closes. If `writes:` allows setting one up but not removing it, the stream
+  stays, and the answer says so. It never removes one that was there before. If something else, such as
+  Home Assistant, starts to use a stream that this tool set up, it stops there too when the window closes.
+- **Windows close when the MCP server stops**, so when you quit the client. If it's killed instead, or the gateway takes
+  over 8 seconds to answer then, the stream can stay, and after a kill the window too: close the window, and remove the
+  stream in Protect.
+- **The console's certificate** is saved in `~/.config/labgate/protect-stream-<address>.pem` the first time, without
+  asking, so do that on a network you trust. If the console has another one later, nothing is played until you delete that
+  file.
+- **The stream's address stays out of the chat**, but while a window is open other users of your computer can read it in
+  the process list.
+- Tried only with FFmpeg 9.1, and Protect 7.4.119 on a UniFi NVR.
 
 ## Claude Code
 
@@ -282,10 +304,11 @@ To offer only the reads of one of them, put `=read-only` after it: `labgate,labg
 ## Read-only
 
 `--read-only` leaves out every tool that isn't a read: the `_write` tools, a backup, and any call the gateway doesn't
-publish read rules for. It's for trying labgate out, or for a session that should only look, whatever your key's role
-may do. In the plugin it's the "Read-only" setting, off by default (`--config read_only=true` when you install it, or
-`/plugin configure labgate@labgate` later), and the Claude Desktop extension has the same one. `--read-only false` is
-the same as leaving it out.
+publish read rules for. The [live video](#live-video) tool stays, but plays only streams that are set up already. It's
+for trying labgate out, or for a session that should only look, whatever your key's role may do. In the plugin it's the
+"Read-only" setting, off by default (`--config read_only=true` when you install it, or `/plugin configure
+labgate@labgate` later), and the Claude Desktop extension has the same one. `--read-only false` is the same as leaving
+it out.
 
 That covers every gateway. **For one of [several](#several-gateways)**, put `=read-only` after its host instead, with no
 spaces (since v0.6.0): `--host labgate --host labgate2=read-only`, or `gateway_host=labgate,labgate2=read-only` in the
@@ -309,7 +332,8 @@ With [several gateways](#several-gateways), all of this is for each one separate
   too: a read sent after a write waits for it and shows its result, and a write waits for the reads sent before it.
   Reads of other targets don't wait, so a backup (up to ten minutes) holds only its own target's calls, other
   writes, and reads sent after one of those waiting writes to the same target. Two targets that are one device (a UniFi
-  console's apps, for example) count as two.
+  console's apps, for example) count as two. One exception: closing a [live video](#live-video) window removes its
+  stream there and then, whatever else is running.
 - **A `listen` takes its place for as long as it listens** (up to `gateway.max_listen_seconds`, 5 minutes by default):
   a write to the same target sent after it waits until it ends, so an agent can't start listening and then switch
   something on through the same target. A `listen_write` holds every other write too.
@@ -323,7 +347,8 @@ With [several gateways](#several-gateways), all of this is for each one separate
   known.
 - **When the client leaves:** closing the adapter's input alone doesn't stop anything, since a script may pipe its
   requests and close; everything asked is answered, then the adapter exits. When its output is closed too, or it gets
-  a `SIGTERM`, it exits at once: running reads are stopped, waiting calls are never sent, and a write that's running
+  a `SIGTERM`, it exits at once, or within about 8 seconds if live video windows are open, whose streams it
+  removes first: running reads are stopped, waiting calls are never sent, and a write that's running
   isn't killed, but its answer is lost. It can still be cut short, if its request body wasn't all sent yet or the
   gateway sends output before the end, so read the current state afterwards.
 

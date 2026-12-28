@@ -129,7 +129,13 @@ class Job:
         can't pass for another user's line."""
         if self.out is None:
             return
-        self.text += self.out.read(65536) or b""   # None: nothing there now
+        # Once it has ended, all that's left: until nothing comes (None: nothing there now; b"": the end), or 1 MiB, as
+        # a process it left behind could write on for ever
+        for _ in range(16 if last else 1):
+            chunk = self.out.read(65536)
+            if not chunk:
+                break
+            self.text += chunk
         *lines, self.text = self.text.split(b"\n")
         if last or len(self.text) > MAX_LINE:
             lines, self.text = [*lines, self.text], b""
@@ -205,13 +211,18 @@ def wide_keys(text, addresses):
 
 
 def check_from(keys_file):
-    """Warn about a key whose from= holds the bridge's own address: every client Docker passes on has that one."""
-    found = gateways()
+    """Refuse (1) a key whose from= holds the bridge's own address: every client whose address Docker hides has that
+    one, so the key would work from any of them."""
+    found, refused = gateways(), 0
     with open(keys_file, encoding="utf-8", errors="replace") as f:   # a key's comment can be in any encoding
         for n in wide_keys(f.read(), found):
-            say(f"labgate: warning: {keys_file}:{n}: its from= includes {', '.join(map(str, found))}, this "
-                "container's own router. On a Docker bridge, clients whose real address Docker hides all seem to come "
-                "from there, so this key would work from any of them (docs/docker.md)")
+            names = ", ".join(map(str, found))
+            say(f"labgate: {keys_file}:{n}: its from= includes {names}, this container's own router. On a Docker "
+                "bridge, clients whose real address Docker hides all seem to come from there, so this key would work "
+                f"from any of them. Take it out, or if from= needs the network around it, add ,!{names.split(', ')[0]} "
+                "inside the quotes (docs/docker.md)")
+            refused = 1
+    return refused
 
 
 def main():

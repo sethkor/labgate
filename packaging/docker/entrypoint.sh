@@ -46,6 +46,6 @@ host_key=/etc/labgate/ssh/ssh_host_ed25519_key
 [[ -s $host_key ]] || { rm -f "$host_key" "$host_key.pub"; ssh-keygen -q -t ed25519 -N '' -C labgate -f "$host_key"; }
 
 /usr/src/labgate/install.sh "${args[@]}"
-/usr/local/sbin/labgate-container --check-from "$keys"
+[[ ${LABGATE_TRY:-0} == 1 ]] || /usr/local/sbin/labgate-container --check-from "$keys"
 echo "labgate: this gateway's SSH host key is $(ssh-keygen -lf "$host_key")"
 exec /usr/local/sbin/labgate-container

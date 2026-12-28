@@ -174,24 +174,34 @@ keys "192.0.2.10,$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gate
 s=$SECONDS
 docker restart labgate >/dev/null
 ((SECONDS - s < 9)) || fail "it doesn't stop when asked (docker waited to kill it)"
+ok "it stops when asked"
 for _ in $(seq 30); do if has 'authorized_keys:1: its from= includes'; then break; fi; sleep 1; done
-has 'authorized_keys:1: its from= includes' || fail "no warning about the bridge's address"
-# On the machine's own network the default gateway is a real router, so there's nothing to warn about
+has 'authorized_keys:1: its from= includes' || fail "the bridge's address in a from= isn't refused"
+if gw 192.0.2.10 agent help >/dev/null 2>&1; then fail "it runs with the bridge's address in a from="; fi
+# On the machine's own network the default gateway is a real router, so there's nothing to refuse
 printf 'restrict,from="0.0.0.0/0" ssh-ed25519 AAAA\n' > "$t/any"
 for net in bridge host; do
+  rc=0
   docker run --rm --network "$net" -v "$t/any:/any:ro" --entrypoint /usr/local/sbin/labgate-container "$image" \
-    --check-from /any > "$t/warned-$net" 2>&1 || fail "--check-from on $net: $(cat "$t/warned-$net")"
+    --check-from /any > "$t/said-$net" 2>&1 || rc=$?
+  echo "$rc" >> "$t/said-$net"
 done
-grep -q '/any:1: its from= includes' "$t/warned-bridge" || fail "no warning on a bridge: $(cat "$t/warned-bridge")"
-[[ ! -s $t/warned-host ]] || fail "a warning on the machine's own network: $(cat "$t/warned-host")"
-ok "it stops when asked, and warns about a from= with Docker's own address, on a bridge only"
+[[ $(tail -n 1 "$t/said-bridge") == 1 ]] || fail "not refused on a bridge: $(cat "$t/said-bridge")"
+grep -q '/any:1: its from= includes' "$t/said-bridge" || fail "no reason given on a bridge: $(cat "$t/said-bridge")"
+[[ $(cat "$t/said-host") == 0 ]] || fail "refused on the machine's own network: $(cat "$t/said-host")"
+ok "a from= with Docker's own address is refused, on a bridge only"
+keys 192.0.2.10
+docker restart labgate >/dev/null
 for _ in $(seq 30); do if gw 192.0.2.10 agent help >/dev/null 2>&1; then break; fi; sleep 1; done
+gw 192.0.2.10 agent help >/dev/null 2>&1 || fail "it doesn't start again once the key is put right"
+restarts=$(docker inspect -f '{{.RestartCount}}' labgate)
 in_box python3 -c '
 import os, signal
 for p in os.listdir("/proc"):
     if p.isdigit() and open(f"/proc/{p}/cmdline").read().startswith("sshd: /usr/sbin/sshd"):
         os.kill(int(p), signal.SIGKILL)' || true
-for _ in $(seq 20); do if [[ $(docker inspect -f '{{.RestartCount}}' labgate) != 0 ]]; then break; fi; sleep 1; done
-[[ $(docker inspect -f '{{.RestartCount}}' labgate) != 0 ]] || fail "the container goes on without sshd"
+again() { (($(docker inspect -f '{{.RestartCount}}' labgate) > restarts)); }
+for _ in $(seq 20); do if again; then break; fi; sleep 1; done
+again || fail "the container goes on without sshd"
 ok "when sshd ends, Docker starts the container again"
 echo "all passed"

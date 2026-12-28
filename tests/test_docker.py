@@ -141,6 +141,16 @@ class Jobs(unittest.TestCase):
         self.assertTrue(out.startswith(f"{box.USER}: job j: first\n"), out[:80])
         self.assertLess(max(map(len, out.splitlines())), box.MAX_LINE + 100)
 
+    def test_all_it_printed_is_there_once_it_has_ended(self):
+        # Several reads' worth, waiting when it ends: a file stands in for a pipe, which holds 64 KiB
+        j = self.job("/bin/true")
+        with tempfile.TemporaryFile(buffering=0) as f:
+            f.write(b"a line\n" * 30000 + b"the last")
+            f.seek(0)
+            j.out = f
+            out = printed(j.read, True).splitlines()
+        self.assertEqual((len(out), out[-1]), (30001, f"{box.USER}: job j: the last"))
+
     def test_a_command_that_cant_start_is_told_and_tried_again(self):
         j = self.job("/nonexistent/x")
         self.assertIn("didn't start", printed(j.due, 60))
@@ -195,6 +205,18 @@ class From(unittest.TestCase):
             self.addCleanup(setattr, box, "gateways", box.gateways)
             box.gateways = lambda: [ipaddress.ip_address("192.0.2.1")]
             self.assertIn(f"{f.name}:1: its from= includes 192.0.2.1", printed(box.check_from, f.name))
+
+    def test_the_key_is_refused(self):
+        self.addCleanup(setattr, box, "gateways", box.gateways)
+        box.gateways = lambda: [ipaddress.ip_address("192.0.2.1")]
+        for source, code in (("192.0.2.0/24", 1), ("192.0.2.0/24,!192.0.2.1", 0), ("192.0.2.10", 0)):
+            with self.subTest(source), tempfile.NamedTemporaryFile("w") as f:
+                f.write(f'restrict,from="{source}" ssh-ed25519 AAAA\n')
+                f.flush()
+                got = []
+                self.assertEqual(",!192.0.2.1 " in printed(lambda name=f.name, got=got: got.append(box.check_from(name))),
+                                 bool(code))
+                self.assertEqual(got, [code])
 
 
 if __name__ == "__main__":

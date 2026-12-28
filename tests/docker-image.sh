@@ -94,7 +94,7 @@ ok "setkey works with the admin key only"
 rc=0; gw 192.0.2.10 agent unifi-network PUT /proxy/network/api/s/default/rest/user/x >/dev/null 2>"$t/out" || rc=$?
 if [[ $rc != 3 ]] || ! grep -q read-only "$t/out"; then fail "a write: exit $rc, $(cat "$t/out")"; fi
 sleep 1
-has '^labgate: labgate.*: event=refused .*from=192.0.2.10 role=agent target=unifi-network method=PUT' ||
+has '^labgate: labgate: event=refused .*from=192.0.2.10 role=agent target=unifi-network reason=not-allowed' ||
   fail "no audit line in docker logs"
 ok "a write is refused, and its audit line is in docker logs"
 # A line another user sends is under that user's name, and stays one line

@@ -11,7 +11,19 @@ The entrypoint starts it as root once install.sh has run. It
   What a job prints goes to the log under its own name;
 - reaps what sshd's sessions leave behind, as process 1 must.
 """
-import ipaddress, os, pwd, re, selectors, signal, socket, struct, subprocess, sys, time
+import contextlib
+import functools
+import ipaddress
+import os
+import pwd
+import re
+import selectors
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
 
 USER = "labgate"
 API = "/usr/local/bin/labgate-api"
@@ -37,30 +49,25 @@ def parse(data):
 
 
 def say(text):
-    try:
+    with contextlib.suppress(OSError):   # a log that can't be written mustn't stop the gateway
         print(text, flush=True)
-    except OSError:
-        pass   # a log that can't be written mustn't stop the gateway
 
 
-def user_name(uid, _names={}):
-    if uid not in _names:
-        try:
-            _names[uid] = pwd.getpwuid(uid).pw_name
-        except KeyError:
-            _names[uid] = str(uid)
-    return _names[uid]
+@functools.lru_cache(maxsize=64)
+def user_name(uid):
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
 
 
 def open_log(path=DEV_LOG):
-    try:
+    with contextlib.suppress(FileNotFoundError):
         os.unlink(path)   # an earlier run's, when the container is restarted
-    except FileNotFoundError:
-        pass
     s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
     s.bind(path)
-    os.chmod(path, 0o666)   # as systemd's: every user may log
+    os.chmod(path, 0o666)   # noqa: S103 - as systemd's /dev/log: every user may log
     s.setblocking(False)
     return s
 
@@ -102,7 +109,8 @@ class Job:
         env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": home, "USER": USER, "LOGNAME": USER, "LANG": "C.UTF-8"}
         try:
             # Kept until ended(): one dropped while it runs has its exit code collected by the next Popen, not by reap()
-            self.proc = subprocess.Popen(self.command, env=env, cwd="/", stdin=subprocess.DEVNULL,
+            self.proc = subprocess.Popen(self.command, env=env,   # noqa: S603 - a fixed command (JOBS), no shell
+                                         cwd="/", stdin=subprocess.DEVNULL,
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
                                          start_new_session=True)
             self.out = self.proc.stdout
@@ -112,10 +120,8 @@ class Job:
             say(f"labgate-container: {self.name} didn't start ({type(e).__name__})")
 
     def kill(self):
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(self.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
 
     def read(self, last=False):
         """Print the whole lines a job has written, at most 64 KiB at a time; the rest too, once it has ended (last).
@@ -191,9 +197,9 @@ def check_from(keys_file):
     found = gateways()
     with open(keys_file, encoding="utf-8", errors="replace") as f:   # a key's comment can be in any encoding
         for n in wide_keys(f.read(), found):
-            say(f"labgate: warning: {keys_file}:{n}: its from= includes {', '.join(map(str, found))}, this container's own "
-                "router. On a Docker bridge, clients whose real address Docker hides all seem to come from there, so this "
-                "key would work from any of them (docs/docker.md)")
+            say(f"labgate: warning: {keys_file}:{n}: its from= includes {', '.join(map(str, found))}, this container's "
+                "own router. On a Docker bridge, clients whose real address Docker hides all seem to come from there, so "
+                "this key would work from any of them (docs/docker.md)")
 
 
 def main():
@@ -209,7 +215,7 @@ def main():
     sel.register(wake_r, selectors.EVENT_READ)
 
     # Popen's object is kept, or its finalizer could collect sshd's exit code before reap() does
-    sshd = subprocess.Popen(SSHD, stdin=subprocess.DEVNULL)
+    sshd = subprocess.Popen(SSHD, stdin=subprocess.DEVNULL)   # noqa: S603 - a fixed command, no shell
     jobs = [Job(name, *spec, time.monotonic()) for name, spec in JOBS.items()]
     say("labgate-container: ready")
     stop_at = None

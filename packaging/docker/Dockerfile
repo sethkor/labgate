@@ -21,6 +21,7 @@ LABEL org.opencontainers.image.title="labgate" \
 COPY . /usr/src/labgate
 # The gateway's user has the same number in every image: it owns the device keys on the volume.
 # --no-auto-updates: a container is replaced, not patched in place. So Debian's fixes since the base image come in here
+# /etc/default/locale: sshd's login checks log an error at every call without one
 RUN apt-get update -q \
  && DEBIAN_FRONTEND=noninteractive apt-get -y -q upgrade \
  && groupadd --system --gid 970 labgate \
@@ -28,6 +29,7 @@ RUN apt-get update -q \
       --comment "labgate gateway" labgate \
  && /usr/src/labgate/install.sh --no-auto-updates \
  && rm -f /etc/ssh/ssh_host_* \
+ && touch /etc/default/locale \
  && echo "HostKey /etc/labgate/ssh/ssh_host_ed25519_key" > /etc/ssh/sshd_config.d/10-labgate-host-key.conf \
  && install -m 0755 /usr/src/labgate/packaging/docker/entrypoint.sh /usr/local/sbin/labgate-entrypoint \
  && install -m 0755 /usr/src/labgate/packaging/docker/labgate-container.py /usr/local/sbin/labgate-container \

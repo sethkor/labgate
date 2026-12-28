@@ -277,9 +277,9 @@ class ToolGeneration(FakeSSH):
         self.assertNotIn("gw_udm_backup", tools)
         self.assertIn("gw_udm_backups", tools)
         for t in tools.values():
-            # Live video changes no device there, but opens a window: a client shouldn't take it for a plain read
-            self.assertEqual(t["annotations"]["readOnlyHint"], t["name"] != "gw_unvr_watch", t["name"])
-            self.assertFalse(t["annotations"]["destructiveHint"], t["name"])
+            self.assertTrue(t["annotations"]["readOnlyHint"], t["name"])    # tools/try-prompts.py relies on it
+            # Live video changes no device there, but each call opens another window
+            self.assertEqual(t["annotations"]["idempotentHint"], t["name"] != "gw_unvr_watch", t["name"])
             self.assertNotIn("_write", t["description"])
         before = len(self.calls())
         for name in ("gw_pve_call_write", "gw_udm_backup"):

@@ -1012,8 +1012,7 @@ def tool_schema(t: Tool) -> dict:
 
 def tool_listing(t: Tool, gateway: str = "") -> dict:
     """A tool's entry in tools/list. gateway: its name, when there are several and a title must say which is meant."""
-    # Not for a watch either way: it opens a window on the user's computer, and another one each time
-    read_only = t.read_only and not t.via
+    read_only = t.read_only
     title = t.verb.name if t.target is None else f"{t.target.title} {t.verb.name}"
     if t.variant == "write":
         title += " (write)"
@@ -1028,7 +1027,7 @@ def tool_listing(t: Tool, gateway: str = "") -> dict:
             "title": title,
             "readOnlyHint": read_only,
             "destructiveHint": not read_only and not t.via,  # a watch removes only the stream it set up
-            "idempotentHint": read_only,
+            "idempotentHint": read_only and not t.via,  # each call opens another window
             "openWorldHint": True,
         },
     }
@@ -2307,7 +2306,7 @@ class Server:
                     f"the gateway's tools aren't loaded ({missing[0][1]})")
             return self.result(req, tool_error(
                 f"nothing sent: {what}. The server keeps trying; {refresh_name(None)} tries now"))
-        if tool is None and self.guide and name == guide_name(doc.gateway):
+        if tool is None and doc is not None and self.guide and name == guide_name(doc.gateway):
             return self.call_guide(req, doc)
         if tool is None:
             return self.error(req, INVALID_PARAMS, f"Unknown tool: {name}")

@@ -370,8 +370,9 @@ With [several gateways](#several-gateways), all of this is for each one separate
   plain `ssh`.
 - **Annotations are hints.** `readOnlyHint` is set only for calls the gateway's own rules treat as reads (it posts
   nothing for them, unless your role is set to post every call); everything else is `destructiveHint`, but for the live
-  video tool, which has neither: it opens a window on your computer, and removes only a stream it set up. Clients may
-  use them for prompting, but set permissions per tool name as above.
+  video tool: it removes only a stream it set up, so it isn't, and in read-only mode it's a read, since it changes no
+  device, though it opens a window on your computer. Clients may use them for prompting, but set permissions per tool
+  name as above.
 - **Arguments are checked before ssh runs:** unknown arguments, values outside the method list or path pattern
   (Python `re.fullmatch`, as the gateway matches), option values starting with `-`, control characters, and anything
   a read tool's rules or a write allowlist rejects are refused with a tool error, and nothing is sent.

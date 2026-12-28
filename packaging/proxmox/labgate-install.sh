@@ -386,7 +386,7 @@ if (( ! DRY_RUN )); then
   done
 fi
 if (( HERE )) && [[ ! -e $UNFINISHED && ( -e /etc/labgate/labgate.yaml || -e $KEYS_DEST ) ]]; then
-  die "labgate is already installed on this machine: nothing was changed. To add a device, run labgate-api init --add as root. To upgrade it, see README.md, Upgrading"
+  die "labgate is already installed on this machine: nothing was changed. To add a device, run labgate-api init --add as root. To upgrade it, see README.md, \"Upgrading and checking a release\""
 fi
 if (( INTERACTIVE )) && [[ ! -t 0 ]]; then
   die "no terminal to ask on: run it in a terminal, or give every answer as a flag with --non-interactive (--help)"

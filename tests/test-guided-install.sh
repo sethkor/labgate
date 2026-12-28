@@ -398,6 +398,7 @@ if [[ ! -e $sshd ]]; then
   trap 'rm -rf "$T"; rm -f "$sshd"' EXIT
   printf '#!/bin/sh\nexit 0\n' > "$sshd"; chmod 0755 "$sshd"; made_sshd=1
 fi
+# Dry runs, refusals too: a refusal that broke would otherwise install labgate on whatever runs this
 plain=("${base[@]}" "${good[@]}" --agent-address 192.0.2.10)
 bash "$inst" "${plain[@]}" --shared-host --dry-run > "$T/out" 2>&1
 rc=$?
@@ -407,21 +408,22 @@ expect "plain Debian, dry run: nothing made" "[[ ! -e /etc/labgate-install-unfin
 bash "$inst" "${plain[@]}" --dedicated-host --dry-run > "$T/out" 2>&1
 expect "plain Debian, --dedicated-host: says that nobody else can log in over SSH" \
   "grep -q \"let ONLY labgate's user log in to this machine over SSH: nobody else, you included\" '$T/out'" "$T/out"
-refused "give --shared-host .* or --dedicated-host" "plain Debian: no answer about SSH logins is never guessed" "${plain[@]}"
+refused "give --shared-host .* or --dedicated-host" "plain Debian: no answer about SSH logins is never guessed" "${plain[@]}" --dry-run
 PATH=/usr/local/bin:/usr/bin:/bin bash -c '! command -v useradd >/dev/null' &&
   PATH=/usr/local/bin:/usr/bin:/bin bash "$inst" "${plain[@]}" --shared-host --dry-run > "$T/out" 2>&1
 expect "plain Debian, root's PATH without sbin (plain su): the installer adds it" \
   "grep -q '^PATH=.PATH:.*:/usr/sbin:/sbin; export PATH' '$inst' && grep -q 'install labgate on this machine' '$T/out'" "$T/out"
-refused "--shared-host or --dedicated-host, not both" "both SSH answers" "${plain[@]}" --shared-host --dedicated-host
-refused "are for a container on a Proxmox VE node" "container settings on a plain machine" "${plain[@]}" --shared-host --vmid 123
+refused "--shared-host or --dedicated-host, not both" "both SSH answers" "${plain[@]}" --shared-host --dedicated-host --dry-run
+refused "are for a container on a Proxmox VE node" "container settings on a plain machine" "${plain[@]}" --shared-host --vmid 123 --dry-run
 for own in 127.0.0.1 ::1 $(hostname -I | awk '{print $1}'); do
-  refused "is this machine's own address" "the agent on this machine ($own)" "${base[@]}" "${good[@]}" --shared-host \
+  refused "is this machine's own address" "the agent on this machine ($own)" "${base[@]}" "${good[@]}" --shared-host --dry-run \
     --agent-address "$own"
 done
+# (not a dry run, which shows the container's steps elsewhere; install.sh would refuse this system too)
 LABGATE_OS_RELEASE=$T/ubuntu refused "neither a Proxmox VE node nor Debian 12 or 13" "another system" "${plain[@]}" --shared-host
 if [[ ! -e /etc/ssh/authorized_keys/labgate ]]; then
   mkdir -p /etc/ssh/authorized_keys; : > /etc/ssh/authorized_keys/labgate
-  refused "already installed on this machine" "a machine that has labgate" "${plain[@]}" --shared-host
+  refused "already installed on this machine" "a machine that has labgate" "${plain[@]}" --shared-host --dry-run
   rm /etc/ssh/authorized_keys/labgate; rmdir /etc/ssh/authorized_keys 2>/dev/null || true
 fi
 # Its questions: a different machine from the agent's (yes), then the keys, SSH logins (Enter keeps them) and the device

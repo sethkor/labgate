@@ -858,7 +858,9 @@ warn_passwords() {
   [[ $'\n'$effective$'\n' == *$'\npasswordauthentication yes\n'* ]] || return 0
   for f in "$(dirname "$SSHD_DROPIN")"/*.conf; do
     [[ $f != "$SSHD_DROPIN" ]] || break   # one after it changes nothing
-    if grep -qisE '^[[:space:]]*PasswordAuthentication[[:space:]=]+yes' "$f"; then files+="$f "; fi
+    # Only a line for everyone: one in a Match block (the file's first Match on) isn't the cause
+    if awk 'tolower($1) == "match" { exit } tolower($0) ~ /^[ \t]*passwordauthentication[ \t=]+"?yes/ { on = 1; exit }
+            END { exit !on }' "$f" 2>/dev/null; then files+="$f "; fi
   done
   say "warning: sshd still asks for passwords: ${files:-another of its files }has PasswordAuthentication yes, read before" \
     "$SSHD_DROPIN. No password gets anyone in (only $USER_NAME may log in, by key), but to stop the asking, set it to" \

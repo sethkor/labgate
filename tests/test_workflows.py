@@ -86,8 +86,9 @@ class Workflows(unittest.TestCase):
         self.assertIn("checks", jobs["build"]["needs"])
         self.assertIn("build", jobs["publish"]["needs"])
 
-    def test_the_docker_image_released_is_the_one_ci_tests(self):
-        # On the same runners, by the same commands: CI's docker-image job is the only try release.yml's image steps get
+    def test_the_docker_image_is_released_as_ci_builds_it(self):
+        # On the same runners, by the same commands: CI's docker-image job is the only try release.yml's image steps get.
+        # Still another build, with Debian's newest packages at the time
         docs = {}
         for name in ("ci.yml", "release.yml"):
             with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", name), encoding="utf-8") as fh:

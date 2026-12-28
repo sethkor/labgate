@@ -137,7 +137,8 @@ jobs:
 
   image:
     # From the release's tarball, so the image holds what the tarball does. CI's docker-image job has tested
-    # the same build of this commit, on the same two kinds of runner
+    # the same source, built by the same commands on the same two kinds of runner. It's still another build: Debian's
+    # packages are the newest at each
     needs: [version, build]
     strategy:
       matrix:

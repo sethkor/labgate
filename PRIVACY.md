@@ -43,7 +43,8 @@ On the gateway:
 - **The audit log**, in the system journal: each call's time, source address, role, device, method, path and result, and
   an uploaded file's name. It never has bodies, answers, key values or the values in a query string
   ([Audit](docs/design.md#audit)). Your journal's settings decide how long it's kept. `install.sh` caps the whole journal
-  at 100 MB, so the oldest lines go first.
+  at 100 MB, so the oldest lines go first. In [Docker](docs/docker.md) it's in the container's log instead, also capped at
+  100 MB, and goes when the container is replaced.
 - **Short-lived state:** which role and address made recent writes, to limit how many it can make. With Slack, also the
   recent events waiting for a summary, and up to 200 posts that Slack didn't take, until they're sent or dropped.
 

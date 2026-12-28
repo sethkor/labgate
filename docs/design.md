@@ -618,7 +618,8 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
 - A run that ends early for any reason still logs a `refused` line.
 
 Make the journal persistent and capped (for example `Storage=persistent`, `SystemMaxUse=100M`). Shipping it off the
-gateway is up to you. See [residual risks](threat-model.md#residual-risks).
+gateway is up to you. See [residual risks](threat-model.md#residual-risks). In Docker there's no journal: the lines go to
+the container's log, which each update starts afresh ([docker.md](docker.md#day-to-day)).
 
 ## Notifications
 

@@ -27,7 +27,7 @@ This page says what the API gateway defends against, what it doesn't, and what i
 | The boot fetch's copy (if used) | `/run/labgate/secrets`: tmpfs, the gateway user's, mode 600; each value at most 48 hours old | The fetched device credentials in plain text, as in the secrets file |
 | The Slack webhook URLs (if used: the alerts one, and the routine one if set) | A file each, outside the secrets file, owned by root and readable by the gateway's group | Whoever holds it can post as the gateway, so they could forge or drown out alerts. It can't read the channel |
 | The site configuration (`labgate.yaml`) | Root-owned and not writable by group or other (the gateway refuses it otherwise) | Says which devices are enabled, what may be written and whether anyone is told |
-| The audit journal | The gateway's systemd journal | The record of every call and refusal |
+| The audit journal | The gateway's systemd journal. In [Docker](docker.md), the container's log on the Docker host | The record of every call and refusal |
 | The admin key | The administrator's machine | Sets and removes device credentials, and makes calls that no `writes:` rule limits |
 | The agent key | The agent's machine | Makes calls as the agent's role |
 | The devices themselves | Your network | The point of all this |
@@ -272,6 +272,9 @@ credentials. The second is up to the agent platform, not the gateway.
   forced command.
 - **The journal lives on the gateway.** Root there can delete it. labgate doesn't ship it off the box or check
   the gateway's files from outside. Do both with your own tooling if you need them.
+- **In Docker, the container's log takes the journal's place, and an update loses it.** It's the newest 100 MB, on the
+  Docker host, and replacing the container, as every update does, deletes it unless you save it first
+  ([docker.md](docker.md#day-to-day)). Anyone who can run `docker` there can read it or remove it.
 - **The checks bind the SSH path only.** A shell inside the gateway (from its host's console) can run the CLI without
   them. Only the administrator should have one.
 - **A per-device TLS override exists** (`<NAME>_TLS_INSECURE=1`, set by the admin with `setkey`; Home Assistant has

@@ -146,8 +146,8 @@ You can also keep `labgate.yaml` itself beside your keys, as `labgate/labgate.ya
 change it there, not with `init`. An update warns about lines in it that changed, but never changes your file.
 
 **Where other pages say `journalctl`, use `docker logs labgate`.** Each line starts with the user that sent it, so
-labgate's own start with `labgate: labgate`. To have labgate's messages and Slack posts say so too, add this to
-`labgate.yaml`:
+labgate's own start with `labgate: ` and the gateway's name (`labgate` too, unless you set `gateway.name`). To have
+labgate's messages and Slack posts say so too, add this to `labgate.yaml`:
 
 ```yaml
 gateway:
@@ -186,7 +186,9 @@ address. Nobody gets in who shouldn't.
 
 **Don't put that address in `from=`.** The key would then work from every computer that reaches the port. labgate
 refuses to start with such a key, and says which line it is. If a `from=` names a whole network that happens to include
-that address, leave the address out of it with `!`: `from="192.0.2.0/24,!192.0.2.1"`. Otherwise:
+that address, leave the address out of it with `!`: `from="192.0.2.0/24,!192.0.2.1"`. Do the same on a macvlan or ipvlan
+network, which some NAS models use: labgate can't tell those from Docker's usual kind, so there it refuses your router's
+address. Otherwise:
 
 - **IPv6:** give `ssh` the Docker machine's IPv4 address.
 - **Anything else on Linux:** use the machine's own network. In `compose.yaml`, replace `ports:` and the line under it

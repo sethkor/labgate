@@ -173,7 +173,8 @@ def reap(jobs, sshd_pid):
 
 def on_bridge(interface, net="/sys/class/net"):
     """Whether interface is one end of a pair, as a container's on a Docker bridge is: its other end has another number.
-    A machine's own card, which network_mode: host shows, is its own. Not known: True, so a warning isn't lost."""
+    A machine's own card, which network_mode: host shows, is its own. A macvlan or ipvlan network's looks
+    like a bridge's: docs/docker.md says what to do. Not known: True, so a refusal isn't lost."""
     try:
         with open(f"{net}/{interface}/ifindex") as own, open(f"{net}/{interface}/iflink") as other:
             return own.read() != other.read()
@@ -217,7 +218,7 @@ def check_from(keys_file):
     with open(keys_file, encoding="utf-8", errors="replace") as f:   # a key's comment can be in any encoding
         for n in wide_keys(f.read(), found):
             names = ", ".join(map(str, found))
-            say(f"labgate: {keys_file}:{n}: its from= includes {names}, this container's own router. On a Docker "
+            say(f"labgate: {keys_file}:{n}: its from= includes {names}, this container's default gateway. On a Docker "
                 "bridge, clients whose real address Docker hides all seem to come from there, so this key would work "
                 f"from any of them. Take it out, or if from= needs the network around it, add ,!{names.split(', ')[0]} "
                 "inside the quotes (docs/docker.md)")

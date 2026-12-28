@@ -147,7 +147,9 @@ sequenceDiagram
   wider than a /8 (IPv4) or /16 (IPv6), or one over an IPv6 prefix that holds IPv4 addresses (6to4, Teredo, NAT64)
   and wider than a /8 of those (`0.0.0.0/0`, `::/0`), as no `from=`: both need `--allow-any-source` (trying
   it out in Docker). A `from=` with no entry that isn't negated, or an octet with a leading zero, is refused
-  outright. That check catches mistakes; it doesn't guarantee a narrow source, which is yours to write.
+  outright. That check catches mistakes; it doesn't guarantee a narrow source, which is yours to write. The Docker
+  image also refuses to start with a key whose `from=` holds the Docker network's own gateway address, as clients
+  whose address Docker hides all seem to have that one ([docker.md](docker.md#which-address-does-labgate-see)).
 - **The forced command** reads `SSH_ORIGINAL_COMMAND` and splits it with shell quoting rules. A line it can't
   parse is refused and logged. It sets the role from its own argument, overwriting the role variables in the
   environment. It refuses `setkey` or `delkey` anywhere in the words from any role but admin, then starts the

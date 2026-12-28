@@ -143,9 +143,9 @@ design, and the reason the gateway must not run on the agent's host ([design.md]
 
 Can reach sshd if the network allows it. Key-only authentication, `AllowUsers` for the one gateway user, and `from=` on
 every key leave only sshd's code before authentication exposed (installed with `--shared-host`, more is: [residual
-risks](#residual-risks)). If another of sshd's files turns `PasswordAuthentication` on before labgate's is read, sshd
-still asks strangers for a password; none gets anyone in, and `install.sh` warns about it. The gateway has no HTTP
-listener. Firewall the gateway so that only the agent and admin hosts can reach its SSH port
+risks](#residual-risks)). On a dedicated gateway, if another of sshd's files turns `PasswordAuthentication` on before
+labgate's is read, sshd still asks strangers for a password; none gets anyone in, and `install.sh` warns about it. The
+gateway has no HTTP listener. Firewall the gateway so that only the agent and admin hosts can reach its SSH port
 ([placement.md](placement.md#network)).
 
 ### A4. Controls device output

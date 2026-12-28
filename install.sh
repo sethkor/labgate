@@ -853,10 +853,13 @@ EOF
 # on (cloud-init writes such a 50-cloud-init.conf on some servers). Nobody gets in by one: AllowUsers lets in only the
 # gateway user, whose Match block takes keys only. But strangers are still asked for a password, so say so.
 warn_passwords() {
-  local effective files
+  local effective f files="" LC_ALL=C   # C: the files in sshd's order
   effective=$(sshd -T -C user=root,host=client,addr=192.0.2.1 2>/dev/null) || return 0
   [[ $'\n'$effective$'\n' == *$'\npasswordauthentication yes\n'* ]] || return 0
-  files=$(grep -lisE '^[[:space:]]*PasswordAuthentication[[:space:]=]+yes' "$(dirname "$SSHD_DROPIN")"/*.conf | tr '\n' ' ') || true
+  for f in "$(dirname "$SSHD_DROPIN")"/*.conf; do
+    [[ $f != "$SSHD_DROPIN" ]] || break   # one after it changes nothing
+    if grep -qisE '^[[:space:]]*PasswordAuthentication[[:space:]=]+yes' "$f"; then files+="$f "; fi
+  done
   say "warning: sshd still asks for passwords: ${files:-another of its files }has PasswordAuthentication yes, read before" \
     "$SSHD_DROPIN. No password gets anyone in (only $USER_NAME may log in, by key), but to stop the asking, set it to" \
     "no there and run this again"

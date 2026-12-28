@@ -253,10 +253,13 @@ jobs:
           # As cloud-init writes it on some servers: read before labgate's drop-in, so it wins
           f=/etc/ssh/sshd_config.d/50-cloud-init.conf
           echo 'PasswordAuthentication yes' > "$f"
+          later=/etc/ssh/sshd_config.d/60-later.conf   # read after labgate's, so it changes nothing and isn't named
+          cp "$f" "$later"
           ./install.sh > /tmp/out 2>&1 || { cat /tmp/out; exit 1; }   # not through a pipe, which would hide its failure
           cat /tmp/out
           if [ "$HOST" = dedicated ]; then
             grep -q "warning: sshd still asks for passwords: $f has PasswordAuthentication yes" /tmp/out
+            if grep -q "$later" /tmp/out; then echo 'named a file that changes nothing' >&2; exit 1; fi
             sshd -T -C host=client,addr=192.0.2.10,user=someone | grep -qx 'allowusers labgate'
             sshd -T -C host=client,addr=192.0.2.10,user=labgate | grep -qx 'authenticationmethods publickey'
           elif grep -q 'still asks for passwords' /tmp/out; then
@@ -266,6 +269,7 @@ jobs:
           ./install.sh > /tmp/out 2>&1 || { cat /tmp/out; exit 1; }   # not through a pipe, which would hide its failure
           cat /tmp/out
           if grep -q 'still asks for passwords' /tmp/out; then echo 'warned without such a file' >&2; exit 1; fi
+          rm "$later"
       - name: The installed gateway answers through its forced command
         run: |
           # As sshd would run the key's command: labgate-ssh agent, as the gateway user, the words in

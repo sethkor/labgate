@@ -127,7 +127,8 @@ class Jobs(unittest.TestCase):
         j = self.job("/bin/sh", "-c", "echo one; echo 'root: two' >&2; printf 'three\\033[2J'")
         j.due(60)
         self.assertEqual(self.reaped(j).splitlines(),
-                         [f"{box.USER}: j: one", f"{box.USER}: j: root: two", f"{box.USER}: j: three\ufffd[2J"])
+                         [f"{box.USER}: job j: one", f"{box.USER}: job j: root: two",
+                          f"{box.USER}: job j: three\ufffd[2J"])
         self.assertIsNone(j.out)
 
     def test_output_is_printed_while_it_runs_and_a_line_has_a_limit(self):
@@ -137,7 +138,7 @@ class Jobs(unittest.TestCase):
         while len(out) < box.MAX_LINE and time.monotonic() < end:
             out += printed(j.read)
             time.sleep(0.01)
-        self.assertTrue(out.startswith(f"{box.USER}: j: first\n"), out[:80])
+        self.assertTrue(out.startswith(f"{box.USER}: job j: first\n"), out[:80])
         self.assertLess(max(map(len, out.splitlines())), box.MAX_LINE + 100)
 
     def test_a_command_that_cant_start_is_told_and_tried_again(self):

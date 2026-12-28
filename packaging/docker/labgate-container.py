@@ -135,7 +135,8 @@ class Job:
             lines, self.text = [*lines, self.text], b""
         for line in lines:
             if line.strip():
-                say(f"{USER}: {self.name}: {clean(line)}")
+                # "job", so no identifier: docs/docker.md's filter for the gateway's own lines can't take one of these
+                say(f"{USER}: job {self.name}: {clean(line)}")
         if last:
             self.out.close()
             self.out = None

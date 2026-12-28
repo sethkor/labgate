@@ -11,6 +11,7 @@ PLUGIN_API = 1
 def tick(word, ts):
     with open(os.path.join(gateway.STATE_DIR, "ticked"), "w") as f:
         f.write(f"{os.getuid()} {gateway.role('')}\n")
+    print("event=printed by a plugin")   # like an audit line, which it mustn't pass for
     return 200, {"ran": word}
 
 

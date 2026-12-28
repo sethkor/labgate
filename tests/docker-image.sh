@@ -160,7 +160,11 @@ until in_box test -s "$ticked"; do
 done
 [[ $(in_box cat "$ticked") == '970 agent' ]] || fail "the action ran as another user or role: $(in_box cat "$ticked")"
 sleep 1
-has '^labgate: actions: .*"ran":"tick"' || fail "the action's answer isn't in docker logs, under the job's name"
+has '^labgate: job actions: .*"ran":"tick"' || fail "the action's answer isn't in docker logs, under the job's name"
+has '^labgate: job actions: event=printed' || fail "what the action printed isn't in docker logs, under the job's name"
+if sed -n 's/^labgate: [^ ]*: event=/event=/p' "$t/log" | grep -q printed; then
+  fail "docs/docker.md's filter took what a job printed for an audit line"
+fi
 if has "labgate-container: .*\(failed\|didn't start\)"; then fail "a scheduled job failed"; fi
 ok "the scheduled jobs run, as the gateway user in the agent's role"
 

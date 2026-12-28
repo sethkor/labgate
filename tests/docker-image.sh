@@ -162,7 +162,8 @@ done
 sleep 1
 has '^labgate: job actions: .*"ran":"tick"' || fail "the action's answer isn't in docker logs, under the job's name"
 has '^labgate: job actions: event=printed' || fail "what the action printed isn't in docker logs, under the job's name"
-if sed -n 's/^labgate: [^ ]*: event=/event=/p' "$t/log" | grep -q printed; then
+sed -n 's/^labgate: [^ ]*: event=/event=/p' "$t/log" > "$t/audit"
+if grep -q printed "$t/audit"; then
   fail "docs/docker.md's filter took what a job printed for an audit line"
 fi
 if has "labgate-container: .*\(failed\|didn't start\)"; then fail "a scheduled job failed"; fi

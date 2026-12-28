@@ -413,6 +413,14 @@ PATH=/usr/local/bin:/usr/bin:/bin bash -c '! command -v useradd >/dev/null' &&
   PATH=/usr/local/bin:/usr/bin:/bin bash "$inst" "${plain[@]}" --shared-host --dry-run > "$T/out" 2>&1
 expect "plain Debian, root's PATH without sbin (plain su): the installer adds it" \
   "grep -q '^PATH=.PATH:.*:/usr/sbin:/sbin; export PATH' '$inst' && grep -q 'install labgate on this machine' '$T/out'" "$T/out"
+if [[ ! -e /etc/labgate-install-unfinished ]]; then
+  echo dedicated > /etc/labgate-install-unfinished
+  bash "$inst" "${plain[@]}" --dry-run > "$T/out" 2>&1
+  rc=$?
+  rm /etc/labgate-install-unfinished
+  expect "plain Debian, a dry run after a stopped run: that run's answer about SSH logins, as a real run takes it" \
+    "[[ $rc == 0 ]] && grep -q 'SSH logins as that run was told: --dedicated-host' '$T/out' && grep -q 'let ONLY' '$T/out'" "$T/out"
+fi
 refused "--shared-host or --dedicated-host, not both" "both SSH answers" "${plain[@]}" --shared-host --dedicated-host --dry-run
 refused "are for a container on a Proxmox VE node" "container settings on a plain machine" "${plain[@]}" --shared-host --vmid 123 --dry-run
 for own in 127.0.0.1 ::1 ::1/128 $(hostname -I | awk '{print $1}'); do

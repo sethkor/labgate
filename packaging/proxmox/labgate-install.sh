@@ -422,8 +422,8 @@ if (( HERE )); then
   if [[ -e $UNFINISHED ]]; then
     say "an earlier run on this machine didn't finish: this one starts again, and replaces /etc/labgate/labgate.yaml and the SSH keys in $KEYS_DEST (a key pair made by that run stops working)"
     say "if you finished that install by hand since, stop here (Ctrl-C) and delete $UNFINISHED"
-    if (( ! DRY_RUN )) && [[ -z $SSH_LOGINS ]]; then
-      was=$(head -c 20 "$UNFINISHED")
+    if [[ -z $SSH_LOGINS ]]; then
+      was=$(head -c 20 "$UNFINISHED" 2>/dev/null) || was=""   # a dry run may not be root's
       [[ $was != shared && $was != dedicated ]] || SSH_LOGINS=$was
       [[ -z $SSH_LOGINS ]] || say "SSH logins as that run was told: --$SSH_LOGINS-host (give the other option to change it)"
     fi
@@ -992,14 +992,14 @@ if ! run_check; then
     note "The gateway couldn't check $DEVICE_NAME's certificate: most home devices come with one that nothing can check.
 The right fix is a certificate the gateway can check (docs/names-and-certificates.md). For now you can turn the check
 off for this device: the connection stays encrypted, but something on your network could pretend to be it.
-Turn it back on later: $( (( NO_ADMIN )) && echo "$( (( HERE )) && echo "as root on this machine" || echo "on this node, pct enter $VMID, then") remove ${PREFIX}_TLS_INSECURE from the gateway user's secrets.env" || echo "ssh labgate-admin delkey ${PREFIX}_TLS_INSECURE")"
+Turn it back on later: $( (( NO_ADMIN )) && echo "$( (( HERE )) && echo "as root on this machine," || echo "on this node, pct enter $VMID, then") remove ${PREFIX}_TLS_INSECURE from the gateway user's secrets.env" || echo "ssh labgate-admin delkey ${PREFIX}_TLS_INSECURE")"
     if (( INTERACTIVE )) && yes_no "Turn off certificate checks for $DEVICE_NAME for now?" n; then
       # The gateway is installed and its key stored by now: a failure here is said, and the run goes on to print how
       # to connect (and exits 3), rather than dying with advice to remove a working gateway
       if printf '1\n' | as_gw python3 -I -c "$PY" "$CT_LIB" setkey "${PREFIX}_TLS_INSECURE" "$SETKEY_FROM"; then
         run_check && OK=1
       else
-        say "warning: the override wasn't stored (above). Set it later: $( (( NO_ADMIN )) && echo "$( (( HERE )) && echo "as root on this machine" || echo "pct enter $VMID, then") add ${PREFIX}_TLS_INSECURE=1 to the gateway user's secrets.env" || echo "ssh labgate-admin setkey ${PREFIX}_TLS_INSECURE (the Host block below), and type 1")"
+        say "warning: the override wasn't stored (above). Set it later: $( (( NO_ADMIN )) && echo "$( (( HERE )) && echo "as root on this machine," || echo "pct enter $VMID, then") add ${PREFIX}_TLS_INSECURE=1 to the gateway user's secrets.env" || echo "ssh labgate-admin setkey ${PREFIX}_TLS_INSECURE (the Host block below), and type 1")"
       fi
     fi
   fi

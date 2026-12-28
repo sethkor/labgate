@@ -445,7 +445,8 @@ it comes out on, such as the NAT router's (agent 192.0.2.10 behind a router at 1
 ask AGENT_ADDRESS --agent-address "The address the gateway sees it connect from: an IP address or DNS name (like 192.0.2.10 or agent.example.com)" "" check_from
 [[ -z $RESOLVED_NOTE ]] || say "${RESOLVED_NOTE%; }. The key will work only from $AGENT_ADDRESS: SSH's from= takes addresses, not names, so if the machine's address changes, update the key"
 # This machine's own address as the agent's: the agent would run beside the keys. A network that holds it passes: the
-# agent's machine and this one are often on the same one, and it says nothing about where the agent runs
+# agent's machine and this one are often on the same one, and it says nothing about where the agent runs.
+# It catches a mistake and isn't a security limit: an IPv6 address spelled another way than `hostname -I` does passes
 if (( HERE )); then
   own=" $(hostname -I 2>/dev/null || true) "
   IFS=, read -ra froms <<<"$AGENT_ADDRESS"

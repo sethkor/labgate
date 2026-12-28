@@ -508,6 +508,7 @@ installer numbers them:
 
    **On a Debian machine, its other SSH logins**: keep them if SSH is how you reach that machine. Letting only labgate's
    own user log in over SSH is safer, but then you need the machine's own screen and keyboard, or its VM console.
+   With no SSH server there yet it doesn't ask: only labgate's own user is let in.
 4. **Your first device**: its type, a short name, its address (what you type in a browser to reach it) and its API
    key, which is typed hidden and goes straight to the gateway. To add more devices later, run
    `labgate-api init --add` there as root ([how](#change-settings-or-add-a-device)).

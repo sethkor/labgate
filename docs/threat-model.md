@@ -295,6 +295,9 @@ credentials. The second is up to the agent platform, not the gateway.
 - **A UniFi Protect stream's address outlives the agent's key.** Anyone who has it and can reach the console can watch that
   camera, without labgate, until the stream is removed. An agent can read the addresses of streams that exist, and set one
   up if `writes:` allows it. Taking away its key doesn't remove a stream, so check for those too.
+- **The live video tool trusts the console's stream certificate the first time it sees it.** The console makes that
+  certificate itself, so `labgate-mcp` saves it on first use, without asking, and accepts no other after that. Something
+  already answering in the console's place that first time would be trusted.
 - **Listening shows the agent things as they happen.** It's on unless you set `gateway.max_listeners` to 0. A
   [`listen`](design.md#listen-a-devices-events-for-a-while) that counts as a read is in the journal only, like any
   read, and tells the agent who is at the door or which light just went on. Events are also text other people can

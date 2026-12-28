@@ -27,6 +27,7 @@ The names below are the example config's (`unifi-network`, `unifi-protect`, `uni
 | `<gw>_<target>_listen` / `<gw>_home-assistant_listen_write` | Wait for a device's events, then get them in one answer. Missing if the gateway's owner turned listening off |
 | `<gw>_unifi-network_backups` / `<gw>_unifi-network_backup` | List the UDM's backups (read) / take an on-demand one (a change) |
 | `<gw>_<target>_fetch` / `<gw>_<target>_fetch_write` | Download a file: a small picture is shown to you, anything else is saved on the user's machine and you get its path. Missing if the gateway's owner turned downloads off for that target |
+| `<gw>_unifi-protect_watch` | Show a camera's live video in a window on the user's computer |
 | `<gw>_check` | Which device credentials and certificates work |
 | `<gw>_classify` | Ask the gateway whether a call would be a read, a write, or refused; sends nothing |
 | `<gw>_refresh_tools` | Re-read the gateway's help after it was upgraded or your role changed |
@@ -105,7 +106,9 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
 - A camera's picture: `GET /cameras/{id}/snapshot` with `<gw>_unifi-protect_fetch` (`?highQuality=true` for a sharper one),
   where the gateway allows it. There's no call for recordings.
 - **Live video** ("show me a live stream of the front door"): a chat can't play it, but a player on the user's computer
-  can. Don't open Protect's web page first.
+  can. Don't open Protect's web page first. **Use `<gw>_unifi-protect_watch` where there is one**: it opens the window,
+  checks the certificate, and removes a stream it set up once the window closes. Without it (an older plugin, or a
+  shell only):
   1. `GET /cameras/{id}/rtsps-stream` gives an address per quality (`high`, `medium`, `low`, and `package` on
      cameras that have one), or null where none is set up.
   2. All null: offer to set one up, `POST /cameras/{id}/rtsps-stream` with `{"qualities": ["medium"]}`. It's a write, so get

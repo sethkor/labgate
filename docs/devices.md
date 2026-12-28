@@ -336,10 +336,12 @@ don't set up streams for that camera. How to watch one: [live video](#9-live-vid
 
 ### 9. Live video
 
-Ask your agent: *"Show me a live stream of the front door."* A chat can't play video, so the agent gets the stream's
-address from labgate and opens it in a player on your computer, if it can run programs there. If not, it can give you the
-address to open yourself. The video goes straight from the console to the player, not through labgate, so your computer
-must be able to reach the console on port 7441.
+Ask your agent: *"Show me a live stream of the front door."* With the Claude Code plugin, the Claude Desktop extension or
+[`labgate-mcp`](../mcp/README.md), a window opens on your computer: they have a tool for it,
+[`<gw>_unifi-protect_watch`](../mcp/README.md#live-video). It needs `ffplay`, which comes with FFmpeg. An agent
+without that tool can get the address from labgate and open it in a player, or give it to you to open yourself. The
+video goes straight from the console to the player, not through labgate, so your computer must be able to reach the
+console on port 7441.
 
 The camera needs a stream first. This shows which ones it has:
 

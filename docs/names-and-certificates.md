@@ -23,7 +23,7 @@ no public CA will issue for it. `.local` is reserved, but for multicast DNS
 ## A private CA
 
 With `home.arpa` or `.internal` names, or for a device that can't take an ACME certificate, sign the device's
-certificate with a CA of your own and add that CA to the gateway's system trust store. On Debian, copy its
+certificate with a CA of your own and add that CA to the gateway's system trust store. On Debian or Ubuntu, copy its
 certificate (PEM, with a `.crt` suffix) to `/usr/local/share/ca-certificates/` and run `update-ca-certificates`.
 labgate has no CA setting of its own: it uses the system store.
 

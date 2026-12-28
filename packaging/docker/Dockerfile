@@ -5,7 +5,8 @@
 # runs on that same machine, and anyone in the `docker` group (or with the Docker socket) can read every key inside
 # it: `docker exec`, `docker cp`, or the image's volumes. That's the agent's machine holding the keys again.
 # Use it to see how labgate behaves for ten minutes, then install it properly: packaging/proxmox/create-lxc.sh,
-# packaging/cloud-init/user-data.yaml or install.sh on a dedicated Debian machine (README.md, "Install").
+# packaging/cloud-init/user-data.yaml or install.sh on a dedicated Debian or Ubuntu machine (README.md,
+# "Install").
 # ##############################################################################################################
 #
 #   docker build -f packaging/docker/Dockerfile -t labgate-try .

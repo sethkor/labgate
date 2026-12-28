@@ -34,7 +34,7 @@ that host.
 
 | | |
 |---|---|
-| OS | Debian 12 or 13 |
+| OS | Debian 12 or 13, or Ubuntu Server 24.04 or 26.04 LTS |
 | CPU | 1 core |
 | Memory | 256 MB |
 | Root disk | 2 GB |

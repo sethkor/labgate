@@ -55,15 +55,15 @@ jobs:
 
   python:
     # The 3.13 leg on CI_RUNS_ON's runners when it's set, as Debian 13's system python3 in a venv (setup-python has no
-    # Debian builds); the 3.11 leg always on GitHub's.
+    # Debian builds); the others always on GitHub's.
     runs-on: ${{ matrix.python == '3.13' && fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        # Debian 12's and 13's Python: the gateway runs on the system python3 (standard library and Debian's
-        # python3-yaml; the tests run there, in the tests-part job)
-        python: ["3.11", "3.13"]
+        # Debian 12's, Ubuntu 24.04's, Debian 13's and Ubuntu 26.04's Python: the gateway runs on the system python3
+        # (standard library and the system's python3-yaml; the tests run there, in the tests-part job)
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,24 +98,28 @@ jobs:
 
   tests-part:
     # Every test (tests/run.sh), in parts that run side by side: the gateway's suites against local HTTPS stubs (no
-    # real device), the installer's key checks and the site-data scanner's, on Debian's own python3 and python3-yaml, as
-    # the gateway runs; and the loader's and writes: matching's fuzz tests (test_fuzz.py) with Debian's
+    # real device), the installer's key checks and the site-data scanner's, on the system's own python3 and
+    # python3-yaml, as the gateway runs; and the loader's and writes: matching's fuzz tests (test_fuzz.py) with its
     # python3-hypothesis, a test-only package (the gateway doesn't need it), from apt like the rest rather than pip.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false   # one part's failure mustn't hide another's
       matrix:
-        debian: ["12", "13"]
-        # Four: with the other jobs and workflows, more would pass the 20 jobs a free plan runs at once
+        system: ["12", "13", "24.04", "26.04"]   # Debian, then Ubuntu
+        # Four: more would only wait longer, since a free plan runs 20 jobs at once
         part: ["1/4", "2/4", "3/4", "4/4"]
-    # Debian's images pinned by digest (the multi-arch index's), the tag beside it; the install job has the same two.
+    # The images pinned by digest (the multi-arch index's), the tag beside it; the install job has the same four.
     # Dependabot doesn't update a workflow's container:, so change them by hand, in both jobs, to the digests that
-    # `docker buildx imagetools inspect debian:12` (and debian:13) prints. test_workflows.py checks the jobs agree
+    # `docker buildx imagetools inspect debian:12` (and the others) prints. test_workflows.py checks the jobs agree
     container: >-
-      ${{ matrix.debian == '12'
+      ${{ matrix.system == '12'
       && 'debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6'
-      || 'debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c' }}
+      || matrix.system == '13'
+      && 'debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c'
+      || matrix.system == '24.04'
+      && 'ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09'
+      || 'ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd' }}
     defaults:
       run:
         shell: bash -e {0}   # no pipefail: grep -q may close a pipe early
@@ -135,15 +139,16 @@ jobs:
         run: bash tests/run.sh "$PART"
 
   tests:
-    # The required checks, tests (12) and tests (13). Each passes only if every part passed on both versions (GitHub
-    # gives a matrix job one result for all of it). always(), since a required check that's skipped counts as passed
-    needs: tests-part
+    # The required checks, tests (12) and tests (13). Each passes only if every part passed on every system, and
+    # every install and Python version too, so Ubuntu's are required without being named in the ruleset (GitHub gives
+    # a matrix job one result for all of it). always(), since a required check that's skipped counts as passed
+    needs: [tests-part, install, python]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
       matrix:
-        debian: ["12", "13"]
+        system: ["12", "13"]
     steps:
       - name: Every part passed
         env:
@@ -151,9 +156,16 @@ jobs:
         run: |
           echo "tests-part: $RESULT"
           [[ $RESULT == success ]]
+      - name: Every install and Python version passed
+        env:
+          INSTALL: ${{ needs.install.result }}
+          PYTHON: ${{ needs.python.result }}
+        run: |
+          echo "install: $INSTALL, python: $PYTHON"
+          [[ $INSTALL == success && $PYTHON == success ]]
 
   install:
-    # install.sh for real, as root, in a clean Debian 12 and 13 (no systemd in a container: the part it skips
+    # install.sh for real, as root, in a clean Debian 12 and 13 and Ubuntu 24.04 and 26.04 (no systemd in a container: the part it skips
     # there is reload_services), twice, so the second run proves it's idempotent; once on a dedicated gateway (the
     # default) and once with --shared-host, which the second run leaves out: it must be kept. Last, the guided installer
     # puts it on the same machine from nothing.
@@ -161,12 +173,16 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        debian: ["12", "13"]
+        system: ["12", "13", "24.04", "26.04"]   # Debian, then Ubuntu
         host: [dedicated, shared]
     container: >-
-      ${{ matrix.debian == '12'
+      ${{ matrix.system == '12'
       && 'debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6'
-      || 'debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c' }}
+      || matrix.system == '13'
+      && 'debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c'
+      || matrix.system == '24.04'
+      && 'ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09'
+      || 'ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd' }}
     defaults:
       run:
         shell: bash -e {0}   # no pipefail: grep -q may close a pipe early
@@ -230,6 +246,32 @@ jobs:
             sshd -T | grep -qx 'logingracetime 120'
             sshd -T | grep -qx 'maxstartups 10:30:100'
           fi
+      - name: Says so when another file leaves password logins on
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          # As cloud-init writes it on some servers: read before labgate's drop-in, so it wins
+          f=/etc/ssh/sshd_config.d/50-cloud-init.conf
+          echo 'PasswordAuthentication yes' > "$f"
+          later=/etc/ssh/sshd_config.d/60-later.conf   # read after labgate's, so it changes nothing and isn't named
+          cp "$f" "$later"
+          match=/etc/ssh/sshd_config.d/40-match.conf   # for one user only, so it isn't the cause and isn't named
+          printf 'Match User someone\n    PasswordAuthentication yes\nMatch all\n' > "$match"
+          ./install.sh > /tmp/out 2>&1 || { cat /tmp/out; exit 1; }   # not through a pipe, which would hide its failure
+          cat /tmp/out
+          if [ "$HOST" = dedicated ]; then
+            grep -q "warning: sshd still asks for passwords: $f has PasswordAuthentication yes" /tmp/out
+            if grep -q "$later\|$match" /tmp/out; then echo "named a file that isn't the cause" >&2; exit 1; fi
+            sshd -T -C host=client,addr=192.0.2.10,user=someone | grep -qx 'allowusers labgate'
+            sshd -T -C host=client,addr=192.0.2.10,user=labgate | grep -qx 'authenticationmethods publickey'
+          elif grep -q 'still asks for passwords' /tmp/out; then
+            echo 'warned on a shared host, whose other logins are its own' >&2; exit 1
+          fi
+          rm "$f"
+          ./install.sh > /tmp/out 2>&1 || { cat /tmp/out; exit 1; }   # not through a pipe, which would hide its failure
+          cat /tmp/out
+          if grep -q 'still asks for passwords' /tmp/out; then echo 'warned without such a file' >&2; exit 1; fi
+          rm "$later" "$match"
       - name: The installed gateway answers through its forced command
         run: |
           # As sshd would run the key's command: labgate-ssh agent, as the gateway user, the words in

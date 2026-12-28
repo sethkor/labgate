@@ -4,7 +4,8 @@
 # command. Where it runs decides where labgate goes (HERE, below):
 #   - on a Proxmox VE node, into a container it makes there with the release's create-lxc.sh (which runs install.sh
 #     inside it);
-#   - on any other Debian 12 or 13 machine (a spare PC, a VM), onto that machine, with the release's install.sh.
+#   - on any other Debian 12 or 13 or Ubuntu Server 24.04 or 26.04 LTS machine (a spare PC, a VM), onto that machine,
+#     with the release's install.sh.
 # Either way it makes the SSH keys file, downloads and checks the pinned release, writes labgate.yaml through
 # `labgate-api init`'s own render and checks, stores the device's key the way setkey does, runs `check`, and prints
 # the agent's SSH command, an ~/.ssh/config block and a first read.
@@ -61,8 +62,9 @@ usage() {
   cat <<EOF
 Usage: $0 [options]   (as root; without options it asks for each answer)
 
-On a Proxmox VE node it installs labgate in a container it makes. On any other Debian 12 or 13 machine it installs
-labgate on that machine, which should be set aside for it and must not be the one your AI agent runs on.
+On a Proxmox VE node it installs labgate in a container it makes. On any other machine with
+Debian 12 or 13, or Ubuntu Server 24.04 or 26.04 LTS, it installs labgate on that machine, which should be set aside
+for it and must not be the one your AI agent runs on.
 
 The release (a release's own copy of this file has both built in${PINNED_VERSION:+: $PINNED_VERSION}):
   --version vX.Y.Z           the release to install, with --sha256
@@ -161,21 +163,24 @@ while [[ $# -gt 0 ]]; do
 done
 (( ! NO_ADMIN )) || [[ -z $ADMIN_KEY$ADMIN_ADDRESS ]] || die "--no-admin-key or --admin-key/--admin-address, not both"
 
-# debian_ok: true on Debian 12 or 13 (as install.sh's check_os reads it, which checks it again)
-debian_ok() {
+# supported_os: true on a system install.sh supports (as its check_os reads it, which checks it again); OS is then its
+# id and version, like 'ubuntu 24.04'
+OS=""
+supported_os() {
   local id version
   id=$(sed -n 's/^ID=//p' "$OS_RELEASE" 2>/dev/null | tr -d '"' | head -1)
   version=$(sed -n 's/^VERSION_ID=//p' "$OS_RELEASE" 2>/dev/null | tr -d '"' | head -1)
-  [[ $id == debian && ( $version == 12 || $version == 13 ) ]]
+  OS="$id $version"
+  [[ $OS == 'debian 12' || $OS == 'debian 13' || $OS == 'ubuntu 24.04' || $OS == 'ubuntu 26.04' ]]
 }
 # HERE: 1 installs on this machine, 0 in a container on this Proxmox VE node. A node is Debian too, so it's looked for
 # first. A dry run anywhere else shows the container's steps.
 HERE=0
 if ! command -v pct >/dev/null && ! command -v pveversion >/dev/null && [[ ! -d /etc/pve ]]; then
-  if debian_ok; then
+  if supported_os; then
     HERE=1
   elif (( ! DRY_RUN )); then
-    die "this is neither a Proxmox VE node nor Debian 12 or 13: run it on one of those"
+    die "this is neither a Proxmox VE node nor Debian 12 or 13, or Ubuntu Server 24.04 or 26.04 LTS: run it on one of those"
   fi
 fi
 # The words that differ, and how a command is run where the gateway is (IN: a prefix, empty when that's here)
@@ -765,7 +770,7 @@ fi
 
 note "Ready. This will:
   - $([[ -n $VERSION ]] && echo "download labgate $VERSION" || echo "use $TARBALL"), and check its sha256${SHA256:+ ($SHA256)}
-  - $( (( HERE )) && echo "install labgate on this machine, with the Debian packages it needs and automatic security updates
+  - $( (( HERE )) && echo "install labgate on this machine, with the packages it needs and automatic security updates
   - $( [[ $SSH_LOGINS == shared ]] && echo "leave this machine's other SSH logins as they are" || echo "let ONLY labgate's user log in to this machine over SSH: nobody else, you included")" ||
     echo "create container $VMID ($CT_HOSTNAME) on $STORAGE, network $BRIDGE${VLAN:+ VLAN $VLAN}, address $IP, and install labgate in it")
   - let the agent's key in from $AGENT_ADDRESS (API calls only)$( (( NO_ADMIN )) || echo "
@@ -814,7 +819,10 @@ if [[ -f $TARBALL ]]; then
     die "$(basename "$TARBALL") is a release from before labgate had $DEVICE_TYPE: use a newer release. Nothing was changed"
   # On this machine its install.sh is always told about SSH logins, with an option that came in 0.15.0
   (( ! HERE )) || grep -q '^ *--dedicated-host) ' "$SRC/install.sh" ||
-    die "$(basename "$TARBALL") is a release from before 0.15.0, which this installer can't put on a plain Debian machine: use a newer release. Nothing was changed"
+    die "$(basename "$TARBALL") is a release from before 0.15.0, which this installer can't put on this machine: use a newer release. Nothing was changed"
+  # Nor does one from before 0.15.2 know Ubuntu: its install.sh would stop part-way
+  (( ! HERE )) || [[ $OS != ubuntu* ]] || grep -qF "'$OS'" "$SRC/install.sh" ||
+    die "$(basename "$TARBALL") is a release from before labgate supported Ubuntu ${OS#* }: use a newer release. Nothing was changed"
   say "release checked: sha256 $SHA256"
   # The keys file, checked by the release's own install.sh (the rules the gateway itself keeps)
   bash "$SRC/install.sh" --check-keys --keys "$KEYS" || die "the keys file above was refused: nothing was changed"

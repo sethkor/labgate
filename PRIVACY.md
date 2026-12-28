@@ -67,7 +67,7 @@ to delete.
 
 ## Downloads and GitHub
 
-Installing fetches files from GitHub and, depending on how you install, from Debian, Proxmox, Docker Hub or AWS. Like any
+Installing fetches files from GitHub and, depending on how you install, from Debian, Ubuntu, Proxmox, Docker Hub or AWS. Like any
 download, that shows them your internet address. Opening an issue, discussion or security report uses GitHub, under
 [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 Leave real addresses, keys and tokens out of what you post there.

@@ -46,7 +46,7 @@ Run `install.sh` as root from an unpacked release. Every option can be left out:
 | `--allow-any-source` | Accepts keys with no `from=`, or with a very wide one. For the try-only Docker image |
 | `--shared-host` | Leaves other users' SSH logins alone, for a machine people also log in to. Not recommended: [what it leaves out](threat-model.md#residual-risks). Later runs keep it |
 | `--dedicated-host` | Undoes an earlier `--shared-host`: only the gateway's user can log in over SSH. A first install does that anyway |
-| `--no-auto-updates` | Doesn't install `unattended-upgrades`, which installs Debian's security updates. For a machine you patch or rebuild yourself |
+| `--no-auto-updates` | Doesn't install `unattended-upgrades`, which installs the system's security updates. For a machine you patch or rebuild yourself |
 | `--skip-code` | Leaves the gateway's code out. Only for testing the installer |
 
 **`install.sh` remembers `--shared-host`.** The file it writes for the SSH server,
@@ -913,7 +913,7 @@ pin and verify it.
 The options below are **suggestions, untested by us**. The commands are a starting point: check your tool's docs
 for its exact flags and output, and test with a fetch and `check` before you rely on one.
 
-**systemd-creds: a suggestion, untested by us. The free, simple one** (already on Debian 12 and 13). Each secret
+**systemd-creds: a suggestion, untested by us. The free, simple one** (already on Debian 12 and 13 and Ubuntu 24.04 and 26.04). Each secret
 is a file encrypted with the host's key or its TPM (`systemd-creds encrypt`). Reading one usually needs root (the
 host key is root's), so let systemd do it: `LoadCredentialEncrypted=` in the boot fetch's unit decrypts each one,
 for that unit alone, into `$CREDENTIALS_DIRECTORY` (`/run/credentials/<unit>/`, readable by the unit's user), and

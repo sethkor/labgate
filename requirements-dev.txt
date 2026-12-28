@@ -1,7 +1,7 @@
 # CI's linter only (ci.yml, Lint). Pinned by hash, so pip installs exactly these builds (--require-hashes):
 # every file PyPI has for this release. Dependabot updates the version and its hashes together.
-# The tests need nothing from pip: their one extra, Hypothesis (the fuzz tests), is Debian's python3-hypothesis from
-# apt (ci.yml's tests-part job), as python3-yaml is.
+# The tests need nothing from pip: their one extra, Hypothesis (the fuzz tests), is the system's python3-hypothesis
+# from apt (ci.yml's tests-part job), as python3-yaml is.
 ruff==0.17.7 \
     --hash=sha256:07883a843afd3bc75e484363c0ea6d32e983cd87e40c58601f7792c064a9e12e \
     --hash=sha256:21434120bed4413219f624dc04125ba422a9fc9bf4cf1213531b97f1197a3d10 \

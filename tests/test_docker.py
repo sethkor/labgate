@@ -167,7 +167,16 @@ class From(unittest.TestCase):
             f.write(f"eth0\t00000000\t{word}\t0003\t0\t0\t0\t00000000\t0\t0\t0\n")
             f.write("eth0\t000200C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n")
             f.flush()
-            self.assertEqual(box.gateways(f.name), [ipaddress.ip_address("192.0.2.1")])
+            with tempfile.TemporaryDirectory() as net:
+                os.mkdir(f"{net}/eth0")
+                for number, name in (("2", "ifindex"), ("7", "iflink")):
+                    with open(f"{net}/eth0/{name}", "w") as n:
+                        n.write(f"{number}\n")
+                self.assertEqual(box.gateways(f.name, net), [ipaddress.ip_address("192.0.2.1")])
+                with open(f"{net}/eth0/iflink", "w") as n:   # network_mode: host: the machine's own card
+                    n.write("2\n")
+                self.assertEqual(box.gateways(f.name, net), [])
+                self.assertEqual(box.gateways(f.name, f"{net}/none"), [ipaddress.ip_address("192.0.2.1")])
 
     def test_a_key_that_lets_it_in_is_named(self):
         router = [ipaddress.ip_address("192.0.2.1")]

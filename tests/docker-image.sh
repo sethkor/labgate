@@ -171,7 +171,15 @@ docker restart labgate >/dev/null
 ((SECONDS - s < 9)) || fail "it doesn't stop when asked (docker waited to kill it)"
 for _ in $(seq 30); do if has 'authorized_keys:1: its from= includes'; then break; fi; sleep 1; done
 has 'authorized_keys:1: its from= includes' || fail "no warning about the bridge's address"
-ok "it stops when asked, and warns about a from= with Docker's own address"
+# On the machine's own network the default gateway is a real router, so there's nothing to warn about
+printf 'restrict,from="0.0.0.0/0" ssh-ed25519 AAAA\n' > "$t/any"
+for net in bridge host; do
+  docker run --rm --network "$net" -v "$t/any:/any:ro" --entrypoint /usr/local/sbin/labgate-container "$image" \
+    --check-from /any > "$t/warned-$net" 2>&1 || fail "--check-from on $net: $(cat "$t/warned-$net")"
+done
+grep -q '/any:1: its from= includes' "$t/warned-bridge" || fail "no warning on a bridge: $(cat "$t/warned-bridge")"
+[[ ! -s $t/warned-host ]] || fail "a warning on the machine's own network: $(cat "$t/warned-host")"
+ok "it stops when asked, and warns about a from= with Docker's own address, on a bridge only"
 for _ in $(seq 30); do if gw 192.0.2.10 agent help >/dev/null 2>&1; then break; fi; sleep 1; done
 in_box python3 -c '
 import os, signal

@@ -595,6 +595,10 @@ jobs:
           docker buildx imagetools create -t "$name:$v" "$name:$v-amd64" "$name:$v-arm64"
           digest=$(docker buildx imagetools inspect "$name:$v" --format '{{.Manifest.Digest}}')
           [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          for a in amd64 arm64; do
+            one=$(docker buildx imagetools inspect "$name:$v-$a" --format '{{.Manifest.Digest}}')
+            [[ $one =~ ^sha256:[0-9a-f]{64}$ ]]
+          done
           docker pull -q "$name:$v@$digest"
       - name: Try it
         run: |

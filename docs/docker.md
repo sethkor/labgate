@@ -138,6 +138,7 @@ Then set `image: labgate:mine` in `compose.yaml` and run `docker compose up -d`.
 | Read the log: every call, and every refusal | `docker logs labgate` |
 | Add, replace or remove an SSH key | Change `labgate/authorized_keys`, then `docker restart labgate` |
 | Get Slack posts | Save the webhook's URL as `labgate/slack-webhook` (and the routine channel's as `labgate/slack-webhook-routine`), `docker restart labgate`, then turn Slack on in the settings ([slack.md](slack.md)) |
+| Stop Slack posts | Set `notify: none` in the settings ([slack.md](slack.md#notify-none)). To remove the webhooks too, delete those files and labgate's copies: `docker exec labgate rm -f /etc/labgate/slack-webhook /etc/labgate/slack-webhook-routine` |
 | Add a plugin | `docker cp truenas.py labgate:/etc/labgate/lib/plugins/`, then `docker exec labgate sh -c 'chown root:root /etc/labgate/lib/plugins/*.py && chmod 0644 /etc/labgate/lib/plugins/*.py'` ([extending.md](extending.md)) |
 | Stop or start it | `docker compose stop`, `docker compose start` |
 

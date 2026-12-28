@@ -164,14 +164,25 @@ def reap(jobs, sshd_pid):
                 job.ended(code)
 
 
-def gateways(route_file="/proc/net/route"):
-    """The container's default gateways: on a Docker bridge, the address a client seems to have when Docker passes its
-    connection on itself, instead of leaving it to the kernel."""
+def on_bridge(interface, net="/sys/class/net"):
+    """Whether interface is one end of a pair, as a container's on a Docker bridge is: its other end has another number.
+    A machine's own card, which network_mode: host shows, is its own. Not known: True, so a warning isn't lost."""
+    try:
+        with open(f"{net}/{interface}/ifindex") as own, open(f"{net}/{interface}/iflink") as other:
+            return own.read() != other.read()
+    except OSError:
+        return True
+
+
+def gateways(route_file="/proc/net/route", net="/sys/class/net"):
+    """The default gateways on a Docker bridge: the address a client seems to have when Docker passes its connection on
+    itself, instead of leaving it to the kernel. With network_mode: host there are none: the default gateway is then the
+    network's own router, and clients are seen at their own address."""
     found = []
     with open(route_file) as f:
         for line in f.read().splitlines()[1:]:
             w = line.split()
-            if len(w) > 7 and w[1] == w[7] == "00000000" and w[2] != "00000000":
+            if len(w) > 7 and w[1] == w[7] == "00000000" and w[2] != "00000000" and on_bridge(w[0], net):
                 found.append(ipaddress.IPv4Address(socket.inet_ntoa(struct.pack("=I", int(w[2], 16)))))
     return found
 

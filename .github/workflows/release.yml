@@ -210,7 +210,8 @@ jobs:
           path: images
           merge-multiple: true
       # A tag for each processor, then X.Y.Z over both, whose digest is the one to pin. CI's docker-image job
-      # runs the same commands against a registry of its own
+      # runs the same commands against a registry of its own. Run again after a failure, this moves the tags to new
+      # builds: harmless until the release names a digest, so it refuses once there is a release
       - name: Publish the Docker image
         id: image
         env:
@@ -220,6 +221,11 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -o pipefail
+          # The list, not `gh release view`, whose failure could also mean that GitHub didn't answer
+          released=$(gh api --paginate "repos/$REPO/releases" --jq '.[].tag_name')
+          if grep -qxF "$TAG" <<<"$released"; then
+            echo "::error::$TAG is released already: its image isn't replaced"; exit 1
+          fi
           name=ghcr.io/${REPO,,} v=${TAG#v}
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           for a in amd64 arm64; do
@@ -229,15 +235,32 @@ jobs:
           done
           docker buildx imagetools create -t "$name:$v" "$name:$v-amd64" "$name:$v-arm64"
           digest=$(docker buildx imagetools inspect "$name:$v" --format '{{.Manifest.Digest}}')
+          amd64=$(docker buildx imagetools inspect "$name:$v-amd64" --format '{{.Manifest.Digest}}')
+          arm64=$(docker buildx imagetools inspect "$name:$v-arm64" --format '{{.Manifest.Digest}}')
           docker logout ghcr.io
-          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $name:$v"; exit 1; }
-          { echo "name=$name"; echo "digest=$digest"; } >> "$GITHUB_OUTPUT"
+          for d in "$digest" "$amd64" "$arm64"; do
+            [[ $d =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for one of $name:$v's tags"; exit 1; }
+          done
+          { echo "name=$name"; echo "digest=$digest"; echo "amd64=$amd64"; echo "arm64=$arm64"; } >> "$GITHUB_OUTPUT"
       - name: Attest the build provenance of the Docker image
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.image.outputs.name }}
           subject-digest: ${{ steps.image.outputs.digest }}
+      # The two it's made of have tags of their own, so they're attested too
+      - name: Attest the amd64 image
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.image.outputs.amd64 }}
+      - name: Attest the arm64 image
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.image.outputs.arm64 }}
       - name: Create the release
         env:
           IMAGE: ${{ steps.image.outputs.name }}

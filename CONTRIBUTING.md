@@ -155,6 +155,7 @@ rest. A tag push on its own releases nothing.
    Desktop extension `labgate-vX.Y.Z.mcpb` (`tools/build-mcpb.py`, which takes its version from `VERSION`), `SHA256SUMS`
    of all three, and a build provenance attestation of all three, attached as `labgate-vX.Y.Z.tar.gz.sigstore.json`,
    and the Docker image, built from the tarball, as `ghcr.io/sethkor/labgate:X.Y.Z` with an attestation of its own
+   (and one for each processor's, `X.Y.Z-amd64` and `X.Y.Z-arm64`)
    (README.md, "Install", says how to check the tarball, and the release notes how to fetch and check the installer),
    with release notes that start with the tag's summary. If `main` moved between the tag and the run, it refuses: tag
    the new head with a new version. **The first time an image is published, GitHub makes its package private:** open it

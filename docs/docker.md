@@ -186,9 +186,9 @@ address. Nobody gets in who shouldn't.
 
 **Don't put that address in `from=`.** The key would then work from every computer that reaches the port. labgate
 refuses to start with such a key, and says which line it is. If a `from=` names a whole network that happens to include
-that address, leave the address out of it with `!`: `from="192.0.2.0/24,!192.0.2.1"`. Do the same on a macvlan or ipvlan
-network, which some NAS models use: labgate can't tell those from Docker's usual kind, so there it refuses your router's
-address. Otherwise:
+that address, leave the address out of it with `!`: `from="192.0.2.0/24,!192.0.2.1"`. Do the same if the
+address it names is your own router's: that can happen with `network_mode: host` when Docker itself runs in an LXC
+container. Otherwise:
 
 - **IPv6:** give `ssh` the Docker machine's IPv4 address.
 - **Anything else on Linux:** use the machine's own network. In `compose.yaml`, replace `ports:` and the line under it

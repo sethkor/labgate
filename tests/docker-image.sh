@@ -189,6 +189,18 @@ done
 [[ $(tail -n 1 "$t/said-bridge") == 1 ]] || fail "not refused on a bridge: $(cat "$t/said-bridge")"
 grep -q '/any:1: its from= includes' "$t/said-bridge" || fail "no reason given on a bridge: $(cat "$t/said-bridge")"
 [[ $(cat "$t/said-host") == 0 ]] || fail "refused on the machine's own network: $(cat "$t/said-host")"
+# The other kinds of interface it could be on, asked about in the image itself: lgt-host is a veth, as a bridge's is
+for kind in vlan macvlan ipvlan; do
+  opts=(); [[ $kind != vlan ]] || opts=(id 10)
+  if ! sudo ip link add "lgt-$kind" link lgt-host type "$kind" "${opts[@]}" 2> "$t/link"; then
+    echo "skip $kind: this kernel can't make one ($(cat "$t/link"))"; continue
+  fi
+  docker run --rm --network host --entrypoint python3 "$image" -c 'import runpy, sys
+on_bridge = runpy.run_path("/usr/local/sbin/labgate-container")["on_bridge"]
+print(*map(on_bridge, sys.argv[1:]))' lgt-host "lgt-$kind" > "$t/kinds" 2>&1 || true
+  sudo ip link del "lgt-$kind"   # before the next: one card can't have a macvlan and an ipvlan
+  [[ $(cat "$t/kinds") == "True False" ]] || fail "a $kind is taken for a bridge's: $(cat "$t/kinds")"
+done
 ok "a from= with Docker's own address is refused, on a bridge only"
 keys 192.0.2.10
 docker restart labgate >/dev/null

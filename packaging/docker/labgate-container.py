@@ -11,7 +11,9 @@ The entrypoint starts it as root once install.sh has run. It
   What a job prints goes to the log under its own name;
 - reaps what sshd's sessions leave behind, as process 1 must.
 """
+import array
 import contextlib
+import fcntl
 import functools
 import ipaddress
 import os
@@ -171,18 +173,25 @@ def reap(jobs, sshd_pid):
                 job.ended(code)
 
 
-def on_bridge(interface, net="/sys/class/net"):
-    """Whether interface is one end of a pair, as a container's on a Docker bridge is: its other end has another number.
-    A machine's own card, which network_mode: host shows, is its own. A macvlan or ipvlan network's looks
-    like a bridge's: docs/docker.md says what to do. Not known: True, so a refusal isn't lost."""
+def driver(interface):
+    """The kernel's name for the kind of network interface, as `ethtool -i` gives it: any user may ask."""
+    info = array.array("B", struct.pack("=I", 3) + bytes(192))   # struct ethtool_drvinfo, asked for by ETHTOOL_GDRVINFO
+    request = struct.pack("16sP16x", interface.encode(), info.buffer_info()[0])   # struct ifreq
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        fcntl.ioctl(s, 0x8946, request)   # SIOCETHTOOL
+    return info.tobytes()[4:36].split(b"\0")[0].decode(errors="replace")
+
+
+def on_bridge(interface):
+    """Whether interface is one end of a pair (veth), as a container's on a Docker bridge is. A real card, a VLAN's, a
+    macvlan's or an ipvlan's isn't. Not known: True, so a refusal isn't lost."""
     try:
-        with open(f"{net}/{interface}/ifindex") as own, open(f"{net}/{interface}/iflink") as other:
-            return own.read() != other.read()
+        return driver(interface) == "veth"
     except OSError:
         return True
 
 
-def gateways(route_file="/proc/net/route", net="/sys/class/net"):
+def gateways(route_file="/proc/net/route"):
     """The default gateways on a Docker bridge: the address a client seems to have when Docker passes its connection on
     itself, instead of leaving it to the kernel. With network_mode: host there are none: the default gateway is then the
     network's own router, and clients are seen at their own address."""
@@ -190,7 +199,7 @@ def gateways(route_file="/proc/net/route", net="/sys/class/net"):
     with open(route_file) as f:
         for line in f.read().splitlines()[1:]:
             w = line.split()
-            if len(w) > 7 and w[1] == w[7] == "00000000" and w[2] != "00000000" and on_bridge(w[0], net):
+            if len(w) > 7 and w[1] == w[7] == "00000000" and w[2] != "00000000" and on_bridge(w[0]):
                 found.append(ipaddress.IPv4Address(socket.inet_ntoa(struct.pack("=I", int(w[2], 16)))))
     return found
 

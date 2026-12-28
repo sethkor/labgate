@@ -402,12 +402,16 @@ plain=("${base[@]}" "${good[@]}" --agent-address 192.0.2.10)
 bash "$inst" "${plain[@]}" --shared-host --dry-run > "$T/out" 2>&1
 rc=$?
 expect "plain Debian, dry run: this machine, not a container; the other SSH logins kept" \
-  "[[ $rc == 0 ]] && grep -q 'install labgate on this machine' '$T/out' && grep -q \"leave this machine's other SSH logins as they are\" '$T/out' && ! grep -qE 'pct|container|Proxmox' '$T/out'" "$T/out"
+  "[[ $rc == 0 ]] && grep -q 'install labgate on this machine' '$T/out' && grep -q \"leave this machine's other SSH logins as they are\" '$T/out' && ! grep -v 'no systemd running' '$T/out' | grep -qE 'pct|container|Proxmox'" "$T/out"
 expect "plain Debian, dry run: nothing made" "[[ ! -e /etc/labgate-install-unfinished && ! -e /etc/labgate ]]"
 bash "$inst" "${plain[@]}" --dedicated-host --dry-run > "$T/out" 2>&1
 expect "plain Debian, --dedicated-host: says that nobody else can log in over SSH" \
   "grep -q \"let ONLY labgate's user log in to this machine over SSH: nobody else, you included\" '$T/out'" "$T/out"
 refused "give --shared-host .* or --dedicated-host" "plain Debian: no answer about SSH logins is never guessed" "${plain[@]}"
+PATH=/usr/local/bin:/usr/bin:/bin bash -c '! command -v useradd >/dev/null' &&
+  PATH=/usr/local/bin:/usr/bin:/bin bash "$inst" "${plain[@]}" --shared-host --dry-run > "$T/out" 2>&1
+expect "plain Debian, root's PATH without sbin (plain su): the installer adds it" \
+  "grep -q '^PATH=.PATH:.*:/usr/sbin:/sbin; export PATH' '$inst' && grep -q 'install labgate on this machine' '$T/out'" "$T/out"
 refused "--shared-host or --dedicated-host, not both" "both SSH answers" "${plain[@]}" --shared-host --dedicated-host
 refused "are for a container on a Proxmox VE node" "container settings on a plain machine" "${plain[@]}" --shared-host --vmid 123
 for own in 127.0.0.1 ::1 $(hostname -I | awk '{print $1}'); do

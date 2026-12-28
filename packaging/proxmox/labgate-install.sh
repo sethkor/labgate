@@ -19,6 +19,7 @@
 # (it refuses an older one: their gateway can't store a key for it). It never pipes a download into a
 # shell, and never keeps a private key: if it makes the agent's key pair, it shows the private key once and deletes it.
 set -euo pipefail
+PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin; export PATH   # Debian's plain su keeps a user's PATH, without these
 
 PROG=labgate-install
 REPO_URL=https://github.com/sethkor/labgate
@@ -42,7 +43,8 @@ CT_PATH=/usr/sbin:/usr/bin:/sbin:/bin
 OS_RELEASE=${LABGATE_OS_RELEASE:-/etc/os-release}   # install.sh's own override, only so tests can fake a system
 KEYS_DEST=/etc/ssh/authorized_keys/labgate   # install.sh's
 # There from just before install.sh changes this machine until the device's key is stored: a run that stopped between
-# the two may be run again, where a finished gateway is refused (HERE only)
+# the two may be run again, where a finished gateway is refused (HERE only). Holds that run's answer about SSH logins
+# (shared or dedicated): by the second run there's an SSH server, so "none here yet" can't be told any more
 UNFINISHED=/etc/labgate-install-unfinished
 
 INTERACTIVE=1 DRY_RUN=0
@@ -376,6 +378,9 @@ if (( ! DRY_RUN )); then
   [[ $(id -u) == 0 ]] || die "run this as root: sudo bash $0 (or try --dry-run first)"
   need=(sha256sum tar)
   (( HERE )) || need+=(pct pvesh pveam)
+  if (( HERE )) && [[ -z $TARBALL ]] && ! command -v curl >/dev/null; then
+    die "curl not found, which downloads the release: run apt-get install curl, then this again"
+  fi
   for c in "${need[@]}"; do
     command -v "$c" >/dev/null || die "$c not found: $( (( HERE )) && echo "install it first" || echo "run this on a Proxmox VE node, as root")"
   done
@@ -414,7 +419,15 @@ EOF
 if (( INTERACTIVE )); then echo "Nothing changes until you say yes at the end. Ctrl-C stops it at any time."; fi
 (( ! DRY_RUN )) || say "dry run: nothing will change"
 if (( HERE )); then
-  [[ ! -e $UNFINISHED ]] || say "an earlier run on this machine didn't finish: this one starts again and replaces what it set"
+  if [[ -e $UNFINISHED ]]; then
+    say "an earlier run on this machine didn't finish: this one starts again, and replaces /etc/labgate/labgate.yaml and the SSH keys in $KEYS_DEST (a key pair made by that run stops working)"
+    say "if you finished that install by hand since, stop here (Ctrl-C) and delete $UNFINISHED"
+    if (( ! DRY_RUN )) && [[ -z $SSH_LOGINS ]]; then
+      was=$(head -c 20 "$UNFINISHED")
+      [[ $was != shared && $was != dedicated ]] || SSH_LOGINS=$was
+      [[ -z $SSH_LOGINS ]] || say "SSH logins as that run was told: --$SSH_LOGINS-host (give the other option to change it)"
+    fi
+  fi
   if (( INTERACTIVE )); then
     note "Use a machine set aside for labgate. If your AI agent runs on this one, it could get at the keys, which is what
 labgate is there to prevent."
@@ -945,8 +958,8 @@ install_here() {
     die "labgate.yaml wasn't written (above): labgate isn't installed"
   local args=(--keys "$KEYS" --config "$work/labgate.yaml" "--$SSH_LOGINS-host")
   [[ $WEBHOOK == none ]] || args+=(--slack-webhook "$work/slack-webhook")
-  LEFT="labgate is only partly installed on this machine, and may already let the keys above in: run this installer again to finish it"
-  : > "$UNFINISHED" || die "couldn't write $UNFINISHED: labgate isn't installed"
+  LEFT="labgate is only partly installed on this machine, and may already let the keys above in: run this installer again to finish it (or finish by hand, then delete $UNFINISHED)"
+  echo "$SSH_LOGINS" > "$UNFINISHED" || die "couldn't write $UNFINISHED: labgate isn't installed"
   bash "$SRC/install.sh" "${args[@]}" || die "install.sh failed (above): $LEFT"
   say "(install.sh's \"Next:\" line above is for a manual install: this installer does those steps itself)"
 }
@@ -994,6 +1007,12 @@ fi
 
 ADDR=$("${IN[@]}" hostname -I 2>/dev/null | awk '{print $1}') || ADDR=""
 ADDR=${ADDR:-"<the gateway's address>"}
+MORE=""   # a PC with several network ports: the first may not be the one the agent reaches
+if (( HERE )); then
+  all=$(hostname -I 2>/dev/null) || all=""
+  read -ra addrs <<<"$all"
+  (( ${#addrs[@]} < 2 )) || MORE="This machine has several addresses (${addrs[*]}): use the one the agent can reach."
+fi
 HOSTKEY=$("${IN[@]}" ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $2}') || HOSTKEY=""
 TRUST="The first time, ssh asks whether to trust the gateway."
 [[ -z $HOSTKEY ]] || TRUST="The first time, ssh asks whether to trust the gateway: its key's fingerprint is $HOSTKEY,
@@ -1010,7 +1029,8 @@ esac
 cat <<EOF
 
 labgate is running $( (( HERE )) && echo "on this machine" || echo "in container $VMID ($CT_HOSTNAME)") at $ADDR.
-$( (( HERE )) && echo "If its address comes from DHCP, reserve it in your router so it doesn't change." || true)$([[ $IP == dhcp ]] && echo "Its address came from DHCP: reserve it in your router so it doesn't change.")
+$( (( HERE )) && echo "If its address comes from DHCP, reserve it in your router so it doesn't change." || true)$([[ $IP == dhcp ]] && echo "Its address came from DHCP: reserve it in your router so it doesn't change.")${MORE:+
+$MORE}
 
 On the agent machine, add this to ~/.ssh/config:
 

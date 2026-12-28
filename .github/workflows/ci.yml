@@ -498,8 +498,10 @@ jobs:
           guided "--$HOST-host"; installed
           # Finished: refused. Stopped part-way: it may be run again
           guided "--$HOST-host"; test "$rc" = 1; grep -q 'already installed on this machine' /tmp/guided
-          touch /etc/labgate-install-unfinished
-          guided "--$HOST-host"; installed; grep -q "an earlier run on this machine didn't finish" /tmp/guided
+          # (with no answer about SSH logins this time: the first run's is kept), and from a plain su's PATH
+          echo "$HOST" > /etc/labgate-install-unfinished
+          PATH=/usr/local/bin:/usr/bin:/bin guided; export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          installed; grep -q "SSH logins as that run was told: --$HOST-host" /tmp/guided; grep -q "an earlier run on this machine didn't finish" /tmp/guided
 
   docker:
     # The README's try-it path, end to end as far as it goes without a device: build the try-only image, start it

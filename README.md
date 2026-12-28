@@ -447,7 +447,8 @@ it answers. Run it as root on one of these:
 You also need the computer your AI agent runs on, and an API key for one device.
 
 **1. Download it and check it.** On the node or the Debian machine, as root (put the [latest
-release](https://github.com/sethkor/labgate/releases/latest)'s number in `v`):
+release](https://github.com/sethkor/labgate/releases/latest)'s number in `v`; no `curl` there? `apt-get install curl`
+first):
 
 ```sh
 v=X.Y.Z

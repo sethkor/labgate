@@ -253,7 +253,8 @@ jobs:
           # As cloud-init writes it on some servers: read before labgate's drop-in, so it wins
           f=/etc/ssh/sshd_config.d/50-cloud-init.conf
           echo 'PasswordAuthentication yes' > "$f"
-          ./install.sh | tee /tmp/out
+          ./install.sh > /tmp/out 2>&1 || { cat /tmp/out; exit 1; }   # not through a pipe, which would hide its failure
+          cat /tmp/out
           if [ "$HOST" = dedicated ]; then
             grep -q "warning: sshd still asks for passwords: $f has PasswordAuthentication yes" /tmp/out
             sshd -T -C host=client,addr=192.0.2.10,user=someone | grep -qx 'allowusers labgate'
@@ -262,7 +263,8 @@ jobs:
             echo 'warned on a shared host, whose other logins are its own' >&2; exit 1
           fi
           rm "$f"
-          ./install.sh | tee /tmp/out
+          ./install.sh > /tmp/out 2>&1 || { cat /tmp/out; exit 1; }   # not through a pipe, which would hide its failure
+          cat /tmp/out
           if grep -q 'still asks for passwords' /tmp/out; then echo 'warned without such a file' >&2; exit 1; fi
       - name: The installed gateway answers through its forced command
         run: |

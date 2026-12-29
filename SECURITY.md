@@ -22,10 +22,10 @@ address (`192.0.2.x`) is fine.
 
 ## Scope
 
-In scope: the gateway code, `install.sh`, the packaging under `packaging/`, the release tarballs and the workflows
-that build them. The [threat model](docs/threat-model.md) says what labgate defends against; a way around one of
-its claims is a vulnerability.
+In scope: the gateway code, `install.sh`, the packaging under `packaging/`, the release tarballs, the Docker image and
+the workflows that build them. The [threat model](docs/threat-model.md) says what labgate defends against; a way around
+one of its claims is a vulnerability.
 
-Out of scope: the devices labgate fronts (report those to their vendors), the try-only Docker image's documented
-weakness (anyone with Docker access can read its keys), and setups that ignore the documented placement (for
-example the gateway on the agent's own machine).
+Out of scope: the devices labgate fronts (report those to their vendors), the Docker image's documented weakness (anyone
+who can run `docker` on its host can read its keys), and setups that ignore the documented placement (for example the
+gateway on the agent's own machine).

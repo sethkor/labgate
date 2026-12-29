@@ -1,0 +1,28 @@
+# labgate on a Docker host that your AI agent can't log in to, such as a NAS. docs/docker.md has the steps.
+#
+# Put the version and digest from the release notes in image:, your SSH keys in ./labgate/authorized_keys beside this
+# file, then: docker compose up -d
+name: labgate
+services:
+  labgate:
+    image: ghcr.io/sethkor/labgate:X.Y.Z@sha256:DIGEST
+    container_name: labgate
+    hostname: labgate   # the gateway's name in its log and Slack posts, unless labgate.yaml gives one
+    restart: unless-stopped
+    ports:
+      - "2222:22"   # SSH to the gateway on this host's port 2222
+    volumes:
+      - ./labgate:/files:ro           # authorized_keys
+      - config:/etc/labgate           # settings, plugins and the SSH host key
+      - data:/var/lib/labgate         # the device keys: the only copy
+    # What sshd and install.sh need, and no more
+    cap_drop: [ALL]
+    cap_add: [AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER, KILL, NET_BIND_SERVICE, SETGID, SETUID, SYS_CHROOT]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "10"}   # labgate's audit lines are here: 100 MB of them
+volumes:
+  config:
+  data:

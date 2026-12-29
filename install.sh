@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # labgate install.sh: installs the API gateway (labgate-api) on a dedicated machine with Debian 12 or 13, or Ubuntu
-# Server 24.04 or 26.04 LTS (an LXC container, a VM, or the try-only Docker image). Every other install path wraps this
+# Server 24.04 or 26.04 LTS (an LXC container, a VM, or the Docker image). Every other install path wraps this
 # one. Idempotent: run it again to upgrade (from a newer release tree) or to replace the SSH keys or config.
 #
 #   sudo ./install.sh --keys ./authorized_keys [--config ./labgate.yaml] [--slack-webhook ./webhook] [--dry-run]
@@ -65,10 +65,10 @@ Usage: $0 [options]
   --slack-webhook FILE  install FILE (one https://hooks.slack.com/... line) as $INSTALL_DIR/slack-webhook
   --slack-routine-webhook FILE  the same for the routine channel, as $INSTALL_DIR/slack-webhook-routine
   --dry-run           print what would change; change nothing (no root needed)
-  --keys-only         only check and install --keys (what the Docker entrypoint runs at each start)
+  --keys-only         only check and install --keys (to replace a key, say)
   --check-keys        only check --keys and exit; changes nothing, runs anywhere (create-lxc.sh uses it first)
   --allow-any-source  accept keys without from=, or with a wide network (wider than a /8 or /16; 0.0.0.0/0, ::/0)
-                      (Docker try-only: the container sees the bridge's address)
+                      (for trying it out in Docker)
   --shared-host       don't restrict sshd to the gateway user, and leave other users' sshd limits alone (a machine
                       you also log in to; not recommended). Later runs keep this
   --dedicated-host    undo an earlier --shared-host: only the gateway user may log in over SSH (what a first install
@@ -344,7 +344,7 @@ check_keys() {
       2) die "$file:$n: from=\"$from\" has no entry that isn't negated: sshd would never let this key in" ;;
       3) die "$file:$n: from=\"$from\" has an octet with a leading zero: sshd reads 010 in a network as octal 8" ;;
       4) die "$file:$n: from=\"$from\" has an entry that isn't an address or a network: give addresses (192.0.2.10) and networks (192.0.2.0/24, 2001:db8::/48) only, no host names or patterns (* or ?), which sshd can match against the client's reverse DNS name" ;;
-      1) (( ANY_SOURCE )) || die "$file:$n: key without from=\"<addresses>\", or whose from= has a network wider than a /8 (IPv4) or /16 (IPv6), or one over an IPv6 prefix that holds IPv4 addresses (6to4, Teredo, NAT64) wider than a /8 of them: give the caller's own address (or pass --allow-any-source, Docker try-only)"
+      1) (( ANY_SOURCE )) || die "$file:$n: key without from=\"<addresses>\", or whose from= has a network wider than a /8 (IPv4) or /16 (IPv6), or one over an IPv6 prefix that holds IPv4 addresses (6to4, Teredo, NAT64) wider than a /8 of them: give the caller's own address (or, only to try labgate out, pass --allow-any-source)"
          say "warning: $file:$n: key without a from= that limits it (any source address, or a wide one)" ;;
     esac
     keys=$((keys + 1))
@@ -885,7 +885,7 @@ EOF
 # earlier run may have written one and stopped before its restart, and nothing here could tell.
 reload_services() {
   if [[ ! -d ${SYSTEMD_RUN:-/run/systemd/system} ]]; then
-    say "no systemd running (a container image build?): sshd and the timer start with the container's entrypoint"
+    say "no systemd running (a Docker container?): sshd and the timer aren't started here"
     return 0
   fi
   run systemctl daemon-reload

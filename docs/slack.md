@@ -128,6 +128,9 @@ The webhook URL is a secret: anyone with it can post to the channel as the gatew
 file, and `setkey` and `delkey` refuse any key name containing `SLACK`, so nothing that reaches the gateway over SSH
 can change it.
 
+**In Docker,** save the URL as `labgate/slack-webhook` beside your keys instead ([docker.md](docker.md#day-to-day)), and
+skip to the settings.
+
 Install it from the gateway's own console, as root, without putting it on a command line (where shell history and
 `ps` would see it):
 

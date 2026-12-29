@@ -43,7 +43,7 @@ Run `install.sh` as root from an unpacked release. Every option can be left out:
 | `--dry-run` | Shows what would change and changes nothing. It doesn't need root, but does need `python3-yaml` |
 | `--keys-only` | Checks and installs `--keys` and does nothing else, for example to replace a key |
 | `--check-keys` | Only checks `--keys`: changes nothing, and runs on any machine, without root |
-| `--allow-any-source` | Accepts keys with no `from=`, or with a very wide one. For the try-only Docker image |
+| `--allow-any-source` | Accepts keys with no `from=`, or with a very wide one. For trying labgate out in Docker |
 | `--shared-host` | Leaves other users' SSH logins alone, for a machine people also log in to. Not recommended: [what it leaves out](threat-model.md#residual-risks). Later runs keep it |
 | `--dedicated-host` | Undoes an earlier `--shared-host`: only the gateway's user can log in over SSH. A first install does that anyway |
 | `--no-auto-updates` | Doesn't install `unattended-upgrades`, which installs the system's security updates. For a machine you patch or rebuild yourself |
@@ -91,9 +91,10 @@ The gateway helps only if **nothing that compromises the agent can also read the
 
 - **Its own guest:** an unprivileged container or a VM, on a host the agent doesn't run on and can't log in to.
 - **Never on the agent's host,** directly or in Docker. Membership of the `docker` group is root on that host in all but
-  name. The agent, its tools and its plugins usually run as that user, so they could mount the container's volumes
-  and read the secrets file. That is the one thing labgate exists to prevent. The Docker image is for trying
-  labgate with test credentials, never for real ones.
+  name. The agent, its tools and its plugins usually run as that user, so they could mount the container's volumes and
+  read the secrets file. That is the one thing labgate exists to prevent. There, the Docker image is for trying labgate
+  with test credentials, never for real ones. On a separate Docker host that the agent can't log in to, it's supported
+  ([docker.md](docker.md)); labgate can't tell the two apart, so that check is yours.
 - **Trust the gateway's host as much as the devices.** Root on the hypervisor or host can read everything in the
   gateway, and an unprivileged container doesn't change that. Run the gateway on a host whose administrators you'd
   trust with the device credentials themselves.
@@ -144,9 +145,11 @@ sequenceDiagram
   match those against the client's reverse DNS name when the site has `UseDNS` on, which labgate leaves alone (it
   reaches every user of a shared host); an address can't be widened that way. It treats a `from=` with a network
   wider than a /8 (IPv4) or /16 (IPv6), or one over an IPv6 prefix that holds IPv4 addresses (6to4, Teredo, NAT64)
-  and wider than a /8 of those (`0.0.0.0/0`, `::/0`), as no `from=`: both need `--allow-any-source` (the Docker
-  try-only image). A `from=` with no entry that isn't negated, or an octet with a leading zero, is refused
-  outright. That check catches mistakes; it doesn't guarantee a narrow source, which is yours to write.
+  and wider than a /8 of those (`0.0.0.0/0`, `::/0`), as no `from=`: both need `--allow-any-source` (trying
+  it out in Docker). A `from=` with no entry that isn't negated, or an octet with a leading zero, is refused
+  outright. That check catches mistakes; it doesn't guarantee a narrow source, which is yours to write. The Docker
+  image also refuses to start with a key whose `from=` holds the Docker network's own gateway address, as clients
+  whose address Docker hides all seem to have that one ([docker.md](docker.md#which-address-does-labgate-see)).
 - **The forced command** reads `SSH_ORIGINAL_COMMAND` and splits it with shell quoting rules. A line it can't
   parse is refused and logged. It sets the role from its own argument, overwriting the role variables in the
   environment. It refuses `setkey` or `delkey` anywhere in the words from any role but admin, then starts the
@@ -521,7 +524,7 @@ with a worked example, in [extending.md](extending.md).
   [settings](#configuration). An endpoint it can't reach is skipped that day, without a post. Getting devices
   certificates that verify: [names and certificates](names-and-certificates.md).
 - **Timed actions:** a plugin can add fixed jobs that the gateway runs on a timer you install (`labgate-api
-  --actions`), for jobs that need the gateway's keys. The core ships none: [timed
+  --actions`), for jobs that need the gateway's keys. In Docker the container runs them without one. The core ships none: [timed
   actions](extending.md#timed-actions-jobs-the-gateway-runs-by-itself).
 
 ## `help --json` and `classify`
@@ -617,7 +620,8 @@ event=refused id=gw-3f2a9c1e-414 from=192.0.2.20 role=agent reason=setkey-not-ad
 - A run that ends early for any reason still logs a `refused` line.
 
 Make the journal persistent and capped (for example `Storage=persistent`, `SystemMaxUse=100M`). Shipping it off the
-gateway is up to you. See [residual risks](threat-model.md#residual-risks).
+gateway is up to you. See [residual risks](threat-model.md#residual-risks). In Docker there's no journal: the lines go to
+the container's log, which each update starts afresh ([docker.md](docker.md#day-to-day)).
 
 ## Notifications
 

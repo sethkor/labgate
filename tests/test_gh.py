@@ -17,7 +17,6 @@ sys.path[:0] = [os.path.join(ROOT, "tests"), os.path.join(ROOT, "lib")]
 sys.dont_write_bytecode = True
 
 import stubhttp
-
 from labgate import plugins
 
 PLUGIN = os.path.join(ROOT, "packaging", "gh", "gh.py")

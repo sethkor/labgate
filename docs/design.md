@@ -524,7 +524,7 @@ with a worked example, in [extending.md](extending.md).
   [settings](#configuration). An endpoint it can't reach is skipped that day, without a post. Getting devices
   certificates that verify: [names and certificates](names-and-certificates.md).
 - **Timed actions:** a plugin can add fixed jobs that the gateway runs on a timer you install (`labgate-api
-  --actions`), for jobs that need the gateway's keys. The core ships none: [timed
+  --actions`), for jobs that need the gateway's keys. In Docker the container runs them without one. The core ships none: [timed
   actions](extending.md#timed-actions-jobs-the-gateway-runs-by-itself).
 
 ## `help --json` and `classify`

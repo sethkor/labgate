@@ -357,7 +357,7 @@ If the action makes writes, also add `api.timer_posts("write")` to `register`. W
 Slack gets one summary of them, and with this line the summary also says where the timer's log is. It takes labgate's own
 kinds of post: `write`, `admin` and `refused`. (For a kind of your own, use `api.group_kind(kind, icon, timer=True)`.)
 
-**2. Add the timer.** labgate's core ships no actions and installs no timer: a gateway runs actions only once
+**2. Add the timer** (not in Docker, below). labgate's core ships no actions and installs no timer: a gateway runs actions only once
 it has one. It's two small systemd files, and the AWS add-on installs a pair you can copy:
 [`labgate-actions.service`](../packaging/aws/labgate-actions.service) runs `labgate-api --actions` as the gateway
 user, and [`labgate-actions.timer`](../packaging/aws/labgate-actions.timer) starts it every 15 minutes. Without

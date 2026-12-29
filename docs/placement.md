@@ -10,7 +10,8 @@ not also be able to read the gateway's files or memory.
 | **Its own unprivileged LXC container** on a hypervisor (for example Proxmox VE) | Recommended. Small, quick to rebuild, isolated from the agent by the host |
 | **Its own VM** | Also good: its own kernel, so a container-escape bug in the host kernel doesn't reach it. Costs more memory and a slower boot |
 | A separate small machine | Fine: a spare PC, say. The [guided installer](../README.md#install) sets it up |
-| **Docker on the agent's host** | For trying only. See below |
+| **Docker on a machine of its own**, such as a NAS the agent can't log in to | Works, with less between the keys and the machine's other users. [See below](#docker-on-a-machine-of-its-own) |
+| **Docker on the agent's host** | For trying only. [See below](#why-not-docker-beside-the-agent) |
 | On the agent's host directly | Defeats the design |
 
 ### Why not Docker beside the agent
@@ -21,8 +22,18 @@ not also be able to read the gateway's files or memory.
   credential, which is the one thing labgate exists to prevent.
 - A container on the agent's host shares that host's kernel and its administrator with the agent.
 
-Use the Docker image to see how labgate behaves, with test credentials. For real credentials, move it to its own
-guest on another host, or at least to a host the agent can't log in to.
+There, use the Docker image only to see how labgate behaves, with test credentials.
+
+### Docker on a machine of its own
+
+On a Docker host the agent can't log in to, none of that applies, and the image keeps the keys away from the agent as a
+container or VM does. [docker.md](docker.md) sets it up. Before you choose it:
+
+- **Check that the agent really can't get in:** no login on that machine, no `docker` over SSH or the network
+  (`DOCKER_HOST`), and no container manager (Portainer, say) it can sign in to. labgate can't check this for you.
+- **Whoever administers that machine can read the device keys,** and so can everyone in its `docker` group and every
+  container that has the Docker socket. On a NAS or a home server that may be more people and programs than you think.
+- **It shares the machine's kernel** with its other containers. A VM keeps them further apart.
 
 ### Trust the host as much as the devices
 

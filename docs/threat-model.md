@@ -27,7 +27,7 @@ This page says what the API gateway defends against, what it doesn't, and what i
 | The boot fetch's copy (if used) | `/run/labgate/secrets`: tmpfs, the gateway user's, mode 600; each value at most 48 hours old | The fetched device credentials in plain text, as in the secrets file |
 | The Slack webhook URLs (if used: the alerts one, and the routine one if set) | A file each, outside the secrets file, owned by root and readable by the gateway's group | Whoever holds it can post as the gateway, so they could forge or drown out alerts. It can't read the channel |
 | The site configuration (`labgate.yaml`) | Root-owned and not writable by group or other (the gateway refuses it otherwise) | Says which devices are enabled, what may be written and whether anyone is told |
-| The audit journal | The gateway's systemd journal | The record of every call and refusal |
+| The audit journal | The gateway's systemd journal. In [Docker](docker.md), the container's log on the Docker host | The record of every call and refusal |
 | The admin key | The administrator's machine | Sets and removes device credentials, and makes calls that no `writes:` rule limits |
 | The agent key | The agent's machine | Makes calls as the agent's role |
 | The devices themselves | Your network | The point of all this |
@@ -157,7 +157,7 @@ entity or area name, a camera title, a VM's notes, a log line. See [Prompt injec
 
 | Threat | Why not | What remains |
 |---|---|---|
-| Root on the gateway's hypervisor or host | It can read the guest's disk and memory, and so every credential, and it can rewrite the gateway's code. No guest can defend against its host, and an unprivileged container is no exception | Run the gateway on a host you trust at least as much as the devices, and never run the agent there. Slack posts already sent stay sent |
+| Root on the gateway's hypervisor or host | It can read the guest's disk and memory, and so every credential, and it can rewrite the gateway's code. No guest can defend against its host, and an unprivileged container is no exception | Run the gateway on a host you trust at least as much as the devices, and never run the agent there. In [Docker](docker.md) that's everyone who can run `docker` on the host, or has its socket. Slack posts already sent stay sent |
 | Root inside the gateway, or the gateway user outside the forced command | Either can read every credential and skip every check | Posts already in Slack stay there. Sequence numbers show deleted journal lines if the journal is read from outside. labgate doesn't check the gateway's files from outside; do that with your own tooling if you need it |
 | A stolen admin key | The admin role sets and removes credentials, and `writes:` doesn't limit its calls. It can't change a device's URL (those are `labgate.yaml`'s only), but setting a device's TLS override stops verifying its certificate, so with a man in the middle the next call's credential can be taken: treat a stolen admin key as stolen credentials | With Slack, every `setkey`/`delkey` posts first and is refused if that post fails, and admin calls post like writes (the first of each 5-minute window, then a summary listing the rest), so a stolen admin key is noisy. Use a dedicated key with `from=` ([admin-keys.md](admin-keys.md)) |
 | A compromised device | The gateway trusts nothing a device says, but it can't protect the device | — |
@@ -272,6 +272,9 @@ credentials. The second is up to the agent platform, not the gateway.
   forced command.
 - **The journal lives on the gateway.** Root there can delete it. labgate doesn't ship it off the box or check
   the gateway's files from outside. Do both with your own tooling if you need them.
+- **In Docker, the container's log takes the journal's place, and an update loses it.** It's the newest 100 MB, on the
+  Docker host, and replacing the container, as every update does, deletes it unless you save it first
+  ([docker.md](docker.md#day-to-day)). Anyone who can run `docker` there can read it or remove it.
 - **The checks bind the SSH path only.** A shell inside the gateway (from its host's console) can run the CLI without
   them. Only the administrator should have one.
 - **A per-device TLS override exists** (`<NAME>_TLS_INSECURE=1`, set by the admin with `setkey`; Home Assistant has
@@ -381,6 +384,9 @@ credentials. The second is up to the agent platform, not the gateway.
   allow it, and strangers get sshd's own limits before login. Whoever becomes root there can read every device key.
   Tighten that machine's sshd settings yourself. Later runs of `install.sh` keep this, and say so, until you give
   `--dedicated-host` ([how it knows](design.md#installshs-options)).
+- **Some Docker setups hide the client's address.** Every client then seems to have the Docker network's own gateway
+  address, so the image refuses to start with a key whose `from=` holds it: `from=` then shuts everyone out rather than
+  letting anyone in. [docker.md](docker.md#which-address-does-labgate-see) lists those setups and what to do.
 - **`from=` is only as good as the network, and as narrow as you write it.** Any machine with an address on a shared
   subnet, or on a VPN range, can use that address. The key still has to match. `install.sh`'s check of `from=`
   refuses the obvious mistakes, not a wide list: a `/8` passes.

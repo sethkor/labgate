@@ -546,18 +546,60 @@ jobs:
           installed; grep -q "SSH logins as that run was told: --$HOST-host" /tmp/guided; grep -q "an earlier run on this machine didn't finish" /tmp/guided
 
   docker:
-    # The README's try-it path, end to end as far as it goes without a device: build the try-only image, start it
-    # with throwaway agent and admin keys and a labgate.yaml whose console is a closed local port, then help, help
-    # --json, setkey through a terminal (admin), a call (agent; it can't reach a device: exit 1), check, and a refused
-    # write (agent: the target is read-only).
+    # The required check: passes only if the image did on both processors. always(), as for tests above
+    needs: docker-image
+    if: ${{ always() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The image passed on every processor
+        env:
+          RESULT: ${{ needs.docker-image.result }}
+        run: |
+          echo "docker-image: $RESULT"
+          [[ $RESULT == success ]]
+
+  docker-image:
+    # The image, built as release.yml builds it and on the same two kinds of runner: run as docs/docker.md says
+    # (tests/docker-image.sh), published to a registry of the job's own, then the README's try-it path as far as it
+    # goes without a device: throwaway agent and admin keys and a labgate.yaml whose console is a closed local port,
+    # then help, help --json, setkey through a terminal (admin), a call (agent; it can't reach a device: exit 1),
+    # check, and a refused write (agent: the target is read-only).
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the try-only image
-        run: docker build -f packaging/docker/Dockerfile -t labgate-try .
+      - name: Build the image
+        run: docker build --pull -f packaging/docker/Dockerfile -t labgate-try .
+      - name: As docs/docker.md runs it
+        run: bash tests/docker-image.sh labgate-try
+      # The commands of release.yml's publish step (one tag over a build for each processor, and its digest), here with
+      # one build under both names
+      - name: Published as a release is
+        run: |
+          set -o pipefail
+          docker run -d --name registry -p 127.0.0.1:5000:5000 \
+            "$(sed -n 's/^FROM //p' tests/registry/Dockerfile)"
+          for _ in $(seq 30); do if curl -fsS http://127.0.0.1:5000/v2/ >/dev/null 2>&1; then break; fi; sleep 1; done
+          name=127.0.0.1:5000/labgate v=0
+          for a in amd64 arm64; do
+            docker tag labgate-try "$name:$v-$a"
+            docker push -q "$name:$v-$a"
+          done
+          docker buildx imagetools create -t "$name:$v" "$name:$v-amd64" "$name:$v-arm64"
+          digest=$(docker buildx imagetools inspect "$name:$v" --format '{{.Manifest.Digest}}')
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          for a in amd64 arm64; do
+            one=$(docker buildx imagetools inspect "$name:$v-$a" --format '{{.Manifest.Digest}}')
+            [[ $one =~ ^sha256:[0-9a-f]{64}$ ]]
+          done
+          docker pull -q "$name:$v@$digest"
       - name: Try it
         run: |
           set -x
@@ -567,8 +609,8 @@ jobs:
             printf 'restrict,pty,command="/usr/local/bin/labgate-ssh admin" %s\n' "$(cut -d' ' -f1,2 try-admin.pub)"; } > try-keys
           sed 's|https://unifi.home.arpa|https://127.0.0.1:9|' packaging/config/labgate.yaml.example > try.yaml
           grep -q '^    url: https://127.0.0.1:9$' try.yaml || { echo "the example's url changed: the sed above missed it" >&2; exit 1; }
-          docker run --rm -d --name labgate-try -p 127.0.0.1:2222:22 \
-            -v "$PWD/try-keys:/run/labgate/authorized_keys:ro" -v "$PWD/try.yaml:/run/labgate/labgate.yaml:ro" labgate-try
+          docker run --rm -d --name labgate-try -p 127.0.0.1:2222:22 -e LABGATE_TRY=1 \
+            -v "$PWD/try-keys:/files/authorized_keys:ro" -v "$PWD/try.yaml:/files/labgate.yaml:ro" labgate-try
           opts=(-p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes)
           gw() { ssh -i try-agent "${opts[@]}" labgate@127.0.0.1 "$@"; }
           admin() { ssh -i try-admin "${opts[@]}" labgate@127.0.0.1 "$@"; }
@@ -594,7 +636,7 @@ jobs:
           docker logs labgate-try 2>&1 | grep -q 'TRY-ONLY'
       - name: Clean up
         if: always()
-        run: docker rm -f labgate-try || true
+        run: docker rm -f labgate-try registry || true
 
   site-data:
     # The public tree and its whole history hold no addresses, MACs, key material or tokens. A site's own

@@ -448,6 +448,9 @@ it answers. Run it as root on one of these:
 **Raspberry Pi:** 64-bit Raspberry Pi OS (Debian 12 or 13) should work, but we haven't tested it. The 32-bit version
 isn't supported. If you try it, please [open an issue](https://github.com/sethkor/labgate/issues) to say how it went.
 
+**On a NAS or another machine that runs Docker,** use the Docker image instead: [docs/docker.md](docs/docker.md). Only if
+your AI agent can't log in to that machine. (Not in 0.15.1 or older.)
+
 You also need the computer your AI agent runs on, and an API key for one device.
 
 **1. Download it and check it.** On the node or that machine, as root (on Ubuntu, run `sudo -i` first; put the [latest
@@ -579,7 +582,7 @@ the [releases page](https://github.com/sethkor/labgate/releases)):
 | **Proxmox LXC image built by pvebakery** | Proxmox VE users who rebuild guests rather than patch them | pvebakery's [labgate example](https://github.com/sethkor/pvebakery/tree/main/examples/labgate): a container image built from a pinned release with `install.sh`, your keys supplied at launch, the device keys kept on a data volume across refreshes. An example to adapt; it hasn't been run on a real node yet |
 | **VM through cloud-init** | Any hypervisor or cloud with Debian cloud images | [`packaging/cloud-init/user-data.yaml`](packaging/cloud-init/user-data.yaml): fill in the version, sha256 and keys |
 | **install.sh** | A Debian or Ubuntu machine you've set aside for it, if you'd rather do each step yourself than use the guided installer | `sudo ./install.sh --keys ./authorized_keys` from the unpacked release. It installs what it needs, python3-yaml included. To see first what it would change, add `--dry-run`, which installs nothing: on a fresh machine, run `apt-get install python3-yaml` before a dry run, which needs it to read `labgate.yaml` |
-| Docker | Trying it only | [Below](#try-it-in-10-minutes-docker-try-only) |
+| **Docker** | A NAS or another Docker host that **your AI agent can't log in to**: anyone who can run `docker` there can read the device keys | [docs/docker.md](docs/docker.md): the release's image, for amd64 and arm64, with a `compose.yaml`. On the agent's own computer, [only try it](#try-it-in-10-minutes-docker-try-only) |
 
 Then, whichever path you took (pvebakery's example says where its keys and secrets go):
 
@@ -650,6 +653,8 @@ model](docs/threat-model.md#assets).
 **Before you upgrade:** if you installed with `--no-auto-updates`, give it again, or automatic updates get installed. You
 don't need to give `--shared-host` again: the new release's `install.sh` sees that you used it, keeps it and says so
 ([more](docs/design.md#installshs-options)).
+
+**In Docker,** [change the image](docs/docker.md#update-it) instead: it does the same checks as it starts.
 
 **Upgrading:** run the new release's `install.sh` where labgate runs (on Proxmox VE, inside its container, however
 you made it). It keeps your config, keys and secrets. If a version since yours changed what a line in your
@@ -724,9 +729,9 @@ gh attestation verify labgate-v$v.tar.gz --bundle labgate-v$v.tar.gz.sigstore.js
 
 ## Try it in 10 minutes (Docker: try-only)
 
-> **Try-only.** Whoever can run `docker` on a machine can read the keys inside its containers, and a container
-> usually runs next to the agent: the very thing labgate exists to avoid. Use this to see how it behaves; for real
-> use, [install it](#install) as above.
+> **Try-only.** Whoever can run `docker` on a machine can read the keys inside its containers, so beside your agent it
+> gives away the very thing labgate protects. Use this to see how it behaves, with test keys. For real use, [install
+> it](#install) as above, or run it [in Docker on a machine your agent can't log in to](docs/docker.md).
 
 ```sh
 git clone https://github.com/sethkor/labgate && cd labgate
@@ -742,8 +747,8 @@ ssh-keygen -t ed25519 -N '' -f ./try-admin
 # Your console's address: the example config's unifi-network target, read-only
 sed 's|https://unifi.home.arpa|https://<your console>|' packaging/config/labgate.yaml.example > try.yaml
 
-docker run --rm -d --name labgate-try -p 127.0.0.1:2222:22 \
-  -v "$PWD/try-keys:/run/labgate/authorized_keys:ro" -v "$PWD/try.yaml:/run/labgate/labgate.yaml:ro" labgate-try
+docker run --rm -d --name labgate-try -p 127.0.0.1:2222:22 -e LABGATE_TRY=1 \
+  -v "$PWD/try-keys:/files/authorized_keys:ro" -v "$PWD/try.yaml:/files/labgate.yaml:ro" labgate-try
 
 ssh -i try-agent -p 2222 labgate@127.0.0.1 help           # what this role may run here (help --json: machine-readable)
 ssh -t -i try-admin -p 2222 labgate@127.0.0.1 setkey UNIFI_NETWORK_API_KEY   # paste a UniFi API key when it asks
@@ -762,8 +767,8 @@ Things to know while trying it:
   certificate won't match, so calls are refused. For the try only, `setkey UNIFI_NETWORK_TLS_INSECURE` with the
   value `1` skips the check (still encrypted; `check` warns). The proper fix:
   [docs/names-and-certificates.md](docs/names-and-certificates.md).
-- **The try container is cut down:** it posts nothing (`notify: none`), runs no timers and accepts keys from any
-  address.
+- **`LABGATE_TRY=1` makes it a try:** keys work from any address, and nothing is kept when the container goes. The
+  example config posts nothing (`notify: none`).
 
 ## Related gateways
 
@@ -817,6 +822,7 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [MCP server, Claude Code plugin and Claude Desktop extension](mcp/README.md): labgate's
   tools in Claude Desktop, Claude Code and other MCP clients, with reads and writes as separate tools
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't
+- [Docker](docs/docker.md): labgate on a NAS or another Docker host that the agent can't log in to
 - [Names and certificates](docs/names-and-certificates.md): internal names, a private CA, and publicly-trusted device
   certificates from a registered domain without publishing addresses or making devices reachable
 - [Verifying a release](docs/verify-release.md): the tarball's provenance and the signed tag

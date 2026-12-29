@@ -16,6 +16,19 @@ too.
 `labgate-vX.Y.Z.mcpb` is covered by the same bundle, in releases after 0.13.0. Use the same command with its name as the
 file to check. The file itself isn't signed, so this check is the way to know where it came from.
 
+## The Docker image
+
+The [Docker image](docker.md) has an attestation of its own, in releases after 0.15.1. The release notes give the
+command, with the image's digest filled in. Sign in to `gh` first (`gh auth login`). As with the tarball, it needs both
+`--signer-workflow` and `--source-ref`:
+
+```sh
+gh attestation verify oci://ghcr.io/sethkor/labgate@sha256:<digest> -R sethkor/labgate \
+  --signer-workflow sethkor/labgate/.github/workflows/release.yml --source-ref refs/heads/main
+```
+
+Pin the image by that digest, as `compose.yaml` does: a tag can be moved to another image, a digest can't.
+
 ## The signed tag
 
 The release's tag is signed with the maintainer's SSH key. Check it against a copy of the key you got earlier and keep

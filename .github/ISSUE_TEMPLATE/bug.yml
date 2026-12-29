@@ -26,7 +26,8 @@ body:
         - Proxmox LXC image built by pvebakery (its labgate example)
         - VM through cloud-init (packaging/cloud-init)
         - install.sh on Debian or Ubuntu
-        - Docker (try-only)
+        - Docker, on a machine of its own (docs/docker.md)
+        - Docker, trying it out
     validations:
       required: true
   - type: dropdown

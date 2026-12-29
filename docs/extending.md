@@ -357,7 +357,7 @@ If the action makes writes, also add `api.timer_posts("write")` to `register`. W
 Slack gets one summary of them, and with this line the summary also says where the timer's log is. It takes labgate's own
 kinds of post: `write`, `admin` and `refused`. (For a kind of your own, use `api.group_kind(kind, icon, timer=True)`.)
 
-**2. Add the timer.** labgate's core ships no actions and installs no timer: a gateway runs actions only once
+**2. Add the timer** (not in Docker, below). labgate's core ships no actions and installs no timer: a gateway runs actions only once
 it has one. It's two small systemd files, and the AWS add-on installs a pair you can copy:
 [`labgate-actions.service`](../packaging/aws/labgate-actions.service) runs `labgate-api --actions` as the gateway
 user, and [`labgate-actions.timer`](../packaging/aws/labgate-actions.timer) starts it every 15 minutes. Without
@@ -374,8 +374,12 @@ or use Bluetooth. If yours needs hardware or Bluetooth, run `systemctl edit labg
 line it needs under `[Service]`: `PrivateDevices=no` for hardware, `RestrictAddressFamilies=AF_BLUETOOTH` for
 Bluetooth (it adds to the list that's there). An upgrade doesn't overwrite this.
 
-Each run's results go to the journal: `journalctl -u labgate-actions`. The Docker try container
-([README](../README.md#try-it-in-10-minutes-docker-try-only)) runs no timers, so actions don't run there.
+Each run's results go to the journal: `journalctl -u labgate-actions`.
+
+**In [Docker](docker.md)** there's no timer to add: the container runs the actions every 15 minutes by itself, so
+installing a plugin turns its actions on, and the results go to `docker logs labgate`. That service's lockdown doesn't
+apply there. The container is the limit instead: an action runs as the gateway user, can't gain more rights, and sees
+only the container's own files and devices, but `/tmp` is shared with the rest of the container.
 
 **How often an action runs.** The timer is only a tick. At each tick the gateway runs every action whose target is
 enabled and whose `every` has passed since it last ran (up to 30 seconds early, so the timer's own small delays

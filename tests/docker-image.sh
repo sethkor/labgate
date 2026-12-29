@@ -12,10 +12,17 @@ ns=labgate-test
 
 ok() { echo "ok   $*"; }
 fail() { echo "FAIL $*" >&2; docker logs labgate 2>&1 | tail -40 >&2 || true; exit 1; }
-compose() { docker compose --project-directory "$t" -f "$t/compose.yaml" "$@"; }
+# A project of its own (compose.yaml's is labgate), so its volumes are never a real gateway's: cleanup deletes them
+compose() { docker compose -p labgate-test --project-directory "$t" -f "$t/compose.yaml" "$@"; }
+there=$(docker ps -aq --filter 'name=^/?labgate$'; docker volume ls -q --filter 'name=^labgate_(config|data)$')
+if [[ -n $there ]]; then
+  echo "FAIL labgate is installed on this Docker host already: this test is for one without it" >&2
+  rm -rf "$t"; exit 1
+fi
 cleanup() {
   [[ ! -e $t/compose.yaml ]] || compose down -v >/dev/null 2>&1 || true
   docker image rm -f labgate-test:old >/dev/null 2>&1 || true
+  docker network rm labgate-test-6 >/dev/null 2>&1 || true
   sudo ip netns del "$ns" 2>/dev/null || true
   rm -rf "$t"
 }
@@ -189,6 +196,14 @@ done
 [[ $(tail -n 1 "$t/said-bridge") == 1 ]] || fail "not refused on a bridge: $(cat "$t/said-bridge")"
 grep -q '/any:1: its from= includes' "$t/said-bridge" || fail "no reason given on a bridge: $(cat "$t/said-bridge")"
 [[ $(cat "$t/said-host") == 0 ]] || fail "refused on the machine's own network: $(cat "$t/said-host")"
+printf 'restrict,from="2001:db8:0:1::/64" ssh-ed25519 AAAA\n' > "$t/any"
+docker network create --ipv6 --subnet 2001:db8:0:1::/64 --gateway 2001:db8:0:1::1 labgate-test-6 >/dev/null
+rc=0
+docker run --rm --network labgate-test-6 -v "$t/any:/any:ro" --entrypoint /usr/local/sbin/labgate-container "$image" \
+  --check-from /any > "$t/said-6" 2>&1 || rc=$?
+docker network rm labgate-test-6 >/dev/null
+[[ $rc == 1 ]] || fail "a bridge's IPv6 address isn't refused (exit $rc): $(cat "$t/said-6")"
+grep -q ',!2001:db8:0:1::1 ' "$t/said-6" || fail "the bridge's IPv6 address isn't named: $(cat "$t/said-6")"
 # The other kinds of interface it could be on, asked about in the image itself: lgt-host is a veth, as a bridge's is
 for kind in vlan macvlan ipvlan; do
   opts=(); [[ $kind != vlan ]] || opts=(id 10)

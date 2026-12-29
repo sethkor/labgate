@@ -191,16 +191,21 @@ def on_bridge(interface):
         return True
 
 
-def gateways(route_file="/proc/net/route"):
-    """The default gateways on a Docker bridge: the address a client seems to have when Docker passes its connection on
-    itself, instead of leaving it to the kernel. With network_mode: host there are none: the default gateway is then the
-    network's own router, and clients are seen at their own address."""
+def gateways(routes="/proc/net/route", routes6="/proc/net/ipv6_route"):
+    """The default gateways on a Docker bridge, IPv4's and IPv6's: the address a client seems to have when Docker passes
+    its connection on itself, instead of leaving it to the kernel. With network_mode: host there are none: the default
+    gateway is then the network's own router, and clients are seen at their own address."""
     found = []
-    with open(route_file) as f:
+    with open(routes) as f:
         for line in f.read().splitlines()[1:]:
             w = line.split()
             if len(w) > 7 and w[1] == w[7] == "00000000" and w[2] != "00000000" and on_bridge(w[0]):
-                found.append(ipaddress.IPv4Address(socket.inet_ntoa(struct.pack("=I", int(w[2], 16)))))
+                found.append(ipaddress.IPv4Address(struct.pack("=I", int(w[2], 16))))
+    with contextlib.suppress(FileNotFoundError), open(routes6) as f:   # not there: a kernel without IPv6
+        for line in f:
+            w = line.split()   # destination, its length, source, its length, next hop, ... the interface
+            if len(w) > 9 and int(w[0], 16) == int(w[1], 16) == 0 != int(w[4], 16) and on_bridge(w[9]):
+                found.append(ipaddress.IPv6Address(int(w[4], 16)))
     return found
 
 
@@ -225,11 +230,13 @@ def check_from(keys_file):
     one, so the key would work from any of them."""
     found, refused = gateways(), 0
     with open(keys_file, encoding="utf-8", errors="replace") as f:   # a key's comment can be in any encoding
-        for n in wide_keys(f.read(), found):
-            names = ", ".join(map(str, found))
+        text = f.read()
+        for n in wide_keys(text, found):
+            held = [g for g in found if n in wide_keys(text, [g])]
+            names, leave_out = ", ".join(map(str, held)), "".join(f",!{g}" for g in held)
             say(f"labgate: {keys_file}:{n}: its from= includes {names}, this container's default gateway. On a Docker "
                 "bridge, clients whose real address Docker hides all seem to come from there, so this key would work "
-                f"from any of them. Take it out, or if from= needs the network around it, add ,!{names.split(', ')[0]} "
+                f"from any of them. Take it out, or if from= needs the network around it, add {leave_out} "
                 "inside the quotes (docs/docker.md)")
             refused = 1
     return refused

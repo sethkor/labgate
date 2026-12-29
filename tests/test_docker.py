@@ -184,7 +184,18 @@ class From(unittest.TestCase):
                                 ("802.1Q VLAN Support", [])):
                 with self.subTest(kind):
                     box.driver = lambda _name, kind=kind: kind
-                    self.assertEqual(box.gateways(f.name), [ipaddress.ip_address(a) for a in found])
+                    self.assertEqual(box.gateways(f.name, "/nonexistent"), [ipaddress.ip_address(a) for a in found])
+
+    def test_the_ipv6_gateway_is_read_too(self):
+        self.addCleanup(setattr, box, "driver", box.driver)
+        box.driver = {"eth0": "veth", "eth1": "virtio_net", "lo": "loopback"}.get
+        none, one = "0" * 32, "20010db8" + "0" * 23 + "1"
+        with tempfile.NamedTemporaryFile("w") as empty, tempfile.NamedTemporaryFile("w") as f:
+            for to, bits, hop, name in ((none, "00", one, "eth0"), (none, "00", one, "eth1"), (none, "00", none, "lo"),
+                                        ("20010db8" + "0" * 24, "40", none, "eth0")):
+                f.write(f"{to} {bits} {none} 00 {hop} 00000400 00000001 00000000 00000003 {name:>8}\n")
+            f.flush()
+            self.assertEqual(box.gateways(empty.name, f.name), [ipaddress.ip_address("2001:db8::1")])
 
     def test_an_interface_it_cant_ask_about_counts_as_a_bridges(self):
         self.assertTrue(box.on_bridge("no-such-if"))

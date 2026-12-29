@@ -11,7 +11,7 @@
 #
 # The container has no systemd: labgate-container (its main process) runs sshd and the scheduled jobs, and prints
 # labgate's audit lines to the container's log. packaging/docker/entrypoint.sh says what happens at each start.
-FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 LABEL org.opencontainers.image.title="labgate" \
       org.opencontainers.image.description="API gateway that keeps your devices' keys away from your AI agent. Only for a Docker host the agent can't log in to: see docs/docker.md" \

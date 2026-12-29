@@ -140,6 +140,8 @@ jobs:
     # the same source, built by the same commands on the same two kinds of runner. This build isn't that one: it
     # takes Debian's newest packages again, so some can be newer than those CI tested
     needs: [version, build]
+    # A private copy of this repository needs a GitHub plan with arm64 runners, or this job waits for one until it's
+    # cancelled: without them, take arm64 out here, in the publish job and in ci.yml
     strategy:
       matrix:
         include:

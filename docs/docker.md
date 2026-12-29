@@ -201,7 +201,8 @@ container. Otherwise:
 - **The machine's administrators can read the devices' keys,** and so can anyone in its `docker` group.
 - **It shares the machine's kernel** with everything else that runs there. A virtual machine keeps them further apart.
 - **Scheduled jobs run by themselves:** Slack summaries every minute, and plugins' timed actions every 15 minutes. You
-  add no timer, so installing a plugin with a timed action turns it on.
+  add no timer, so installing a plugin with a timed action turns it on. The container is what confines them, not the
+  service's own lockdown ([extending.md](extending.md#timed-actions-jobs-the-gateway-runs-by-itself)).
 - **Secrets managers:** a source read at each call works if its program is in the image. The [copy fetched at
   boot](design.md#secrets-backends) isn't supported here.
 - **The [GitHub](github.md) and [AWS](aws.md) gateways** aren't supported in Docker: each has an installer of its own to run

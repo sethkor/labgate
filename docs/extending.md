@@ -374,8 +374,12 @@ or use Bluetooth. If yours needs hardware or Bluetooth, run `systemctl edit labg
 line it needs under `[Service]`: `PrivateDevices=no` for hardware, `RestrictAddressFamilies=AF_BLUETOOTH` for
 Bluetooth (it adds to the list that's there). An upgrade doesn't overwrite this.
 
-Each run's results go to the journal: `journalctl -u labgate-actions`. In [Docker](docker.md) there's no timer to add:
-the container runs the actions every 15 minutes by itself, and the results go to `docker logs labgate`.
+Each run's results go to the journal: `journalctl -u labgate-actions`.
+
+**In [Docker](docker.md)** there's no timer to add: the container runs the actions every 15 minutes by itself, so
+installing a plugin turns its actions on, and the results go to `docker logs labgate`. That service's lockdown doesn't
+apply there. The container is the limit instead: an action runs as the gateway user, can't gain more rights, and sees
+only the container's own files and devices, but `/tmp` is shared with the rest of the container.
 
 **How often an action runs.** The timer is only a tick. At each tick the gateway runs every action whose target is
 enabled and whose `every` has passed since it last ran (up to 30 seconds early, so the timer's own small delays

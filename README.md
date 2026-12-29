@@ -657,7 +657,9 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 ([details](docs/upgrading.md)).
 
 **From 0.15.1 to 0.15.2:** nothing to change, and no need to upgrade a gateway that works. The guided installer now also
-installs on a Debian machine without Proxmox VE, and labgate installs on Ubuntu Server 24.04 and 26.04 LTS too.
+installs on a Debian machine without Proxmox VE, labgate installs on Ubuntu Server 24.04 and 26.04 LTS too, and you can
+run it in [Docker](docs/docker.md). If you tried it in Docker before, a rebuilt image needs `-e LABGATE_TRY=1`
+([the command](#try-it-in-10-minutes-docker-try-only)).
 
 **From 0.15.0 to 0.15.1:** nothing to change. Update the Claude Code plugin or the Claude Desktop extension, and your
 agent can show a UniFi Protect camera live in a window. Claude Desktop also gets the plugin's advice on using your

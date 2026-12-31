@@ -94,6 +94,15 @@ labgate-aws-ca.sh init /root/labgate-aws-ca
 That makes the CA's private key (`ca.key`, keep it there) and its certificate (`ca.crt`, which AWS needs next). Use
 this CA for nothing else.
 
+The CA and the gateway's own keys are ECDSA P-384 keys. AWS says that IAM Roles Anywhere takes RSA, ECDSA and ML-DSA
+keys, but [its pages](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html) don't say which ECDSA
+curves (checked on 31 December 2026). AWS tests its own `aws_signing_helper`, which makes the sign-in, with P-384 keys.
+labgate's tests make and renew these certificates, but don't sign in to AWS. If AWS refuses yours, please
+[open an issue](https://github.com/sethkor/labgate/issues/new/choose).
+
+**Already have a CA?** One made by labgate 0.15.2 or older uses P-256 keys. It keeps working after an upgrade, and
+nothing about it changes until you [replace it](#replace-an-older-ca).
+
 ## 3. Set up AWS
 
 IAM, STS and IAM Roles Anywhere cost nothing extra. This Terraform makes the trust anchor (your CA), the profile and
@@ -306,6 +315,37 @@ Each run has the gateway make a new key and send its CSR; the script signs only 
 subject, lifetime and extensions it sets itself, and sends the certificate back. If renewal stops working, the gateway
 tells you: when the certificate has less than 6 hours left, it posts a warning every 3 hours (to Slack, or to its
 journal with `notify: none`), and `check` says so too.
+
+### Replace an older CA
+
+A CA made by labgate 0.15.2 or older uses P-256 keys, which the US government's standards body
+[plans to stop accepting after 2027](https://csrc.nist.gov/projects/crypto-transitions). There's no rush, and the
+gateway keeps its AWS access throughout if you go in this order:
+
+1. Upgrade labgate on the gateway, and run its `install-aws.sh` again. On the CA's machine, install the new release's
+   `labgate-aws-ca.sh` (step 2).
+2. Make a second CA in a new folder, beside the old one:
+
+   ```sh
+   labgate-aws-ca.sh init /root/labgate-aws-ca-p384
+   ```
+
+3. Have AWS trust both. A trust anchor
+   [takes two certificates at a time](https://aws.amazon.com/blogs/security/planning-for-your-iam-roles-anywhere-deployment/):
+   put the text of both `ca.crt` files, one after the other, in one file, give that file to the trust anchor
+   (`x509_certificate_data` in step 3's Terraform), and apply it. The trust anchor stays the same one, so
+   `labgate.yaml` doesn't change.
+4. Renew once with the new CA, then check from the agent's machine that AWS still answers:
+
+   ```sh
+   labgate-aws-ca.sh renew /root/labgate-aws-ca-p384 labgate-aws-renew
+   ssh labgate@aws-gw.example.com aws whoami
+   ```
+
+   If AWS refuses it, renew with the old folder again: you're back where you were.
+5. Put the new folder's name in `/etc/cron.d/labgate-aws-renew`.
+6. A day later, when the last certificate from the old CA has run out, take the old CA's certificate out of the trust
+   anchor and delete its folder.
 
 ## Try it
 

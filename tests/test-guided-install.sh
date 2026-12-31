@@ -112,8 +112,8 @@ case $1 in
   getent) exit 0 ;;
   hostname) [[ ${STUB_FAIL:-} != hostname ]] || exit 1; echo "192.0.2.50 "; exit 0 ;;
   rm) exit 0 ;;   # kept, to be checked
-  sh) # create-lxc.sh's host key, really made, in place of one that was there
-    if [[ $3 == *'HostKey /etc/ssh/'* ]]; then
+  sh) # create-lxc.sh's host key, really made, and other keys removed: each time, one of another type is there first
+    if [[ $3 == *'cd /etc/ssh'* ]]; then
       [[ ${STUB_FAIL:-} != hostkey ]] || { echo "ssh-keygen failed (stub)" >&2; exit 1; }
       mkdir -p "$R/etc/ssh"; touch "$R/etc/ssh/ssh_host_ed25519_key" "$R/etc/ssh/ssh_host_ed25519_key.pub"
       cmd=${3//cd \/etc\/ssh/cd $R/etc/ssh}

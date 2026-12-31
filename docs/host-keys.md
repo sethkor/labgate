@@ -12,7 +12,8 @@ with `Host key verification failed` until you fix that computer's `known_hosts`.
 together for a while, and drop the old one last.
 
 An upgrade never changes your host key. These steps move a gateway from Debian's or Ubuntu's usual Ed25519 key to a
-P-384 one. On Docker, use [the Docker steps](#in-docker) in place of 1 and 3.
+P-384 one. (A Proxmox container made by 0.16.0 or later has a P-384 key already.) On Docker, use [the
+Docker steps](#in-docker) in place of 1 and 3.
 
 **1. Make the new key, and offer both.** On the gateway, as root:
 

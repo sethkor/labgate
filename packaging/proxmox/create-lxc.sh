@@ -186,6 +186,9 @@ fi
 run pct exec "$VMID" -- sh -c 'rm -rf /root/labgate-src && mkdir /root/labgate-src && tar -xzf /root/labgate.tar.gz -C /root/labgate-src --strip-components=1'
 (( DRY_RUN )) || STATE="is made but not finished: it may already let in the keys you gave, and the files copied into its /root may still be there"
 run pct exec "$VMID" -- /root/labgate-src/install.sh "${args[@]}"
+# A first boot slower than the wait above may have made other host keys since. sshd doesn't offer them, but the guided
+# installer would list their fingerprints
+run pct exec "$VMID" -- sh -c 'cd /etc/ssh && for f in ssh_host_*; do case $f in ssh_host_ecdsa_key*) ;; *) rm -f "$f" ;; esac; done'
 run pct exec "$VMID" -- rm -rf /root/labgate.tar.gz /root/labgate-keys /root/labgate-labgate.yaml /root/labgate-src
 STATE=""
 

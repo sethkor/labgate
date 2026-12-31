@@ -207,7 +207,8 @@ Follow [the Docker guide](https://github.com/sethkor/labgate/blob/main/docs/dock
 take the user through it. Everything there but its last step is theirs to run. Differences here:
 
 - The keys are the ones from steps 2 and 3, so use those file names in its commands.
-- Write its `authorized_keys` file for them, with the two addresses and public keys filled in:
+- Show them these lines, with the two addresses and public keys filled in. They save them there as
+  `labgate/authorized_keys`:
 
   ```
   restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" AGENT_PUBLIC_KEY

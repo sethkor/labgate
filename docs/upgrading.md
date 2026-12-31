@@ -39,6 +39,10 @@ second, Ed25519 host key, so `ssh` warns that the key has changed: compare it wi
 
 **The guided installer** takes OpenSSH's post-quantum keys, and makes a P-384 key when you ask it to make one.
 
+**The AWS gateway: a new CA has P-384 keys.** The CA you have keeps working and nothing about it changes. `labgate-aws-ca.sh
+init` now makes a P-384 one, which needs a gateway that's on 0.16.0 and has had its `install-aws.sh` run again. When you're
+ready to replace yours, follow [Replace an older CA](aws.md#replace-an-older-ca): the gateway keeps its AWS access throughout.
+
 ## From 0.15.0 to 0.15.1
 
 **Live video from UniFi Protect opens in a window.** Ask your agent *"Show me the front door live"*. The new tool,

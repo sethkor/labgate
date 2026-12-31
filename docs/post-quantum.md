@@ -86,8 +86,9 @@ gateway's `authorized_keys` and their role:
 ssh keys to replace by the end of 2027: line 2 (agent) Ed25519. They still work; NIST disallows these kinds after that (docs/post-quantum.md)
 ```
 
-It lists Ed25519 and P-256 keys there, and warns about a DSA key or an RSA key under 3072 bits. It leaves out security
-keys (`sk-…`), and doesn't look at the gateway's own host keys. It says nothing when there's nothing to replace, and also
-when that file, `/etc/ssh/authorized_keys/labgate`, isn't there because you keep the keys somewhere else.
+It lists Ed25519 and P-256 keys there, and warns about a DSA key, an RSA key under 3072 bits or an RSA key it can't read.
+It leaves out security keys (`sk-…`), and doesn't look at the gateway's own host keys. It says nothing when there's
+nothing to replace, and also when that file, `/etc/ssh/authorized_keys/labgate`, isn't there because you keep the keys
+somewhere else.
 
 **P-384 and RSA are stopgaps.** A quantum computer would break them too.

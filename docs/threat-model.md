@@ -298,6 +298,8 @@ credentials. The second is up to the agent platform, not the gateway.
 - **Only part of labgate is post-quantum so far.** SSH connections between current versions are protected against being
   recorded now and read later by a quantum computer. The usual SSH keys, the connections to many devices, the devices'
   certificates, the AWS plugin's certificates and the release signatures aren't ([what is and isn't](post-quantum.md)).
+- **The agent can see which kinds of SSH key need replacing.** `check` lists them by line number and role, the admin's
+  included, so that whoever runs it sees them all. It never shows a key, its comment or its `from=` addresses.
 - **The checks bind the SSH path only.** A shell inside the gateway (from its host's console) can run the CLI without
   them. Only the administrator should have one.
 - **A per-device TLS override exists** (`<NAME>_TLS_INSECURE=1`, set by the admin with `setkey`; Home Assistant has

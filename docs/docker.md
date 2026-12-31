@@ -70,9 +70,13 @@ log names the line, and Docker keeps starting labgate again until you put it rig
 A gateway you first started with 0.15.2 or earlier keeps its Ed25519 host key; a new one has a P-384 key. If you have put
 several host keys on the volume, the log has a line for each.
 
-It refuses a DSA key, and an RSA key under 3072 bits ([which kinds work](admin-keys.md#which-kinds-of-key-work)). One that you
-already used before an upgrade keeps working, with a warning in the log. `LABGATE_TRY=1`, which is only for trying labgate
-out, only warns too; a new gateway then started for real on the same volumes still refuses the key.
+It refuses a DSA key, and an RSA key under 3072 bits ([which kinds work](admin-keys.md#which-kinds-of-key-work)). When you
+upgrade a gateway from 0.15.2 or earlier, the first start that works takes every key that's in your keys file then, with a
+warning in the log for a weak one, so that nobody is locked out. The gateway can't tell a key you used before from one you
+added for that start. After that it refuses any new weak key.
+
+`LABGATE_TRY=1`, which is only for trying labgate out, only warns too; a new gateway then started for real on the same
+volumes still refuses the key.
 
 **5. Say which devices you have.** It asks a few questions, then writes the settings:
 

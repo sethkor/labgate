@@ -49,7 +49,8 @@ host_keys=()
 for f in "$ssh_dir"/ssh_host_*_key; do [[ ! -s $f ]] || host_keys+=("$f"); done
 # DSA and short RSA keys are refused, as install.sh does anywhere, but for one that's in use already: the keys file of the
 # last start that worked is kept on the volume, and put back where install.sh looks. A gateway from 0.15.2 or earlier has
-# no such copy at its first start with a newer image, so that start only warns: an upgrade shuts out no key that worked.
+# no such copy at its first start with a newer image, so that start only warns, about any key in the file: it can't tell which
+# ones worked before, and an upgrade must shut out none of those.
 # The mark tells a new gateway from one of those: it's there from the first start until one works. Trying it out
 # (LABGATE_TRY=1) only warns, too, but leaves the mark: a key it took isn't in use on a real gateway
 accepted=$ssh_dir/accepted-keys unfinished=$ssh_dir/first-start-unfinished old=()

@@ -114,13 +114,14 @@ docker rm -f -v "$new" >/dev/null
 ok "a first start that failed doesn't let a short RSA key in at the next"
 
 # --- An older version first -----------------------------------------------------------------------------------------
-# The same image, calling itself 0.6.0: the upgrade below then takes each version's step. Its host key is Ed25519, as
-# 0.15.2 and earlier made it
+# The same image, calling itself 0.6.0: the upgrade below then takes each version's step. As with 0.15.2 and earlier, its
+# host key is Ed25519, and it keeps no copy of the keys file
 docker build -q -t labgate-test:old - >/dev/null <<EOF
 FROM $image
 RUN sed -i 's/^__version__ = .*/__version__ = "0.6.0"/' /usr/src/labgate/lib/labgate/__init__.py \
       /etc/labgate/lib/labgate/__init__.py \
- && sed -i 's/ssh_host_ecdsa_key/ssh_host_ed25519_key/; s/-t ecdsa -b 384/-t ed25519/' /usr/local/sbin/labgate-entrypoint
+ && sed -i 's/ssh_host_ecdsa_key/ssh_host_ed25519_key/; s/-t ecdsa -b 384/-t ed25519/; /accepted[.]new/d' \
+      /usr/local/sbin/labgate-entrypoint
 EOF
 use labgate-test:old
 up
@@ -221,6 +222,12 @@ fi
 if has "labgate-container: .*\(failed\|didn't start\)"; then fail "a scheduled job failed"; fi
 ok "the scheduled jobs run, as the gateway user in the agent's role"
 
+# --- The start after the upgrade: a new container, with only the volumes to say which keys were in use ---------------
+compose up -d --force-recreate --quiet-pull
+for _ in $(seq 45); do if gw 192.0.2.10 short help >/dev/null 2>&1; then break; fi; sleep 1; done
+gw 192.0.2.10 short help >/dev/null || fail "a short RSA key that was in use is locked out by the start after the upgrade"
+ok "a short RSA key that was in use at the upgrade works after the next start too"
+
 # --- A from= with the bridge's own address, and stopping -------------------------------------------------------------
 keys "192.0.2.10,$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' labgate)"
 s=$SECONDS
@@ -266,6 +273,17 @@ keys 192.0.2.10
 docker restart labgate >/dev/null
 for _ in $(seq 30); do if gw 192.0.2.10 agent help >/dev/null 2>&1; then break; fi; sleep 1; done
 gw 192.0.2.10 agent help >/dev/null 2>&1 || fail "it doesn't start again once the key is put right"
+# The short RSA key's line went with that start, so it's no longer in use: added again, it's refused as any new one
+if has 'your keys file was refused'; then fail "refused already: $(cat "$t/log")"; fi
+short >> "$t/labgate/authorized_keys"
+docker restart labgate >/dev/null
+for _ in $(seq 30); do if has 'your keys file was refused'; then break; fi; sleep 1; done
+has 'your keys file was refused' || fail "a gateway that has run before took a new RSA key of 2048 bits"
+ok "a gateway that has run before refuses a new short RSA key"
+keys 192.0.2.10
+docker restart labgate >/dev/null
+for _ in $(seq 30); do if gw 192.0.2.10 agent help >/dev/null 2>&1; then break; fi; sleep 1; done
+gw 192.0.2.10 agent help >/dev/null 2>&1 || fail "it doesn't start again without the short RSA key"
 restarts=$(docker inspect -f '{{.RestartCount}}' labgate)
 in_box python3 -c '
 import os, signal

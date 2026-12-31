@@ -59,6 +59,7 @@ if [ -e ~/.ssh/labgate_gw ] || [ -e ~/.ssh/labgate_gw.pub ]; then echo "already 
 - **Already there?** It may belong to another gateway. Never overwrite it: use another file name here, in
   `--agent-identity` and in step 6.
 - Show the user the `.pub` line, which isn't secret. Never open the other file.
+- Why this kind: [post-quantum status](https://github.com/sethkor/labgate/blob/main/docs/post-quantum.md#ssh-keys).
 - It has no passphrase because nobody is there to type it. The gateway decides what the key may do, and takes it only
   from this computer's address.
 
@@ -184,7 +185,7 @@ key is above it. `didn't answer the check yet` means labgate is installed and on
    ```
 
    Docker needs `Port 2222` too. The `Host labgate-admin` entry the installer prints is for the user's own computer, not
-   this one.
+   this one. If their admin key is in a password manager, they use the entry on the page in step 3 instead.
 2. **The user** runs `ssh labgate help` in a terminal on this computer. `ssh` shows the gateway's fingerprint and asks
    whether to go on. In place of `yes`, they paste the installer's fingerprint of the same type, `SHA256:` included:
    `ssh` goes on only if the two match. If they don't, stop.
@@ -194,7 +195,8 @@ key is above it. `didn't answer the check yet` means labgate is installed and on
    offer a first question that only looks.
 
 More devices, and letting you change things, are the user's to set up:
-[how](https://github.com/sethkor/labgate#change-settings-or-add-a-device).
+[how](https://github.com/sethkor/labgate#change-settings-or-add-a-device). AWS accounts have [a guide of their
+own](https://github.com/sethkor/labgate/blob/main/docs/aws.md).
 
 ## Docker
 
@@ -244,6 +246,8 @@ take the user through it. Everything there but its last step is theirs to run. D
   runuser -u labgate -- env HOME=/var/lib/labgate /etc/labgate/labgate-api setkey NAME
   ```
 
+- **An SSH key is refused as too weak or DSA:** make a new one, as in step 2 or 3. Don't look for a way to have the old
+  one accepted.
 - **The installer stopped:** it says why. If it had started making a container, they remove that before trying again, as
   it says.
 - Anything else: [questions](https://github.com/sethkor/labgate/discussions). Never post a key there.

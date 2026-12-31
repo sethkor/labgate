@@ -219,6 +219,7 @@ class Text(unittest.TestCase):
         for flag in ("--device-key-file", "--slack-webhook", "--generate-agent-key", "--device-tls-insecure"):
             self.assertIn(flag, installer_flags(self.installer))
             self.assertNotIn(flag, self.skill)
+        self.assertNotIn("--allow-old-keys", self.skill)   # install.sh's, for a weak SSH key
 
     def test_links_lead_somewhere(self):
         links = re.findall(r"\]\(([^)\s]+)\)", self.skill)

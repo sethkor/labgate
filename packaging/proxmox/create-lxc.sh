@@ -167,6 +167,12 @@ if (( ! DRY_RUN )); then
   done
   (( i < START_TIMEOUT )) || die "CT $VMID has no network after ${START_TIMEOUT}s: check --bridge/--vlan/--ip"
 fi
+# Its SSH host key: one P-384 key, as the Docker image makes, in place of the ones Proxmox made (NIST disallows Ed25519
+# and P-256 after 2027: docs/post-quantum.md). Only here, where nobody has connected yet: never on a machine or gateway
+# that's in use, whose clients know its key. install.sh restarts sshd, which then offers this one only
+run pct exec "$VMID" -- sh -c 'set -e; cd /etc/ssh; rm -f ssh_host_*_key ssh_host_*_key.pub
+ssh-keygen -q -t ecdsa -b 384 -N "" -C labgate -f ssh_host_ecdsa_key
+mkdir -p sshd_config.d; echo "HostKey /etc/ssh/ssh_host_ecdsa_key" > sshd_config.d/10-labgate-host-key.conf'
 run pct push "$VMID" "$TARBALL" /root/labgate.tar.gz --perms 0600
 run pct push "$VMID" "$KEYS" /root/labgate-keys --perms 0600
 args=(--keys /root/labgate-keys ${ANY_SOURCE:+--allow-any-source} ${OLD_KEYS:+--allow-old-keys})

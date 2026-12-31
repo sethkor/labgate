@@ -51,7 +51,7 @@ settings name a `UserKnownHostsFile` or turn `UpdateHostKeys` off. Then, on that
 the new one, once for each name:
 
 ```sh
-ssh-keygen -R labgate.home.arpa        # the entry's HostName; with another port: '[nas.home.arpa]:2222'
+ssh-keygen -R labgate.home.arpa   # the entry's HostName; if it has Port 2222: '[labgate.home.arpa]:2222'
 ssh -o ControlPath=none -o HostKeyAlgorithms=ecdsa-sha2-nistp384 labgate help
 ```
 

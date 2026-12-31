@@ -24,27 +24,38 @@ HostKey /etc/ssh/ssh_host_ed25519_key
 HostKey /etc/ssh/ssh_host_ecdsa_key
 HostKey /etc/ssh/ssh_host_rsa_key
 EOF
-sshd -t && systemctl try-restart ssh.service
+mkdir -p /run/sshd && sshd -t && systemctl try-restart ssh.service
 ssh-keygen -lf /etc/ssh/ssh_host_p384_key.pub
 ```
 
-Keep a second session open until you've logged in again, in case of a mistake. Once a `HostKey` line exists, sshd offers
-only the keys that are listed, so list every one you had. (`ssh_host_ecdsa_key` is the system's P-256 key, which is why
-the new one has a name of its own.) If you have `HostKey` lines somewhere else already, change those instead. Note the
-fingerprint the last command prints.
+**If `sshd -t` complains, delete the file you just made:** with a mistake in it, sshd won't start again. Until you've
+logged in once more, keep the machine's own console open, or a root shell on it (`pct enter` on Proxmox).
+
+Once a `HostKey` line exists, sshd offers only the keys that are listed, so list every one you had.
+(`ssh_host_ecdsa_key` is the system's P-256 key, which is why the new one has a name of its own.) If you have `HostKey`
+lines somewhere else already, change those instead. Note the fingerprint the last command prints.
 
 **2. Let each computer learn the new key.** OpenSSH does it by itself: when it connects and knows the old key, it saves
 the gateway's other keys too. So make one call from each computer that uses the gateway, agents' and your own, as the
 user that normally makes it. Then check, for each `Host` entry:
 
 ```sh
-ssh labgate help >/dev/null
-ssh -o BatchMode=yes -o HostKeyAlgorithms=ecdsa-sha2-nistp384 labgate help >/dev/null && echo "knows the new key"
+ssh -o ControlPath=none labgate help >/dev/null
+ssh -o ControlPath=none -o BatchMode=yes -o HostKeyAlgorithms=ecdsa-sha2-nistp384 \
+  labgate help >/dev/null && echo "knows the new key"
 ```
 
 The second command accepts only the new key and never asks. If it says `Host key verification failed`, that computer
-hasn't learned it, usually because its `ssh` settings name a `UserKnownHostsFile` or turn `UpdateHostKeys` off. Run it
-once without `-o BatchMode=yes`, and compare the fingerprint it shows with the one from step 1 before you say yes.
+hasn't learned it. The usual reasons: it knows the gateway by two names (a DNS name and an IP address, say), or its `ssh`
+settings name a `UserKnownHostsFile` or turn `UpdateHostKeys` off. Then, on that computer, forget the old key and accept
+the new one, once for each name:
+
+```sh
+ssh-keygen -R labgate.home.arpa        # the entry's HostName; with another port: '[nas.home.arpa]:2222'
+ssh -o ControlPath=none -o HostKeyAlgorithms=ecdsa-sha2-nistp384 labgate help
+```
+
+Compare the fingerprint it shows with the one from step 1 before you say yes.
 
 **3. Drop the old keys,** once every computer passes that check. On the gateway, leave this in
 `/etc/ssh/sshd_config.d/10-host-keys.conf`:
@@ -53,15 +64,16 @@ once without `-o BatchMode=yes`, and compare the fingerprint it shows with the o
 HostKey /etc/ssh/ssh_host_p384_key
 ```
 
-Then run `sshd -t && systemctl try-restart ssh.service` again. A computer you forgot gets the changed-key warning. To
-put it right, add the old key's line back, and do step 2 there.
+Then run `mkdir -p /run/sshd && sshd -t && systemctl try-restart ssh.service` again. A computer you
+forgot gets the changed-key warning. To put it right, add the old key's line back, and do step 2 there.
 
 ### In Docker
 
-A gateway first started with 0.15.2 or earlier has an Ed25519 host key. labgate offers every key that's on the `config`
-volume, so there's no sshd setting to change.
+A gateway first started with 0.15.2 or earlier has an Ed25519 host key. **Update to 0.16.0 or later first:** from then on
+labgate offers every key that's on the `config` volume, so there's no sshd setting to change. Older versions offer only
+the Ed25519 one.
 
-- **Step 1:** make the new key, then restart. The log gives both fingerprints.
+- **Step 1:** make the new key, then restart. **Go on only if the log lists both keys.**
 
   ```sh
   docker exec labgate ssh-keygen -q -t ecdsa -b 384 -N '' -C labgate -f /etc/labgate/ssh/ssh_host_ecdsa_key
@@ -69,14 +81,15 @@ volume, so there's no sshd setting to change.
   docker logs labgate 2>&1 | grep 'SSH host key'
   ```
 
-- **Step 3:** remove the old one, then restart.
+- **Step 3:** set the old one aside, then restart.
 
   ```sh
-  docker exec labgate rm /etc/labgate/ssh/ssh_host_ed25519_key /etc/labgate/ssh/ssh_host_ed25519_key.pub
+  docker exec labgate mv /etc/labgate/ssh/ssh_host_ed25519_key /etc/labgate/ssh/ssh_host_ed25519_key.old
   docker restart labgate
   ```
 
-  After that, going back to 0.15.2 or earlier makes a new Ed25519 key, which no computer knows.
+  To offer it again, for a computer you forgot, move it back and restart. Delete it once nothing needs it. Going back to
+  0.15.2 or earlier needs it too: without it, those versions make a new Ed25519 key, which no computer knows.
 
 ## Allow only post-quantum connections
 
@@ -101,7 +114,8 @@ can do, and the list needs changing as OpenSSH's does.
    KexAlgorithms sntrup761x25519-sha512@openssh.com
    ```
 
-4. Keep a session open, and run `sshd -t && systemctl try-restart ssh.service`. Then try each computer again. One that
+4. Keep the machine's console open, and run `mkdir -p /run/sshd && sshd -t && systemctl try-restart ssh.service`. If
+   `sshd -t` complains, delete the file: sshd won't start again with a mistake in it. Then try each computer again. One that
    can't do it says `no matching key exchange method found`: update its OpenSSH, or delete the file and restart ssh.
 
 This applies to everyone who logs in to that machine, not just labgate's user. It covers the key exchange only: the keys

@@ -9,7 +9,7 @@ Usage:
   labgate-api <target> <METHOD> <path> --upload <bytes> [--upload-type <type>]   # the same, the file as the whole body
   labgate-api <home-assistant target> ws '<json message>' [--jq FILTER]  # Home Assistant WebSocket API
   labgate-api <target> listen '<json message>' [--jq FILTER]   # a device's events for a while
-  labgate-api check                                  # test every credential and every certificate
+  labgate-api check                                  # test every credential and certificate; SSH keys to replace
   labgate-api help [--json]                          # what this role may run here (--json: labgate-help version 1)
   labgate-api classify <target> <METHOD> <path>      # the gateway's verdict on a call, nothing sent: effect, allowed, why
   labgate-api <unifi-network target> backup          # take an on-demand UniFi Network backup (waits for it)
@@ -56,8 +56,8 @@ Paths are relative to each target's API root, e.g.
 # (install.sh swaps lib/ under running calls).
 import contextlib, fcntl, json, os, re, resource, shutil, signal, subprocess, sys, tempfile, time
 
-from labgate import (certs, common, config, gateway, http, keys, listen, plugins, policy, secrets, setup, targets,
-                     uploads, writes)
+from labgate import (certs, common, config, gateway, http, keys, listen, plugins, policy, secrets, setup, sshkeys,
+                     targets, uploads, writes)
 from labgate import help as helpdoc   # not the builtin help
 from labgate.targets import typemap
 
@@ -183,8 +183,9 @@ def emit(status, out, jq, limit, raw):
 
 def check(env, ts):
     """The secret sources (source_check, on a gateway that uses one), each enabled target's probe (its Target's), then
-    the plugins' lines (a plugin's own), then the certificates. A target whose credential can't be read
-    says why, not probed. With notify: none it says first that nobody is alerted."""
+    the plugins' lines (a plugin's own), then the certificates, then the SSH keys to replace (sshkeys.key_lines). A
+    target whose credential can't be read says why, not probed. With notify: none it says first that nobody is
+    alerted."""
     if not policy.notifying():
         print("notify: none: nothing is posted (writes, admin calls, refusals, certificate and key warnings): "
               "the start line of each write, admin call, setkey and delkey made over ssh is marked "
@@ -248,6 +249,8 @@ def check(env, ts):
         print(f"plugin {name}: left out, {why}")
     for _kind, text in certs.cert_statuses(env, time.time()):
         print(f"cert  {text}")
+    for line in sshkeys.key_lines():
+        print(line)
 
 
 def slack_flush():

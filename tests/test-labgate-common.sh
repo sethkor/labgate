@@ -240,7 +240,7 @@ check("hl.audit: outside a gateway, nothing and no id", hl.audit("call") == "" a
 # notify: none end to end: a write, an admin call and setkey's start line are marked unnotified, nothing posted
 # or spooled; with slack (ours) the same lines are as before
 import contextlib, io, types
-from labgate import certs, cli, keys, policy, secrets
+from labgate import certs, cli, keys, policy, secrets, sshkeys
 LOG = os.path.join(T, "hl.log")
 sent = []
 hl.post = lambda text, webhook=None: sent.append(text) or True
@@ -402,6 +402,13 @@ out = io.StringIO()
 with contextlib.redirect_stdout(out):
     cli.check({}, {})
 check("notify: slack: check has no such line", "notify: none:" not in out.getvalue())
+key_lines, sshkeys.key_lines = sshkeys.key_lines, lambda: ["ssh keys to replace: x"]
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    cli.check({}, {})
+sshkeys.key_lines = key_lines
+check("check ends with the SSH keys to replace", out.getvalue().endswith("\nssh keys to replace: x\n")
+      or out.getvalue() == "ssh keys to replace: x\n", out.getvalue())
 os.environ["HL_ROLE"] = "claude"
 policy.GROUP_FILE = os.path.join(T, "u-group2.json")
 policy.announce_call("pve", "POST", "/api2/json/nodes/pve-8/qemu/120/status/stop")

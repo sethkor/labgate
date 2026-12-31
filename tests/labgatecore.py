@@ -17,7 +17,7 @@ import sys
 MODULES = ("cli", "help", "git", "keys", "certs", "targets.unifi_network", "targets.unifi_protect",
            "targets.unifi_access", "targets.home_assistant", "targets.proxmox_ve", "targets.proxmox_backup",
            "targets.frigate", "targets", "listen", "websocket", "http", "secrets", "policy", "gateway", "common", "config", "gitpush",
-           "plugins")
+           "plugins", "sshkeys")
 
 
 class Core:

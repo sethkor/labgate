@@ -33,6 +33,11 @@ replace it when it suits you ([which kinds of key work](admin-keys.md#which-kind
   again, and the gateway doesn't start until you take it out of the keys file or replace it.
 - **The guided installer** only makes new gateways, so it needs a new key too.
 
+**`check` says which SSH keys to replace.** It names each Ed25519 and P-256 key by its line and role, and warns about a
+DSA key or a short RSA key. They keep working, except the ones OpenSSH itself no longer accepts: a DSA key, or an RSA
+key under 1024 bits. If a script reads `check`'s output, expect new lines starting `ssh keys` at the end
+([more](post-quantum.md#ssh-keys)).
+
 **A new gateway in Docker makes a P-384 SSH host key,** not an Ed25519 one. Yours keeps the key it has, so `ssh` doesn't
 warn you about a changed key. **Going back** to 0.15.2 or older with a gateway you first started on this version makes a
 second, Ed25519 host key, so `ssh` warns that the key has changed: compare it with the one in `docker logs labgate`.

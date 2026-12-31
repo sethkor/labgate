@@ -208,7 +208,9 @@ Adding or replacing a key is a PR to `.github/allowed_signers` (`ssh-keygen`'s f
 <public key>` per line), merged before the first tag it signs, after a PR adding the key's base64 to
 `tools/site-data-allow` (the site-data scan reports key material, and reads `main`'s allowlist, never a branch's),
 each `+` written `\+` and any `=` at the end left off, as the scan's match stops before it.
-Consumers that check the signature keep their own copy of the key, so tell them too.
+Consumers that check the signature keep their own copy of the key, so tell them too: publish the new key in a release
+that the old one still signs, then take the old line out. **After 0.16.0 is released,** the RSA-4096 key in
+[docs/verify-release.md](docs/verify-release.md#the-release-key-changes-after-0160) replaces the Ed25519 one that way.
 
 ## Licence of contributions
 

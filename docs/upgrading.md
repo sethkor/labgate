@@ -20,6 +20,10 @@ how to turn it off.
 
 ## From 0.15.2 to 0.16.0
 
+**If you check release tags yourself,** add labgate's new release key once you've checked this release's tag: later
+releases are signed with it, not with the key that signs this one
+([how](verify-release.md#the-release-key-changes-after-0160)). If you don't know what that means, there's nothing to do.
+
 **Nobody's key stops working.** `install.sh` now refuses a *new* DSA key, and a new RSA key under 3072 bits. One that's
 already installed for the same role stays, with a warning when you give `install.sh` your keys file again, so you can
 replace it when it suits you ([which kinds of key work](admin-keys.md#which-kinds-of-key-work), [how to replace one](admin-keys.md#rotation)).

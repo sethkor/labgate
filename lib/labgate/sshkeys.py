@@ -10,8 +10,9 @@ import re
 
 KEYS_DIR = "/etc/ssh/authorized_keys"   # install.sh's KEYS_DEST, and Docker's: a file per user, root's, 0644
 MIN_RSA_BITS = 3072   # install.sh's
-# Options (a quoted value can hold spaces, and sshd reads \" in one as a quote), then the key's type and its base64
-LINE_RE = re.compile(r'\s*(?P<opts>(?:[^\s"]|"(?:\\"|[^"\\]|\\(?!"))*")+\s+)??'
+# Options (a quoted value can hold spaces, and sshd reads \" in one as a quote; install.sh takes no backslash there),
+# then the key's type and its base64
+LINE_RE = re.compile(r'\s*(?P<opts>(?:[^\s"]|"(?:[^"\\]|\\.)*")+\s+)??'
                      r'(?P<type>(?:ssh|ecdsa|sk)-[^\s",=]+)\s+(?P<key>\S+)')
 # Only labgate-ssh's own role: the last word of another command, in a file edited by hand, could be a secret
 ROLE_RE = re.compile(r'(?:^|,)command="(?:[^"\s]*/)?labgate-ssh\s+([a-z][a-z0-9-]{0,31})"', re.IGNORECASE)

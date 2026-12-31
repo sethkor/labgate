@@ -202,6 +202,8 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
 
 ## If it fails
 
+- The user has no gateway yet: in Claude Code, the `labgate-setup` skill guides them through installing one. Elsewhere,
+  send them to https://github.com/sethkor/labgate#install.
 - The only tool is `labgate_refresh_tools`: the gateway hasn't answered yet. The server keeps trying by itself; call
   that tool to try now, and it says what went wrong. With several gateways, it's there beside the other tools while one
   is missing, or while two answer with the same name: that is the gateway admin's to fix.

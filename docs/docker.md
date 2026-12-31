@@ -70,8 +70,9 @@ log names the line, and Docker keeps starting labgate again until you put it rig
 A gateway you first started with 0.15.2 or earlier keeps its Ed25519 host key; a new one has a P-384 key. If you have put
 several host keys on the volume, the log has a line for each.
 
-A new gateway refuses a DSA key and an RSA key under 3072 bits ([which kinds work](admin-keys.md#which-kinds-of-key-work)). With
-`LABGATE_TRY=1`, which is only for trying labgate out, it warns instead.
+It refuses a DSA key, and an RSA key under 3072 bits ([which kinds work](admin-keys.md#which-kinds-of-key-work)). One that you
+already used before an upgrade keeps working, with a warning in the log. `LABGATE_TRY=1`, which is only for trying labgate
+out, only warns too; a new gateway then started for real on the same volumes still refuses the key.
 
 **5. Say which devices you have.** It asks a few questions, then writes the settings:
 
@@ -105,7 +106,7 @@ agent](../README.md#use-it-from-claude-desktop-claude-code-or-another-mcp-client
 | Where | What | If you lose it |
 |---|---|---|
 | `labgate/` beside `compose.yaml` | Your `authorized_keys` | Make the file again |
-| The `config` volume (`/etc/labgate`) | Settings, plugins, Slack webhooks, the SSH host key | Set it up again. Each computer has to accept the new host key |
+| The `config` volume (`/etc/labgate`) | Settings, plugins, Slack webhooks, the SSH host key, a copy of your keys file as last accepted | Set it up again. Each computer has to accept the new host key |
 | The `data` volume (`/var/lib/labgate`) | **The devices' keys,** in plain text, and labgate's own notes | Make new keys on the devices |
 
 Replacing the container keeps all three. **`docker compose down -v` deletes both volumes, and your devices' keys with

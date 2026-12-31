@@ -5,8 +5,8 @@ one. But the US standards body, NIST, [now asks everyone to move](https://csrc.n
 new, "post-quantum" algorithms, and to drop the shorter elliptic-curve keys first, which include Ed25519 and P-256.
 This page says where labgate stands, as of 31 December 2026.
 
-**In short:** nothing needs doing today. Keep your computers and the gateway up to date, and make any new SSH key with
-`ssh-keygen -t ecdsa -b 384`.
+**In short:** nothing is urgent. Keep your computers and the gateway up to date, make any new SSH key with
+`ssh-keygen -t ecdsa -b 384`, and replace Ed25519 keys when you next change them.
 
 There are two different dangers:
 
@@ -27,9 +27,9 @@ There are two different dangers:
 | Release tags | **No:** signed with an Ed25519 key | labgate. Moving off it is planned |
 | Release files | **No** | [Sigstore](https://www.sigstore.dev/), which signs their build record ([how to check it](verify-release.md)) |
 
-The first row is what protects a recorded connection. Between the gateway and a device that can't do it, someone who can
-record your home network's traffic could one day read the device's API key from it. If that worries you, replace those
-keys now and then: a key you've replaced is worthless.
+So a recording of your SSH connections to the gateway stays unreadable. A recording of the gateway's HTTPS connections
+to a device that isn't post-quantum doesn't: whoever made it on your home network could one day read the device's API
+key from it. If that worries you, replace those API keys now and then: one you've replaced is worthless.
 
 ## Check your own connection
 

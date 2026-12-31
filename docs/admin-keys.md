@@ -54,8 +54,8 @@ is used.
 
 - **One approval can cover many uses.** In 1Password it normally lasts 8 hours, for the app that asked (your terminal, say)
   and everything run from it. To be asked each time, choose **Every time** in its settings, and don't tick **Approve for
-  all applications** ([the choices](https://www.1password.dev/ssh/agent/security)).
-- **The key can be copied out.** Whoever can open the vault [can export it](https://www.1password.dev/ssh/manage-keys). A
+  all applications** ([the choices](https://developer.1password.com/docs/ssh/agent/security)).
+- **The key can be copied out.** Whoever can open the vault [can export it](https://developer.1password.com/docs/ssh/manage-keys). A
   key made on a security key can't be.
 
 **Set it up:**
@@ -63,14 +63,14 @@ is used.
 1. **Make a new key in it for each gateway,** and name each one after its gateway ([one key per
    gateway](#one-dedicated-key-per-gateway)). Then a key that leaks, or that you take out, affects that gateway only.
    Choose P-384 if it's offered. 1Password makes [only Ed25519 and RSA
-   keys](https://www.1password.dev/ssh/manage-keys): choose **RSA, 4096 bits**, which NIST allows for longer than
+   keys](https://developer.1password.com/docs/ssh/manage-keys): choose **RSA, 4096 bits**, which NIST allows for longer than
    Ed25519 ([why](post-quantum.md)).
 2. **Keep the keys in a vault that only you can open.** No service account, script or other automation should be able to
    read it, and above all not your AI agent: whoever can read the vault has the admin keys.
-3. **Turn on its SSH agent,** the part that signs for `ssh` ([1Password's steps](https://www.1password.dev/ssh/agent)).
+3. **Turn on its SSH agent,** the part that signs for `ssh` ([1Password's steps](https://developer.1password.com/docs/ssh/agent)).
    1Password's uses only the keys in your built-in vault (Personal, Private or Employee) unless you name others in
    `~/.config/1Password/ssh/agent.toml`. That file replaces the default, so list every vault you want it to use
-   ([its format](https://www.1password.dev/ssh/agent/config)):
+   ([its format](https://developer.1password.com/docs/ssh/agent/config)):
 
    ```toml
    [[ssh-keys]]

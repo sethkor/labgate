@@ -94,6 +94,7 @@ for _ in $(seq 45); do
   sleep 1
 done
 docker rm -f -v "$new" >/dev/null
+grep -q 'labgate-container: ready' "$t/out" || fail "a new gateway doesn't start: $(cat "$t/out")"
 grep -q "^labgate: this gateway's SSH host key is 384 SHA256:.*(ECDSA)" "$t/out" ||
   fail "not a P-384 host key: $(cat "$t/out")"
 ok "a new gateway refuses an RSA key that's too short, and makes a P-384 host key"

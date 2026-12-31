@@ -24,6 +24,7 @@ PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin; export PATH   # Debian's plain su ke
 
 PROG=labgate-install
 REPO_URL=https://github.com/sethkor/labgate
+ADMIN_DOC=$REPO_URL/blob/main/docs/admin-keys.md
 # Filled in by the release (tools/pin-installer.sh): the release this copy installs, and its tarball's sha256
 PINNED_VERSION=""
 PINNED_SHA256=""
@@ -333,12 +334,12 @@ check_pubkey() {
   # than the agent's
   if ! key_fields "$b" || [[ ${FIELDS[0]} != "$(printf %s "$a" | od -An -v -tx1 | tr -d ' \n')" ]] ||
      { ssh -Q key 2>/dev/null | grep -xF -- "$a" >/dev/null && ! ssh-keygen -l -f /dev/stdin <<<"$a $b" >/dev/null 2>&1; }; then
-    ERR="that key doesn't read as an SSH public key (copied in part?)"; return 1
+    ERR="that key doesn't read as an SSH public key (copied in part?): copy the whole line again"; return 1
   fi
   if [[ $a == ssh-rsa ]]; then
-    rsa_bits "$b" || { ERR="that key doesn't read as an RSA key (copied in part?)"; return 1; }
+    rsa_bits "$b" || { ERR="that key doesn't read as an RSA key (copied in part?): copy the whole line again"; return 1; }
     (( BITS >= MIN_RSA_BITS )) ||
-      { ERR="that's an RSA key of $BITS bits, which is too short: RSA keys need at least $MIN_RSA_BITS. Make a new key: ssh-keygen -t ecdsa -b 384"; return 1; }
+      { ERR="that's an RSA key of $BITS bits, which is too short: RSA keys need at least $MIN_RSA_BITS. Make a new key: ssh-keygen -t ecdsa -b 384 (or, in a password manager, RSA with 4096 bits)"; return 1; }
   fi
   VAL="$a $b"
 }
@@ -551,7 +552,9 @@ newer_key "$AGENT_KEY" "the agent's"
 
 note "2. Your admin key: lets you change device keys later (ssh -t ... setkey). Make it on the computer you work from,
 never on the agent machine (its whole point is that the agent can't use it):
-ssh-keygen -t ecdsa -b 384 -f ~/.ssh/labgate_gw_admin"
+ssh-keygen -t ecdsa -b 384 -f ~/.ssh/labgate_gw_admin
+A key made in 1Password or another password manager works too (a separate one for each gateway): paste its public key
+here. If it has no ECDSA P-384, choose RSA, 4096 bits. How to set ssh up for it: $ADMIN_DOC"
 if [[ -z $ADMIN_KEY ]] && (( ! NO_ADMIN )); then
   if (( INTERACTIVE )); then
     if ! yes_no "Add an admin key now?" y; then
@@ -1134,7 +1137,10 @@ Host labgate-admin
   IdentitiesOnly yes
   RequestTTY yes
 
-  ssh labgate-admin setkey $SECRET_NAME     (docs/admin-keys.md)
+  ssh labgate-admin setkey $SECRET_NAME
+
+(If that key is in a password manager, there's no such file, and ssh needs a different Host block:
+$ADMIN_DOC)
 EOF
 fi
 if (( OK )); then

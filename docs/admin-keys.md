@@ -62,10 +62,10 @@ This goes for the agent's key and the admin key alike. The type is the first wor
 |---|---|---|
 | `ecdsa-sha2-nistp384` | `ssh-keygen -t ecdsa -b 384` | Yes, and it works with every OpenSSH labgate runs on |
 | `ssh-rsa` | `ssh-keygen -t rsa -b 4096` | Yes, from 3072 bits. For a program that can't use an ECDSA key |
-| `ssh-ed25519`, `ecdsa-sha2-nistp256` | | Yes |
+| `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ecdsa-sha2-nistp521` | | Yes |
 | `ssh-mldsa44-ed25519` | `ssh-keygen -t mldsa44-ed25519` | Yes, if **both** the gateway and the computer with the key have OpenSSH 10.6 or later |
 | `ssh-mldsa87-p384` | `ssh-keygen -t mldsa87-p384` | Yes, if both have OpenSSH 10.7 or later |
-| `sk-…`, on a security key | `ssh-keygen -t ed25519-sk` | Yes |
+| `sk-…`, on a security key | `ssh-keygen -t ed25519-sk` | Yes, but `sk-ecdsa-sha2-nistp384@openssh.com` only if both have OpenSSH 10.7 or later |
 | `ssh-rsa` under 3072 bits, `ssh-dss` (DSA) | | No, unless it's already in use |
 
 The two `mldsa` types are OpenSSH's post-quantum hybrids. To see whether a computer has them, run `ssh -Q key` there
@@ -74,8 +74,9 @@ and warns you, but it can't log in until the gateway's OpenSSH knows it, so keep
 
 **A short RSA key you already use keeps working after an upgrade.** `install.sh` warns about it when you give it your
 keys file, and doesn't remove it. To replace it, follow [Rotation](#rotation). When you build a new gateway with that
-key, `install.sh` and `create-lxc.sh` refuse it, unless you add `--allow-old-keys`. A DSA key can't log in with
-OpenSSH's defaults anyway: take its line out.
+key, `install.sh` and `create-lxc.sh` refuse it, unless you add `--allow-old-keys`. The guided installer, and a new
+gateway in Docker, always refuse it: make a new key for them. A DSA key can't log in
+with OpenSSH's defaults anyway: take its line out.
 
 ## What a stolen admin key gives
 

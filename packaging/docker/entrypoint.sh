@@ -48,8 +48,10 @@ host_keys=()
 for f in "$ssh_dir"/ssh_host_*_key; do [[ ! -s $f ]] || host_keys+=("$f"); done
 if (( ! ${#host_keys[@]} )); then
   # A new gateway: DSA and short RSA keys are refused, before there's a host key. Later starts only warn about one, so
-  # a new image never shuts out a key that worked with the last
-  /usr/src/labgate/install.sh --check-keys --keys "$keys" ${any[@]+"${any[@]}"} >&2
+  # a new image never shuts out a key that worked with the last. Trying it out (LABGATE_TRY=1) only warns, too
+  [[ ${LABGATE_TRY:-0} == 1 ]] || /usr/src/labgate/install.sh --check-keys --keys "$keys" >&2 ||
+    die "your keys file was refused (above). A new gateway in Docker needs a new key in place of a DSA or short RSA" \
+      "one: --allow-old-keys isn't an option here (docs/docker.md)"
   host_keys=("$ssh_dir/ssh_host_ecdsa_key")
   rm -f "${host_keys[0]}" "${host_keys[0]}.pub"
   ssh-keygen -q -t ecdsa -b 384 -N '' -C labgate -f "${host_keys[0]}"

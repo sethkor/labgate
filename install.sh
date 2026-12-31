@@ -54,7 +54,7 @@ JOURNAL_DROPIN=/etc/systemd/journald.conf.d/50-labgate.conf
 UNIT_DIR=/etc/systemd/system
 WRAPPER=$BIN_DIR/labgate-ssh   # TODO(contract): the wrapper's installed path (the design names it, not where it lives)
 ROLE_RE='^[a-z][a-z0-9-]{0,31}$'
-MIN_RSA_BITS=3072   # what NSA's advice of December 2026 takes until post-quantum keys are usable everywhere
+MIN_RSA_BITS=3072   # as strong as the other key types (128 bits, NIST SP 800-57 part 1)
 
 DRY_RUN=0 KEYS="" CONFIG="" WEBHOOK="" ROUTINE_WEBHOOK="" SKIP_CODE=0 KEYS_ONLY=0 CHECK_KEYS=0 SHARED_HOST=0
 DEDICATED_HOST=0 ANY_SOURCE=0 OLD_KEYS=0 AUTO_UPDATES=1

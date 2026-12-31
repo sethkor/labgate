@@ -319,6 +319,21 @@ key_args "$T/rsa3072.pub"
 fresh
 bash "$inst" "${kargs[@]}" --dry-run > "$T/out" 2>&1; rc=$?
 expect "an RSA key of 3072 bits is taken" "[[ $rc == 0 ]] && ! grep -q 'only if the gateway has OpenSSH' '$T/out'" "$T/out"
+# An admin key kept in a password manager: RSA of 4096 bits, its public key copied as one line with no comment
+ssh-keygen -q -t rsa -b 4096 -N "" -C x -f "$T/rsa4096" </dev/null
+rpub=$(cut -d' ' -f1,2 "$T/rsa4096.pub")
+printf '%s\n' "$rpub" > "$T/pm.pub"
+rline="restrict,pty,from=\"198.51.100.7\",command=\"$w admin\" $rpub admin"
+for k in "$T/pm.pub" "$rpub"; do
+  fresh
+  bash "$inst" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --admin-key "$k" \
+    --admin-address 198.51.100.7 --device-type unifi-network --device-url https://127.0.0.1:1 \
+    --device-key-file "$T/devkey" --device-tls-insecure > "$T/out" 2>&1; rc=$?
+  expect "--admin-key takes an RSA key of 4096 bits with no comment, as $([[ -f $k ]] && echo a file || echo the line itself)" \
+    "[[ $rc == 3 ]] && grep -qxF '$rline' '$STUB_ROOT/root/labgate-keys'" "$T/out"
+done
+expect "the end says where the Host block for a password manager's key is" \
+  "grep -q '^(If that key is in a password manager' '$T/out' && grep -q '^https://.*/docs/admin-keys.md)\$' '$T/out'" "$T/out"
 # The post-quantum hybrids, made up (zeros in the shape of one), as not every OpenSSH these tests run on can make them:
 # an ssh that knows neither, as Proxmox VE 9's and Debian 13's don't
 mkdir "$T/oldssh"; printf '#!/bin/sh\necho ssh-ed25519\n' > "$T/oldssh/ssh"; chmod +x "$T/oldssh/ssh"
@@ -442,6 +457,11 @@ on_pty "$T/answers" bash "$inst" --dry-run --tarball "$T/labgate-$ver.tar.gz" --
 expect "interactive: every answer asked for, a bad address asked again, a changed URL kept, the dry run shown" \
   "grep -qx 'EXIT 0' '$T/out' && grep -qx 'UNUSED 0' '$T/out' && grep -q \"isn't an IP address, a network or a DNS name\" '$T/out' && grep -q 'home-assistant (home-assistant) at https://192.0.2.31:8123' '$T/out' && grep -q 'restrict,from=\"192.0.2.10\"' '$T/out' && grep -q \"would make the agent's key pair\" '$T/out' && grep -q 'Slack: none' '$T/out' && grep -q 'HOME_ASSISTANT_TOKEN' '$T/out'" "$T/out"
 expect "interactive: the key typed is hidden" "! grep -q hidden-secret-5678 '$T/out'" "$T/out"
+fresh
+printf '%s\n' 192.0.2.10 make '' "$rpub" 198.51.100.7 n home-assistant '' 192.0.2.30 '' hidden-secret-5678 '' > "$T/answers"
+on_pty "$T/answers" bash "$inst" --dry-run --tarball "$T/labgate-$ver.tar.gz" --sha256 "$sha" > "$T/out" 2>&1
+expect "interactive: an RSA admin key of 4096 bits with no comment, pasted at the question" \
+  "grep -qx 'EXIT 0' '$T/out' && grep -qx 'UNUSED 0' '$T/out' && grep -qF '$rline' '$T/out'" "$T/out"
 
 # --- On a plain Debian machine: no pct, so labgate goes on this machine ----------------------------------------------
 node_path=$PATH

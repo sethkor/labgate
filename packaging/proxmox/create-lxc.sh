@@ -121,6 +121,8 @@ fi
 # The keys checked by the release's own install.sh before a container exists (it checks them again inside)
 if (( ! DRY_RUN )); then
   tar -xzf "$TARBALL" -C "$work" --strip-components=1 --wildcards '*/install.sh' || die "$TARBALL has no install.sh"
+  [[ -z $OLD_KEYS ]] || grep -q '^ *--allow-old-keys) ' "$work/install.sh" ||
+    die "$TARBALL is a release from before --allow-old-keys, and takes such a key without it: leave the option out"
   bash "$work/install.sh" --check-keys --keys "$KEYS" ${ANY_SOURCE:+--allow-any-source} ${OLD_KEYS:+--allow-old-keys} ||
     die "fix --keys first: nothing created"
 fi

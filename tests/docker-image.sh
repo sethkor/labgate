@@ -112,6 +112,22 @@ if [[ $rc == 0 || $rc == 124 ]] || ! grep -q 'your keys file was refused' "$t/ou
 fi
 docker rm -f -v "$new" >/dev/null
 ok "a first start that failed doesn't let a short RSA key in at the next"
+# Tried out on new volumes with a short RSA key, then run for real on the same ones
+tried=$(docker run -d -e LABGATE_TRY=1 -v "$t/short-keys:/files/authorized_keys:ro" -v /etc/labgate -v /var/lib/labgate "$image")
+for _ in $(seq 45); do
+  docker logs "$tried" > "$t/out" 2>&1
+  if grep -q 'labgate-container: ready' "$t/out"; then break; fi
+  sleep 1
+done
+grep -q 'labgate-container: ready' "$t/out" || fail "LABGATE_TRY=1 doesn't start with a short RSA key: $(cat "$t/out")"
+docker stop "$tried" >/dev/null
+rc=0
+timeout 120 docker run --rm --volumes-from "$tried" "$image" > "$t/out" 2>&1 || rc=$?
+if [[ $rc == 0 || $rc == 124 ]] || ! grep -q 'your keys file was refused' "$t/out"; then
+  fail "took an RSA key of 2048 bits because it had been tried out (exit $rc): $(cat "$t/out")"
+fi
+docker rm -f -v "$tried" >/dev/null
+ok "trying labgate out doesn't let a short RSA key in for real"
 
 # --- An older version first -----------------------------------------------------------------------------------------
 # The same image, calling itself 0.6.0: the upgrade below then takes each version's step. As with 0.15.2 and earlier, its

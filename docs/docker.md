@@ -72,7 +72,7 @@ several host keys on the volume, the log has a line for each.
 
 It refuses a DSA key, and an RSA key under 3072 bits ([which kinds work](admin-keys.md#which-kinds-of-key-work)). One that you
 already used before an upgrade keeps working, with a warning in the log. `LABGATE_TRY=1`, which is only for trying labgate
-out, only warns too.
+out, only warns too; a new gateway then started for real on the same volumes still refuses the key.
 
 **5. Say which devices you have.** It asks a few questions, then writes the settings:
 

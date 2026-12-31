@@ -50,17 +50,17 @@ for f in "$ssh_dir"/ssh_host_*_key; do [[ ! -s $f ]] || host_keys+=("$f"); done
 # DSA and short RSA keys are refused, as install.sh does anywhere, but for one that's in use already: the keys file of the
 # last start that worked is kept on the volume, and put back where install.sh looks. A gateway from 0.15.2 or earlier has
 # no such copy at its first start with a newer image, so that start only warns: an upgrade shuts out no key that worked.
-# The mark says that a new gateway's first start hasn't worked yet. Trying it out (LABGATE_TRY=1) only warns, too
+# The mark tells a new gateway from one of those: it's there from the first start until one works. Trying it out
+# (LABGATE_TRY=1) only warns, too, but leaves the mark: a key it took isn't in use on a real gateway
 accepted=$ssh_dir/accepted-keys unfinished=$ssh_dir/first-start-unfinished old=()
+if [[ ! -e $accepted ]] && (( ! ${#host_keys[@]} )); then : > "$unfinished"; fi
 if [[ ${LABGATE_TRY:-0} == 1 ]]; then
   old=(--allow-old-keys)
 elif [[ -e $accepted ]]; then
   install -d -m 0755 -o root -g root /etc/ssh/authorized_keys
   install -m 0644 -o root -g root "$accepted" /etc/ssh/authorized_keys/labgate
-elif (( ${#host_keys[@]} )) && [[ ! -e $unfinished ]]; then
+elif [[ ! -e $unfinished ]]; then
   old=(--allow-old-keys)
-else
-  : > "$unfinished"
 fi
 /usr/src/labgate/install.sh --check-keys --keys "$keys" ${any[@]+"${any[@]}"} ${old[@]+"${old[@]}"} >&2 ||
   die "your keys file was refused: the reason is above. If it's a DSA or short RSA key, make a new key:" \
@@ -77,7 +77,7 @@ if [[ ${LABGATE_TRY:-0} != 1 ]]; then
   /usr/local/sbin/labgate-container --check-from "$keys"
   install -m 0600 -o root -g root "$keys" "$accepted.new"
   mv -f "$accepted.new" "$accepted"
+  rm -f "$unfinished"
 fi
-rm -f "$unfinished"
 for f in "${host_keys[@]}"; do echo "labgate: this gateway's SSH host key is $(ssh-keygen -lf "$f")"; done
 exec /usr/local/sbin/labgate-container

@@ -91,4 +91,7 @@ It leaves out security keys (`sk-…`), and doesn't look at the gateway's own ho
 nothing to replace, and also when that file, `/etc/ssh/authorized_keys/labgate`, isn't there because you keep the keys
 somewhere else.
 
+**The gateway's own key** changes in steps, so no computer gets a changed-key warning: [how](host-keys.md). That page
+also has the setting that allows only post-quantum connections.
+
 **P-384 and RSA are stopgaps.** A quantum computer would break them too.

@@ -55,6 +55,8 @@ for f in "$ssh_dir"/ssh_host_*_key; do [[ ! -s $f ]] || host_keys+=("$f"); done
 # The mark tells a new gateway from one of those: it's there from the first start until one works. Trying it out
 # (LABGATE_TRY=1) only warns, too, but leaves the mark: a key it took isn't in use on a real gateway
 accepted=$ssh_dir/accepted-keys unfinished=$ssh_dir/first-start-unfinished old=()
+# The copy is taken before the checks. The file must still be the same after them, so only keys that were checked are kept
+install -m 0600 -o root -g root "$keys" "$accepted.new"
 if [[ ! -e $accepted ]] && (( ! ${#host_keys[@]} )); then : > "$unfinished"; fi
 if [[ ${LABGATE_TRY:-0} == 1 ]]; then
   old=(--allow-old-keys)
@@ -77,7 +79,8 @@ printf 'HostKey %s\n' "${host_keys[@]}" > /etc/ssh/sshd_config.d/10-labgate-host
 /usr/src/labgate/install.sh "${args[@]}" ${any[@]+"${any[@]}"} ${old[@]+"${old[@]}"}
 if [[ ${LABGATE_TRY:-0} != 1 ]]; then
   /usr/local/sbin/labgate-container --check-from "$keys"
-  install -m 0600 -o root -g root "$keys" "$accepted.new"
+  cmp -s "$keys" "$accepted.new" ||
+    die "your keys file changed while labgate was starting, so not all of it was checked: start it again"
   mv -f "$accepted.new" "$accepted"
   rm -f "$unfinished"
 fi

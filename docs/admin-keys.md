@@ -8,19 +8,14 @@ The admin role can set and remove the gateway's credentials. Its key is the most
   already opens your servers and Git hosting, so one leak would open the gateway's admin role too, and a key shared
   across gateways opens all of them at once.
 - **Never give the agent the admin key**, and never put it on the agent's host.
-- **Keep it where it can't easily be copied.** Each of these is a good choice:
-
-| Where the key is | Good | Not so good |
-|---|---|---|
-| In a file, with a passphrase | P-384, which NIST, the US standards body, allows for longer than Ed25519 ([why](post-quantum.md)) | Someone who copies the file and learns the passphrase has the key |
-| On a security key (FIDO2, such as a YubiKey) | It can't be copied, and you touch the key each time you use it. That can matter more than the kind of key | Most make only Ed25519 or P-256 keys, which NIST stops allowing after 2027 |
-| [In a password manager](#keep-it-in-a-password-manager) | No key file on your disk, and it can ask you before the key is used | Whoever can open the vault can copy it |
+- Prefer a **hardware-backed key** (FIDO2: `ed25519-sk` on a security key, or a platform key store) so it can't be
+  copied off the machine. A touch per use is fine: admin calls are rare.
 
 ```sh
-# in a file: give it a passphrase when it asks
-ssh-keygen -t ecdsa -b 384 -C "admin@laptop for gw.home.arpa" -f ~/.ssh/labgate_gw_admin
-# or on a security key (your computer and the gateway both need OpenSSH 8.2 or later)
+# a FIDO2 key (needs OpenSSH 8.2+ and a security key)
 ssh-keygen -t ed25519-sk -C "admin@laptop for gw.home.arpa" -f ~/.ssh/labgate_gw_admin
+# or a plain one, with a passphrase
+ssh-keygen -t ed25519 -C "admin@laptop for gw.home.arpa" -f ~/.ssh/labgate_gw_admin
 ```
 
 On the client, give it a host alias so it's never offered elsewhere (`HostName` is the gateway's DNS name; an IP address
@@ -42,69 +37,10 @@ also takes a name no device uses, and then nothing reads it. [Each device's guid
 The agent gets its own key and alias the same way, with role `agent` and no `pty`. Set `IdentitiesOnly yes` on both
 aliases so the SSH agent never offers the wrong key.
 
-## Keep it in a password manager
-
-Some password managers can hold SSH keys and use them for you: they sign when `ssh` asks, and never hand the key over.
-These steps use 1Password as the example (its pages as of 31 December 2026). Others work in a similar way.
-
-**What you gain:** there's no private key file on your disk to steal, and the password manager can ask you before a key
-is used.
-
-**What you don't:**
-
-- **One approval can cover many uses.** In 1Password it normally lasts 8 hours, for the app that asked (your terminal, say)
-  and everything run from it. To be asked each time, choose **Every time** in its settings, and don't tick **Approve for
-  all applications** ([the choices](https://developer.1password.com/docs/ssh/agent/security)).
-- **The key can be copied out.** Whoever can open the vault [can export it](https://developer.1password.com/docs/ssh/manage-keys). A
-  key made on a security key can't be.
-
-**Set it up:**
-
-1. **Make a new key in it for each gateway,** and name each one after its gateway ([one key per
-   gateway](#one-dedicated-key-per-gateway)). Then a key that leaks, or that you take out, affects that gateway only.
-   Choose P-384 if it's offered. 1Password makes [only Ed25519 and RSA
-   keys](https://developer.1password.com/docs/ssh/manage-keys): choose **RSA, 4096 bits**, which NIST allows for longer than
-   Ed25519 ([why](post-quantum.md)).
-2. **Keep the keys in a vault that only you can open.** No service account, script or other automation should be able to
-   read it, and above all not your AI agent: whoever can read the vault has the admin keys.
-3. **Turn on its SSH agent,** the part that signs for `ssh` ([1Password's steps](https://developer.1password.com/docs/ssh/agent)).
-   1Password's uses only the keys in your built-in vault (Personal, Private or Employee) unless you name others in
-   `~/.config/1Password/ssh/agent.toml`. That file replaces the default, so list every vault you want it to use
-   ([its format](https://developer.1password.com/docs/ssh/agent/config)):
-
-   ```toml
-   [[ssh-keys]]
-   vault = "Private"
-
-   [[ssh-keys]]
-   vault = "Gateways"
-   ```
-
-   Also turn on **Display key names when authorizing connections** in its Developer settings. Each request then names the
-   key, so you can see which gateway it's for, even while 1Password is locked.
-4. **Add the public key to the gateway:** paste it when the guided installer asks for your admin key, or add
-   [its line](#the-key-line) yourself. Moving from an everyday key such as `id_rsa`? Follow [Rotation](#rotation).
-5. **Download the public key** from the password manager to `~/.ssh/labgate_gw_admin.pub`, and put this in
-   `~/.ssh/config`, with your gateway's DNS name or IP address after `HostName`. On Linux, the `IdentityAgent` line is
-   `IdentityAgent ~/.1password/agent.sock`. On Windows, leave that line out.
-
-   For each further gateway, add another block with its own name, `HostName` and `.pub` file. `IdentityFile` is the
-   **public** key here: with `IdentitiesOnly yes`, `ssh` offers that one key, not every key in the vault.
-
-```
-Host labgate-admin
-  HostName gw.home.arpa
-  User labgate
-  IdentityAgent "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
-  IdentityFile ~/.ssh/labgate_gw_admin.pub
-  IdentitiesOnly yes
-  RequestTTY yes
-```
-
 ## The key line
 
 ```
-restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ecdsa-sha2-nistp384 AAAA… admin@laptop
+restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 AAAA… admin@laptop
 ```
 
 - `restrict` turns off forwarding, X11, agent forwarding, `~/.ssh/rc` and the terminal; `pty` adds back the one

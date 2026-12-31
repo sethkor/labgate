@@ -33,9 +33,9 @@ Pin the image by that digest, as `compose.yaml` does: a tag can be moved to anot
 
 The release's tag is signed with the maintainer's SSH key. Check it against a copy of the key you got earlier and keep
 yourself, never one read from the clone you're checking: a compromised repository would carry a matching key. It's an
-Ed25519 key, which is fine for now ([post-quantum status](post-quantum.md)). Compare its fingerprint with one you
-recorded before (`ssh-keygen -lf <key file>`). Put it in an allowed-signers file (`ssh-keygen`'s format:
-`<name> namespaces="git" <public key>`), then in the clone:
+Ed25519 key, a kind that's now deprecated: replacing it is planned ([post-quantum status](post-quantum.md)). Compare its
+fingerprint with one you recorded before (`ssh-keygen -lf <key file>`). Put it in an allowed-signers file
+(`ssh-keygen`'s format: `<name> namespaces="git" <public key>`), then in the clone:
 
 ```sh
 git -c gpg.ssh.allowedSignersFile=<your copy> verify-tag vX.Y.Z

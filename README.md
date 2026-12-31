@@ -503,8 +503,8 @@ installer numbers them:
 
      An IP address or a DNS name (like `agent.example.com`) both work. A name is looked up once, now, so if that
      machine's address changes later, update the key.
-   - **its SSH public key**: make it on the agent machine (`ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw`) and paste
-     the `.pub` line, or type `make` to have one made for you: its private key is shown once, for you to copy, and
+   - **its SSH public key**: make it on the agent machine (`ssh-keygen -t ecdsa -b 384 -f ~/.ssh/labgate_gw`) and
+     paste the `.pub` line, or type `make` to have one made for you: its private key is shown once, for you to copy, and
      never kept.
 2. **An admin key** (optional, recommended): lets you change device keys later. Make it on the computer you work
    from, never on the agent machine, and give the address the gateway sees that computer connect from, as above

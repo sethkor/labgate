@@ -28,7 +28,7 @@ This page says what the API gateway defends against, what it doesn't, and what i
 | The Slack webhook URLs (if used: the alerts one, and the routine one if set) | A file each, outside the secrets file, owned by root and readable by the gateway's group | Whoever holds it can post as the gateway, so they could forge or drown out alerts. It can't read the channel |
 | The site configuration (`labgate.yaml`) | Root-owned and not writable by group or other (the gateway refuses it otherwise) | Says which devices are enabled, what may be written and whether anyone is told |
 | The audit journal | The gateway's systemd journal. In [Docker](docker.md), the container's log on the Docker host | The record of every call and refusal |
-| The admin key | The administrator's machine, security key or password manager | Sets and removes device credentials, and makes calls that no `writes:` rule limits |
+| The admin key | The administrator's machine | Sets and removes device credentials, and makes calls that no `writes:` rule limits |
 | The agent key | The agent's machine | Makes calls as the agent's role |
 | The devices themselves | Your network | The point of all this |
 
@@ -54,7 +54,7 @@ flowchart LR
     AG --- AK
   end
   subgraph ADM["Trusted: administrator"]
-    ADK[("admin SSH key<br/>(one per gateway, from= limited)")]
+    ADK[("admin SSH key<br/>(dedicated, from= limited)")]
   end
   subgraph HV["Trusted: the gateway's host (hypervisor)"]
     subgraph GW["API gateway (its own container or VM)"]
@@ -159,7 +159,7 @@ entity or area name, a camera title, a VM's notes, a log line. See [Prompt injec
 |---|---|---|
 | Root on the gateway's hypervisor or host | It can read the guest's disk and memory, and so every credential, and it can rewrite the gateway's code. No guest can defend against its host, and an unprivileged container is no exception | Run the gateway on a host you trust at least as much as the devices, and never run the agent there. In [Docker](docker.md) that's everyone who can run `docker` on the host, or has its socket. Slack posts already sent stay sent |
 | Root inside the gateway, or the gateway user outside the forced command | Either can read every credential and skip every check | Posts already in Slack stay there. Sequence numbers show deleted journal lines if the journal is read from outside. labgate doesn't check the gateway's files from outside; do that with your own tooling if you need it |
-| A stolen admin key | The admin role sets and removes credentials, and `writes:` doesn't limit its calls. It can't change a device's URL (those are `labgate.yaml`'s only), but setting a device's TLS override stops verifying its certificate, so with a man in the middle the next call's credential can be taken: treat a stolen admin key as stolen credentials | With Slack, every `setkey`/`delkey` posts first and is refused if that post fails, and admin calls post like writes (the first of each 5-minute window, then a summary listing the rest), so a stolen admin key is noisy. Use a key of its own for each gateway, with `from=`, so that one stolen key opens one gateway ([admin-keys.md](admin-keys.md)) |
+| A stolen admin key | The admin role sets and removes credentials, and `writes:` doesn't limit its calls. It can't change a device's URL (those are `labgate.yaml`'s only), but setting a device's TLS override stops verifying its certificate, so with a man in the middle the next call's credential can be taken: treat a stolen admin key as stolen credentials | With Slack, every `setkey`/`delkey` posts first and is refused if that post fails, and admin calls post like writes (the first of each 5-minute window, then a summary listing the rest), so a stolen admin key is noisy. Use a dedicated key with `from=` ([admin-keys.md](admin-keys.md)) |
 | A compromised device | The gateway trusts nothing a device says, but it can't protect the device | — |
 | A device credential with more power than the task needs | Whatever `writes:` lets through, the device decides | Scope each credential down at the device |
 | A compromised Slack workspace or a leaked webhook | Someone could forge posts or flood the channel | Rotate the webhook ([slack.md](slack.md#rotating-the-webhook)). The journal is the record |
@@ -234,14 +234,6 @@ credentials. The second is up to the agent platform, not the gateway.
 
 ## Residual risks
 
-- **An admin key in a password manager is only as safe as the vault.** Whoever can open the vault, a service account
-  included, can copy the key out. While the password manager is unlocked, one approval can cover more than one use, so
-  malware running as you in an app you approved can use the key without asking again. `from=` still limits where it
-  can be used from, but not on your own computer. Keep it in a vault only you can open and ask for approval every time,
-  or use a security key ([admin-keys.md](admin-keys.md#keep-it-in-a-password-manager)).
-- **Only part of labgate is post-quantum so far.** SSH connections between current versions are protected against being
-  recorded now and read later by a quantum computer. The usual SSH keys, the connections to many devices, the devices'
-  certificates, the AWS plugin's certificates and the release signatures aren't ([what is and isn't](post-quantum.md)).
 - **`writes: open` means announced, not refused.** On such a target any write goes through, and someone has to read the
   channel. Prefer rules.
 - **Writes in a burst are named late, not refused.** After the first write of a 5-minute window, the next writes
@@ -283,6 +275,9 @@ credentials. The second is up to the agent platform, not the gateway.
 - **In Docker, the container's log takes the journal's place, and an update loses it.** It's the newest 100 MB, on the
   Docker host, and replacing the container, as every update does, deletes it unless you save it first
   ([docker.md](docker.md#day-to-day)). Anyone who can run `docker` there can read it or remove it.
+- **Only part of labgate is post-quantum so far.** SSH connections between current versions are protected against being
+  recorded now and read later by a quantum computer. The usual SSH keys, the connections to many devices, the devices'
+  certificates, the AWS plugin's certificates and the release signatures aren't ([what is and isn't](post-quantum.md)).
 - **The checks bind the SSH path only.** A shell inside the gateway (from its host's console) can run the CLI without
   them. Only the administrator should have one.
 - **A per-device TLS override exists** (`<NAME>_TLS_INSECURE=1`, set by the admin with `setkey`; Home Assistant has

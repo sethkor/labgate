@@ -48,11 +48,10 @@ ssh -v labgate help 2>&1 | grep 'kex: algorithm'
 
 ## SSH keys
 
-[NIST's page](https://csrc.nist.gov/projects/crypto-transitions), read on 31 December 2026, says that "elliptic-curve
-cryptography on curves smaller than 384 bits, including P-256 and Ed25519, is deprecated" now, and that after 31 December
-2027 "those elliptic curves are disallowed". These dates are newer, and sooner, than the ones in its 2024 draft (IR 8547),
-which many pages still quote. They're made for US government systems, not your home, but they're a good guide to how long
-to rely on each kind:
+How long you can rely on each kind, from
+[NIST's page](https://csrc.nist.gov/projects/crypto-transitions), read on 31 December 2026
+([its words](admin-keys.md#nists-dates), and why older papers say otherwise). The dates are made for US government
+systems, not your home, but they're a good guide:
 
 | Kind of key | Now | Later |
 |---|---|---|
@@ -64,7 +63,10 @@ So, for a new key:
 - **P-384 (`ssh-keygen -t ecdsa -b 384`) is what these pages recommend.** It works with every OpenSSH that labgate runs
   on.
 - **RSA with 4096 bits (`ssh-keygen -t rsa -b 4096`),** if the program that holds the key can't do P-384. Some
-  password managers hold only Ed25519 and RSA keys.
+  [password managers](admin-keys.md#keep-it-in-a-password-manager) hold only Ed25519 and RSA keys.
+- **A security key (such as a YubiKey) is still a good place for your admin key,** though most make only Ed25519 or P-256
+  keys: nobody can copy a key off it. [Where to keep the admin key](admin-keys.md#one-dedicated-key-per-gateway) compares
+  the choices.
 - **OpenSSH's post-quantum hybrids** join a post-quantum key to an ordinary one. They're the strongest choice, but
   **both** ends need a new enough OpenSSH (`ssh -V` says which you have). Debian 13 came with 10.0, so most gateways
   can't use one yet:

@@ -318,8 +318,10 @@ journal with `notify: none`), and `check` says so too.
 
 ### Replace an older CA
 
-A CA made by labgate 0.15.2 or older uses P-256 keys, which the US government's standards body
-[plans to stop accepting after 2027](https://csrc.nist.gov/projects/crypto-transitions). There's no rush, and the
+A CA made by labgate 0.15.2 or older uses P-256 keys. The US standards body, NIST, says on
+[its page](https://csrc.nist.gov/projects/crypto-transitions) (read on 31 December 2026) that curves smaller than 384
+bits, "including P-256 and Ed25519", are deprecated now, and disallowed after 31 December 2027. That's newer, and sooner,
+than its 2024 draft (IR 8547), which many pages still quote. P-384 is deprecated a year later. So there's no rush, and the
 gateway keeps its AWS access throughout if you go in this order:
 
 1. Upgrade labgate on the gateway, and run its `install-aws.sh` again. On the CA's machine, install the new release's

@@ -42,6 +42,9 @@ key under 1024 bits. If a script reads `check`'s output, expect new lines starti
 warn you about a changed key. **Going back** to 0.15.2 or older with a gateway you first started on this version makes a
 second, Ed25519 host key, so `ssh` warns that the key has changed: compare it with the one in `docker logs labgate`.
 
+**A new Proxmox container offers only a P-384 SSH host key too,** whether the guided installer or `create-lxc.sh` made it.
+Containers you already have keep theirs, and so does any Debian or Ubuntu machine you install labgate onto directly.
+
 **The guided installer** takes OpenSSH's post-quantum keys, and makes a P-384 key when you ask it to make one.
 
 **The AWS gateway: a new CA has P-384 keys.** The CA you have keeps working and nothing about it changes. `labgate-aws-ca.sh

@@ -93,7 +93,7 @@ cat > "$B/pct" <<'EOF'
 #!/usr/bin/env bash
 # pct, faked: the container is $STUB_ROOT
 R=$STUB_ROOT
-echo "pct $*" >> "$STUB_LOG"   # plain words (the checks grep them), one call a line but the helper's code
+echo "pct $*" >> "$STUB_LOG"   # plain words (the checks grep them), one call a line but the helper's code and the host key's
 rw() {  # the container's paths the installer uses, in the fake root
   case $1 in
     /etc/labgate/lib|/etc/labgate/labgate-api|/root/*) echo "$R$1" ;;
@@ -112,7 +112,17 @@ case $1 in
   getent) exit 0 ;;
   hostname) [[ ${STUB_FAIL:-} != hostname ]] || exit 1; echo "192.0.2.50 "; exit 0 ;;
   rm) exit 0 ;;   # kept, to be checked
-  sh) # the host keys' fingerprints, the last file unreadable
+  sh) # create-lxc.sh's host key, really made, and other keys removed: each time, one of another type is there first
+    if [[ $3 == *'cd /etc/ssh'* ]]; then
+      [[ ${STUB_FAIL:-} != hostkey ]] || { echo "ssh-keygen failed (stub)" >&2; exit 1; }
+      mkdir -p "$R/etc/ssh"; touch "$R/etc/ssh/ssh_host_ed25519_key" "$R/etc/ssh/ssh_host_ed25519_key.pub"
+      # the first boot makes it again as P-256, after install.sh
+      [[ ${STUB_FAIL:-} != p256 || $3 == *ssh-keygen* ]] || echo "ecdsa-sha2-nistp256 AAAA" > "$R/etc/ssh/ssh_host_ecdsa_key.pub"
+      cmd=${3//cd \/etc\/ssh/cd $R/etc/ssh}
+      [[ $cmd != "$3" ]] || { echo "stub: no cd /etc/ssh to move, and it would remove this machine's own keys" >&2; exit 1; }
+      exec sh -c "${cmd//timeout 60 systemctl is-system-running --wait/true}"   # not this machine's boot
+    fi
+    # the host keys' fingerprints, the last file unreadable
     [[ $3 != *ssh_host_* ]] || { echo "384 SHA256:stubhostkey root@labgate (ECDSA)"; echo "${STUB_HOSTKEY2:-}"; exit 1; }
     exec sh -c "${3//\/root\//$R/root/}" ;;
   */install.sh)   # install.sh, faked: the code, the config and the webhook into place
@@ -193,6 +203,11 @@ expect "authorized_keys pushed as written: restrict, forced command, from=, pty 
 expect "create-lxc.sh made container 123 on the default storage, DHCP on vmbr0, 1 core, 256 MB" \
   "grep -q '^pct create 123 .*--cores 1 --memory 256 .*--rootfs local-zfs:2 --net0 name=eth0,bridge=vmbr0,ip=dhcp,firewall=1' '$STUB_LOG'" "$STUB_LOG"
 y=$STUB_ROOT/etc/labgate/labgate.yaml
+h=$STUB_ROOT/etc/ssh
+expect "its only host key is a P-384 one, and sshd is told to offer it" \
+  "[[ \$(cd '$h' && echo ssh_host_*) == 'ssh_host_ecdsa_key ssh_host_ecdsa_key.pub' ]] && grep -q '^ecdsa-sha2-nistp384 ' '$h/ssh_host_ecdsa_key.pub' && [[ \$(cat '$h/sshd_config.d/10-labgate-host-key.conf') == 'HostKey /etc/ssh/ssh_host_ecdsa_key' ]]" "$STUB_LOG"
+expect "the host key is made before install.sh restarts sshd" \
+  "awk '/HostKey/ {k=NR} /install.sh --keys/ {i=NR} END {exit !(k && i && k < i)}' '$STUB_LOG'" "$STUB_LOG"
 expect "labgate.yaml from init's render: the target, its URL and site, read-only, no notifier" \
   "grep -q '^  unifi-network:' '$y' && grep -q 'type: \"unifi-network\"' '$y' && grep -q 'url: \"https://127.0.0.1:1\"' '$y' && grep -q 'site: \"default\"' '$y' && grep -q '^notify: none' '$y' && grep -q 'name: \"labgate\"' '$y' && ! grep -q '^ *writes:' '$y'" "$y"
 expect "labgate.yaml loads as the gateway's" \
@@ -413,6 +428,12 @@ expect "pct create fails: maybe part-made, how to tell and to remove it, not rem
 lxc start
 expect "pct start fails: a container with no labgate in it, how to remove it, not removed" \
   "[[ $rc != 0 ]] && grep -qF 'container 123 is made but not finished, with no labgate in it yet' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"
+lxc hostkey
+expect "its host key can't be made: stopped before the keys go in, how to remove it" \
+  "[[ $rc != 0 ]] && grep -qF 'container 123 is made but not finished, with no labgate in it yet' '$T/out' && grep -qF '$left' '$T/out' && ! grep -q '^pct push' '$STUB_LOG'" "$T/out"
+lxc p256
+expect "its host key isn't the P-384 one at the end: said, and how to remove it" \
+  "[[ $rc != 0 ]] && grep -qF 'is not the P-384 one that was made' '$T/out' && grep -qF '$left' '$T/out'" "$T/out"
 lxc install
 expect "install.sh fails: the keys may already work, how to remove it, not removed" \
   "[[ $rc != 0 ]] && grep -qF 'may already let in the keys you gave' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"

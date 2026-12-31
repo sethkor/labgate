@@ -12,7 +12,8 @@ with `Host key verification failed` until you fix that computer's `known_hosts`.
 together for a while, and drop the old one last.
 
 An upgrade never changes your host key. These steps move a gateway from Debian's or Ubuntu's usual Ed25519 key to a
-P-384 one. On Docker, use [the Docker steps](#in-docker) in place of 1 and 3.
+P-384 one. (A Proxmox container made by 0.16.0 or later has a P-384 key already.) On Docker, use [the
+Docker steps](#in-docker) in place of 1 and 3.
 
 **1. Make the new key, and offer both.** On the gateway, as root:
 
@@ -31,8 +32,8 @@ ssh-keygen -lf /etc/ssh/ssh_host_p384_key.pub
 **If `sshd -t` complains, delete the file you just made:** with a mistake in it, sshd won't start again. Until you've
 logged in once more, keep the machine's own console open, or a root shell on it (`pct enter` on Proxmox).
 
-Once a `HostKey` line exists, sshd offers only the keys that are listed, so list every one you had.
-(`ssh_host_ecdsa_key` is the system's P-256 key, which is why the new one has a name of its own.) If you have `HostKey`
+Once a `HostKey` line exists, sshd offers only the keys that are listed, so list every one you had. (Debian's and
+Ubuntu's own `ssh_host_ecdsa_key` is a P-256 key, which is why the new one has a name of its own.) If you have `HostKey`
 lines somewhere else already, change those instead. Note the fingerprint the last command prints.
 
 **2. Let each computer learn the new key.** OpenSSH does it by itself: when it connects and knows the old key, it saves

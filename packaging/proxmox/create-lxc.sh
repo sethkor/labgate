@@ -167,6 +167,15 @@ if (( ! DRY_RUN )); then
   done
   (( i < START_TIMEOUT )) || die "CT $VMID has no network after ${START_TIMEOUT}s: check --bridge/--vlan/--ip"
 fi
+# Its SSH host key: one P-384 key, as the Docker image makes, in place of the ones Proxmox made (NIST disallows Ed25519
+# and P-256 after 2027: docs/post-quantum.md). Only here, where nobody has connected yet: never on a machine or gateway
+# that's in use, whose clients know its key. install.sh restarts sshd, which then offers this one only. It waits for the
+# first boot to end, as Debian 13 makes missing host keys during it. An update of Debian 12's openssh-server can put the
+# RSA and Ed25519 files back, but sshd still offers only the key that's named here
+run pct exec "$VMID" -- sh -c 'set -e; timeout 60 systemctl is-system-running --wait >/dev/null 2>&1 || true
+cd /etc/ssh; rm -f ssh_host_*_key ssh_host_*_key.pub
+ssh-keygen -q -t ecdsa -b 384 -N "" -C labgate -f ssh_host_ecdsa_key
+mkdir -p sshd_config.d; echo "HostKey /etc/ssh/ssh_host_ecdsa_key" > sshd_config.d/10-labgate-host-key.conf'
 run pct push "$VMID" "$TARBALL" /root/labgate.tar.gz --perms 0600
 run pct push "$VMID" "$KEYS" /root/labgate-keys --perms 0600
 args=(--keys /root/labgate-keys ${ANY_SOURCE:+--allow-any-source} ${OLD_KEYS:+--allow-old-keys})
@@ -177,6 +186,12 @@ fi
 run pct exec "$VMID" -- sh -c 'rm -rf /root/labgate-src && mkdir /root/labgate-src && tar -xzf /root/labgate.tar.gz -C /root/labgate-src --strip-components=1'
 (( DRY_RUN )) || STATE="is made but not finished: it may already let in the keys you gave, and the files copied into its /root may still be there"
 run pct exec "$VMID" -- /root/labgate-src/install.sh "${args[@]}"
+# A first boot slower than the wait above may have made other host keys since. sshd doesn't offer them, but the guided
+# installer would list their fingerprints. If it made the P-384 one again as another type, this stops
+# shellcheck disable=SC2016   # $f is for the shell in the container
+run pct exec "$VMID" -- sh -c 'cd /etc/ssh && for f in ssh_host_*; do case $f in ssh_host_ecdsa_key*) ;; *) rm -f "$f" ;; esac; done
+grep -q "^ecdsa-sha2-nistp384 " ssh_host_ecdsa_key.pub ||
+  { echo "the SSH host key in the container is not the P-384 one that was made: its first boot replaced it" >&2; exit 1; }'
 run pct exec "$VMID" -- rm -rf /root/labgate.tar.gz /root/labgate-keys /root/labgate-labgate.yaml /root/labgate-src
 STATE=""
 

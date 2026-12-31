@@ -29,6 +29,8 @@ suits you ([which kinds of key work](admin-keys.md#which-kinds-of-key-work), [ho
   `install.sh` or `create-lxc.sh`, or replace the key first.
 - **In Docker,** nothing to do for a key you already use: the first start after the upgrade takes the keys in your keys file, and
   only warns about a weak one. A new gateway, or a key you add later, needs a stronger one.
+  "Later" includes going back to 0.15.2 for a while: a DSA or short RSA key you add there is refused when you upgrade
+  again, and the gateway doesn't start until you take it out of the keys file or replace it.
 - **The guided installer** only makes new gateways, so it needs a new key too.
 
 **A new gateway in Docker makes a P-384 SSH host key,** not an Ed25519 one. Yours keeps the key it has, so `ssh` doesn't

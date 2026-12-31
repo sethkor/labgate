@@ -625,6 +625,64 @@ class AwsPlugin(unittest.TestCase):
         rc, _, err, _ = gw.run("aws", "whoami")
         self.assertEqual(rc, 0, err)
         self.assertIn(f"--certificate {os.path.join(pki, pairs[-1])}/cert.pem", self.runs()[0]["config"])
+        for path in (os.path.join(ca, "ca.crt"), cert):
+            self.assertEqual(self.kind(path), ("secp384r1", "ecdsa-with-SHA384"), path)
+
+    def kind(self, cert):
+        """(the curve of the certificate's key, the algorithm it's signed with)."""
+        out = subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-text"], capture_output=True, text=True,
+                             check=True).stdout
+        return (re.search(r"ASN1 OID: (\S+)", out).group(1), re.search(r"Signature Algorithm: (\S+)", out).group(1))
+
+    def old_ca(self):
+        """A CA as labgate 0.15.2 and older made it: P-256, SHA-256."""
+        ca = os.path.join(self.tmp, "old-ca")
+        os.mkdir(ca)
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                        "-keyout", os.path.join(ca, "ca.key"), "-sha256", "-days", "30", "-subj", "/CN=labgate-aws-ca",
+                        "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", os.path.join(ca, "ca.crt")],
+                       capture_output=True, check=True)
+        return ca
+
+    def fixed_ssh(self, ssh, name, script):
+        """A stand-in ssh running the shell script instead of, or in front of, ssh ($ssh)."""
+        path = os.path.join(self.bin, name)
+        with open(path, "w") as f:
+            f.write(f"#!/bin/sh\nssh={ssh}\n{script}\n")
+        os.chmod(path, 0o755)
+        return path
+
+    @unittest.skipUnless(have_openssl3(), "needs OpenSSL 3")
+    def test_an_older_ca_renews_as_before_then_a_new_one_takes_over(self):
+        gw = self.gateway()
+        ssh, old = self.ssh_stub(gw), self.old_ca()
+        log = os.path.join(self.tmp, "asked")
+        logged = self.fixed_ssh(ssh, "ssh-logged", f'echo "$*" >> {log}; exec "$ssh" "$@"')
+        current = os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki", "current", "cert.pem")
+        p = self.ca(logged, "renew", old, "gw")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.kind(current), ("prime256v1", "ecdsa-with-SHA256"))
+        # The words an older gateway knows, and no others
+        self.assertEqual(read(log).splitlines(), ["-o BatchMode=yes gw csr", "-o BatchMode=yes gw install"])
+        new = os.path.join(self.tmp, "ca")
+        self.assertEqual(self.ca(ssh, "init", new).returncode, 0)
+        for ca, want in ((new, ("secp384r1", "ecdsa-with-SHA384")), (old, ("prime256v1", "ecdsa-with-SHA256"))):
+            p = self.ca(ssh, "renew", ca, "gw")   # and back again, if AWS refuses the new one
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(self.kind(current), want)
+
+    @unittest.skipUnless(have_openssl3(), "needs OpenSSL 3")
+    def test_a_new_ca_with_a_gateway_that_makes_no_p384_key(self):
+        gw = self.gateway()
+        ssh, new = self.ssh_stub(gw), os.path.join(self.tmp, "ca")
+        self.assertEqual(self.ca(ssh, "init", new).returncode, 0)
+        for name, script, why in (("ssh-old", "exit 3", "upgrade the gateway"),
+                                  ("ssh-other-key", 'exec "$ssh" -o BatchMode=yes gw csr', "isn't ECDSA on secp384r1")):
+            with self.subTest(name=name):
+                p = self.ca(self.fixed_ssh(ssh, name, script), "renew", new, "gw")
+                self.assertEqual(p.returncode, 1, p.stderr)
+                self.assertIn(why, p.stderr)
+        self.assertFalse(os.path.lexists(os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki", "current")))
 
     @unittest.skipUnless(have_openssl3(), "needs OpenSSL 3")
     def test_install_refuses_another_keys_certificate(self):
@@ -674,7 +732,7 @@ class AwsPlugin(unittest.TestCase):
         gw = self.gateway()
         self.pair(gw)
         ssh = self.ssh_stub(gw)
-        for words in (["aws", "accounts"], ["check"], ["help"], ["csr", "x"]):
+        for words in (["aws", "accounts"], ["check"], ["help"], ["csr", "x"], ["csr", "p384", "x"]):
             p = subprocess.run([ssh, "gw", *words], capture_output=True, text=True, check=False)
             self.assertEqual(p.returncode, 3, (words, p.stderr))
             self.assertIn("aws-renew key may only run", p.stderr)

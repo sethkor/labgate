@@ -7,8 +7,9 @@ A plugin shipped with labgate: packaging/aws/install-aws.sh installs it at /etc/
   `aws <account> <service> <operation> [--option value]…`, one AWS CLI read in one account. The caller role only;
   admin may run check and help.
 - role aws-renew (prefix aws-cert): `csr` makes a new private key on the gateway and prints its certificate signing
-  request; `install` takes the signed certificate on stdin and switches to the new pair. The key never leaves the
-  gateway. packaging/aws/labgate-aws-ca.sh runs both from wherever the CA's key is.
+  request (P-256, for a CA from 0.15.2 or older; `csr p384`: P-384, for a newer one); `install` takes the signed
+  certificate on stdin and switches to the new pair. The key never leaves the gateway.
+  packaging/aws/labgate-aws-ca.sh runs both from wherever the CA's key is.
 - an action for the actions timer (labgate-actions.timer, which install-aws.sh installs): `aws cert-check` posts a
   warning while the certificate has less than WARN_HOURS left, so a renewal that keeps failing is noticed.
 
@@ -206,6 +207,9 @@ WARN_HOURS = 6                 # check warns, and the actions timer posts, when 
 CERT_CHECK_EVERY = 3 * 3600    # s between the actions timer's certificate checks (a post each time it's short)
 NOT_BEFORE_SKEW = 300          # s a new certificate's notBefore may be ahead of the gateway's clock
 OPENSSL = "/usr/bin/openssl"
+# What csr makes: the words after it, the key's curve and the CSR's hash. A bare csr stays P-256: a CA script from
+# 0.15.2 or earlier sends that and signs nothing else. A newer one asks for its own CA's kind (labgate-aws-ca.sh)
+CSR_KINDS = {(): ("P-256", "sha256"), ("p384",): ("P-384", "sha384")}
 
 
 # --- labgate.yaml's plugins.aws: identifiers only ------------------------------------------------------------------
@@ -833,9 +837,9 @@ def cert_refused(what):
     policy.refuse("aws-cert", f"{gateway.PROG}: aws-cert: {what} (refused, nothing changed)", "aws-cert")
 
 
-def cert_csr():
-    """A new P-256 key in pki/pending (any earlier pending key replaced), and its CSR printed. The key never leaves
-    the gateway; the signer takes only its public key (labgate-aws-ca.sh)."""
+def cert_csr(curve, digest):
+    """A new key on that curve in pki/pending (any earlier pending key replaced), and its CSR printed. The key never
+    leaves the gateway; the signer takes only its public key (labgate-aws-ca.sh)."""
     pki = _own_dir(aws_dir("pki")) if _own_dir(aws_dir()) else None
     if pki is None:
         cert_refused(f"{aws_dir('pki')} can't be made, or isn't the gateway user's own and 0700")
@@ -845,10 +849,10 @@ def cert_csr():
     key = os.path.join(pending, "key.pem")
     old = os.umask(0o077)
     try:
-        rc, _ = openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-pkeyopt",
+        rc, _ = openssl("genpkey", "-algorithm", "EC", "-pkeyopt", f"ec_paramgen_curve:{curve}", "-pkeyopt",
                         "ec_param_enc:named_curve", "-out", key)
         if rc == 0:
-            rc, csr = openssl("req", "-new", "-key", key, "-subj", f"/CN={SUBJECT}", "-sha256")
+            rc, csr = openssl("req", "-new", "-key", key, "-subj", f"/CN={SUBJECT}", f"-{digest}")
     finally:
         os.umask(old)
     if rc != 0:
@@ -915,10 +919,10 @@ def cert_install():
 
 
 def cert_words(args, argv):
-    """role aws-renew's one command: aws-cert csr | aws-cert install (the certificate on stdin)."""
+    """role aws-renew's one command: aws-cert csr [p384] | aws-cert install (the certificate on stdin)."""
     words = list(args[1:])
-    if words == ["csr"]:
-        return cert_csr()
+    if words[:1] == ["csr"] and tuple(words[1:]) in CSR_KINDS:
+        return cert_csr(*CSR_KINDS[tuple(words[1:])])
     if words == ["install"]:
         return cert_install()
     policy.refuse(*RENEW_ONLY)
@@ -1041,7 +1045,8 @@ AWS_HELP = {
     "hidden": {CERT_CHECK: "the actions timer's: it refuses a client"}}
 
 RENEW_ROLE = "aws-renew"
-RENEW_ONLY = ("aws-renew-only", "the aws-renew key may only run: csr, or install with the certificate on stdin")
+RENEW_ONLY = ("aws-renew-only",
+              "the aws-renew key may only run: csr, csr p384, or install with the certificate on stdin")
 
 
 def register(api):

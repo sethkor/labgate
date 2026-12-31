@@ -68,7 +68,8 @@ letters: check that `ssh` shows the same one the first time it connects. If some
 log names the line, and Docker keeps starting labgate again until you put it right.
 
 A gateway you first started with 0.15.2 or earlier keeps its Ed25519 host key; a new one has a P-384 key. If you have put
-several host keys on the volume, the log has a line for each.
+several host keys on the volume, the log has a line for each. To change the key, [offer both for a
+while](host-keys.md#in-docker).
 
 It refuses a DSA key, and an RSA key under 3072 bits ([which kinds work](admin-keys.md#which-kinds-of-key-work)). When you
 upgrade a gateway from 0.15.2 or earlier, the first start that works takes every key that's in your keys file then, with a

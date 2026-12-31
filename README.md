@@ -838,6 +838,8 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
   certificates from a registered domain without publishing addresses or making devices reachable
 - [Post-quantum status](docs/post-quantum.md): which of labgate's connections and keys a future quantum computer
   could break, and what to do now
+- [The gateway's own SSH keys](docs/host-keys.md): changing its host key with no warnings, and allowing only
+  post-quantum connections
 - [Verifying a release](docs/verify-release.md): the tarball's provenance and the signed tag
 - [Extending labgate](docs/extending.md): more devices of a known type, plugins for new ones, and getting one built in
 - [Admin keys](docs/admin-keys.md): a dedicated admin key per gateway, kept away from the agent

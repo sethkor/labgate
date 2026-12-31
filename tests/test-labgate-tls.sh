@@ -195,7 +195,7 @@ for m in ("1.3", None):
     try:
         http.rest(f"https://127.0.0.1:{s.getsockname()[1]}", {}, False, http.tls({}, "X", m), "GET", "/", None)
     except Exception as e:
-        print("alert", m, type(e).__name__)
+        print("alert", m, type(e).__name__, "probably" in str(e) and "HANDSHAKE_FAILURE" in str(e))
 class Sock:
     def version(self): return "TLSv1.3"
 class Group(Sock):
@@ -208,9 +208,9 @@ print("said", [certs.negotiated(c()) for c in (Sock, Group, NoGroup, OldOpenSSL)
 EOF
 }
 out=$(inproc 2>&1)
-[[ $(grep -c '^type .* True$' <<<"$out") == 9 && $out != *False* ]] && pass "min_tls: every type's context, pinned or not" \
+[[ $(grep -c '^type .* True$' <<<"$out") == 9 ]] && pass "min_tls: every type's context, pinned or not" \
   || fail "min_tls: a type without it" "$out"
-has   "min_tls: a device from before TLS 1.3 gets the same words" "$out" "alert 1.3 TlsTooOld"
+has   "min_tls: a device from before TLS 1.3: 'probably', and OpenSSL's reason" "$out" "alert 1.3 TlsTooOld True"
 has   "min_tls: ... only where it's set" "$out" "alert None URLError"
 has   "check: the key exchange, where Python can tell" "$out" \
   "said ['TLS 1.3', 'TLS 1.3, key exchange X25519MLKEM768', 'TLS 1.3', 'TLS 1.3']"

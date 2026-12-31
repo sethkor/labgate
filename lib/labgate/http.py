@@ -206,12 +206,16 @@ def not_verified(url, ctx, e):
     u = urlparse(url)
     where = f"{u.hostname}:{u.port or 443}"
     least = getattr(ctx, "hl_min_tls", None)
-    # the device's alert (a TLS stack from before 1.3 says handshake_failure: it knows none of the ciphers offered), or
-    # OpenSSL's own words for an answer in an older version
-    if (least == "1.3" and isinstance(r, ssl.SSLError)
-            and re.search("PROTOCOL_VERSION|UNSUPPORTED_PROTOCOL|HANDSHAKE_FAILURE", r.reason or "")):
-        return TlsTooOld(f"{where}: the device didn't agree to TLS {least}, which its min_tls: in labgate.yaml asks for. "
-                         "The call wasn't sent. If it only has TLS 1.2, update it, or take that line out")
+    if least == "1.3" and isinstance(r, ssl.SSLError):
+        asks = f"TLS {least}, which its min_tls: in labgate.yaml asks for"
+        # the device's alert, or OpenSSL's own words for an answer in an older version
+        if re.search("PROTOCOL_VERSION|UNSUPPORTED_PROTOCOL", r.reason or ""):
+            return TlsTooOld(f"{where}: the device didn't agree to {asks}. The call wasn't sent. If it only has "
+                             "TLS 1.2, update it, or take that line out")
+        # what a TLS stack from before 1.3 answers (it knows none of the ciphers offered), but other causes give it too
+        if "HANDSHAKE_FAILURE" in (r.reason or ""):
+            return TlsTooOld(f"{where}: the TLS handshake failed ({r.reason}). The device probably doesn't have "
+                             f"{asks}. The call wasn't sent. If it only has TLS 1.2, update it, or take that line out")
     if not isinstance(r, ssl.SSLCertVerificationError):
         return None
     text = f"{where}: certificate doesn't verify ({r.verify_message or r.reason})"

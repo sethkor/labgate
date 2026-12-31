@@ -98,6 +98,20 @@ grep -q 'labgate-container: ready' "$t/out" || fail "a new gateway doesn't start
 grep -q "^labgate: this gateway's SSH host key is 384 SHA256:.*(ECDSA)" "$t/out" ||
   fail "not a P-384 host key: $(cat "$t/out")"
 ok "a new gateway refuses an RSA key that's too short, and makes a P-384 host key"
+# Its first start gets as far as the host key, then fails (labgate.yaml is a folder): it's still a new gateway
+mkdir -p "$t/first/labgate.yaml"
+cp "$t/labgate/authorized_keys" "$t/first/authorized_keys"
+new=$(docker create -v "$t/first:/files:ro" -v /etc/labgate -v /var/lib/labgate "$image")
+rc=0; timeout 120 docker start -a "$new" > "$t/out" 2>&1 || rc=$?
+[[ $rc != 0 && $rc != 124 ]] || fail "started with a folder as labgate.yaml (exit $rc): $(cat "$t/out")"
+if grep -q 'your keys file was refused' "$t/out"; then fail "refused good keys: $(cat "$t/out")"; fi
+short > "$t/first/authorized_keys"
+rc=0; timeout 120 docker start -a "$new" > "$t/out" 2>&1 || rc=$?
+if [[ $rc == 0 || $rc == 124 ]] || ! grep -q 'your keys file was refused' "$t/out"; then
+  fail "took an RSA key of 2048 bits before its first start had worked (exit $rc): $(cat "$t/out")"
+fi
+docker rm -f -v "$new" >/dev/null
+ok "a first start that failed doesn't let a short RSA key in at the next"
 
 # --- An older version first -----------------------------------------------------------------------------------------
 # The same image, calling itself 0.6.0: the upgrade below then takes each version's step. Its host key is Ed25519, as

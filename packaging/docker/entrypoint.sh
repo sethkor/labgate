@@ -47,12 +47,17 @@ install -d -m 0755 -o root -g root /etc/labgate
 install -d -m 0700 -o root -g root "$ssh_dir"
 host_keys=()
 for f in "$ssh_dir"/ssh_host_*_key; do [[ ! -s $f ]] || host_keys+=("$f"); done
-if (( ! ${#host_keys[@]} )); then
-  # A new gateway: DSA and short RSA keys are refused, before there's a host key. Later starts only warn about one, so
-  # a new image never shuts out a key that worked with the last. Trying it out (LABGATE_TRY=1) only warns, too
+# A new gateway: DSA and short RSA keys are refused until its first start has worked (the mark says it hasn't yet). Later
+# starts only warn about one, so a new image never shuts out a key that worked with the last. Trying it out
+# (LABGATE_TRY=1) only warns, too
+unfinished=$ssh_dir/first-start-unfinished
+if (( ! ${#host_keys[@]} )) || [[ -e $unfinished ]]; then
   [[ ${LABGATE_TRY:-0} == 1 ]] || /usr/src/labgate/install.sh --check-keys --keys "$keys" >&2 ||
     die "your keys file was refused: the reason is above. If it's a DSA or short RSA key, make a new key:" \
       "--allow-old-keys isn't an option in Docker (docs/docker.md)"
+  : > "$unfinished"
+fi
+if (( ! ${#host_keys[@]} )); then
   host_keys=("$ssh_dir/ssh_host_ecdsa_key")
   rm -f "${host_keys[0]}" "${host_keys[0]}.pub"
   ssh-keygen -q -t ecdsa -b 384 -N '' -C labgate -f "${host_keys[0]}"
@@ -61,5 +66,6 @@ printf 'HostKey %s\n' "${host_keys[@]}" > /etc/ssh/sshd_config.d/10-labgate-host
 
 /usr/src/labgate/install.sh "${args[@]}" ${any[@]+"${any[@]}"} --allow-old-keys
 [[ ${LABGATE_TRY:-0} == 1 ]] || /usr/local/sbin/labgate-container --check-from "$keys"
+rm -f "$unfinished"
 for f in "${host_keys[@]}"; do echo "labgate: this gateway's SSH host key is $(ssh-keygen -lf "$f")"; done
 exec /usr/local/sbin/labgate-container

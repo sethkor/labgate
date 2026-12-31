@@ -90,7 +90,8 @@ flowchart LR
   wider than a /8 or /16: a check for mistakes, not a guarantee of a narrow source) and a forced command that
   names the key's role, and
   no option outside a short allowlist. A new key that's too weak is refused: DSA, or RSA under 3072 bits
-  ([which kinds work](admin-keys.md#which-kinds-of-key-work); in Docker, only until the gateway has first started). The client's command line is data, split by the
+  ([which kinds work](admin-keys.md#which-kinds-of-key-work); in Docker, only until the gateway has
+  first started). The client's command line is data, split by the
   gateway's parser, and no shell ever runs.
 - **B2, gateway to devices:** HTTPS: `labgate.yaml` refuses any other scheme. The chain and name are checked on every
   call, except for UniFi Access, whose console serves a certificate no CA signs, so the gateway pins it instead: its

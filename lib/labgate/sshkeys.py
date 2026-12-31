@@ -14,7 +14,7 @@ MIN_RSA_BITS = 3072   # install.sh's
 LINE_RE = re.compile(r'\s*(?P<opts>(?:[^\s"]|"(?:\\"|[^"\\]|\\(?!"))*")+\s+)??'
                      r'(?P<type>(?:ssh|ecdsa|sk)-[^\s",=]+)\s+(?P<key>\S+)')
 # Only labgate-ssh's own role: the last word of another command, in a file edited by hand, could be a secret
-ROLE_RE = re.compile(r'(?:^|,)command="(?:[^"\s]*/)?labgate-ssh\s+([a-z][a-z0-9-]{0,31})"', re.I)
+ROLE_RE = re.compile(r'(?:^|,)command="(?:[^"\s]*/)?labgate-ssh\s+([a-z][a-z0-9-]{0,31})"', re.IGNORECASE)
 # NIST disallows these after 2027 (docs/post-quantum.md). Security keys (sk-…) aren't here: most can't make another
 # kind, and docs/admin-keys.md still recommends them.
 OLD_CURVES = {"ssh-ed25519": "Ed25519", "ecdsa-sha2-nistp256": "P-256"}

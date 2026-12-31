@@ -49,12 +49,13 @@ ssh -v labgate help 2>&1 | grep 'kex: algorithm'
 ## SSH keys
 
 NIST's dates, from [its page](https://csrc.nist.gov/projects/crypto-transitions). They're made for US government systems,
-not your home, but they're a good guide to how long to rely on each kind:
+not your home, but they're a good guide to how long to rely on each kind. They're
+sooner than the ones in NIST's 2024 draft (IR 8547), which you may still see quoted:
 
 | Kind of key | Now | Later |
 |---|---|---|
 | Ed25519, P-256 | Deprecated: move off them | Not allowed after 2027 |
-| P-384, RSA | Fine | Deprecated after 2028. NIST plans to stop allowing them after 2032 |
+| P-384, and RSA with 3072 bits or more | Fine | Deprecated after 2028. NIST plans to stop allowing them after 2032 |
 
 So, for a new key:
 

@@ -30,7 +30,6 @@ RUN apt-get update -q \
  && /usr/src/labgate/install.sh --no-auto-updates \
  && rm -f /etc/ssh/ssh_host_* \
  && touch /etc/default/locale \
- && echo "HostKey /etc/labgate/ssh/ssh_host_ed25519_key" > /etc/ssh/sshd_config.d/10-labgate-host-key.conf \
  && install -m 0755 /usr/src/labgate/packaging/docker/entrypoint.sh /usr/local/sbin/labgate-entrypoint \
  && install -m 0755 /usr/src/labgate/packaging/docker/labgate-container.py /usr/local/sbin/labgate-container \
  && apt-get clean && rm -rf /var/lib/apt/lists/*

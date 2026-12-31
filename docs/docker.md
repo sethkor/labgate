@@ -67,6 +67,18 @@ Look for the line `labgate-container: ready`. The one before it gives the gatewa
 letters: check that `ssh` shows the same one the first time it connects. If something's wrong with your keys file, the
 log names the line, and Docker keeps starting labgate again until you put it right.
 
+A gateway you first started with 0.15.2 or earlier keeps its Ed25519 host key; a new one has a P-384 key. If you have put
+several host keys on the volume, the log has a line for each.
+
+It refuses a DSA key, and an RSA key under 3072 bits ([which kinds work](admin-keys.md#which-kinds-of-key-work)). When you
+upgrade a gateway from 0.15.2 or earlier, the first start that works takes every key that's in your keys file then, with a
+warning in the log for a weak one, so that nobody is locked out. The gateway can't tell a key you used before from one you
+added for that start. After that it refuses any new weak key. A new gateway that you gave your own SSH host keys before
+its first start is treated the same way, because it looks like an older one.
+
+`LABGATE_TRY=1`, which is only for trying labgate out, only warns too; a new gateway then started for real on the same
+volumes still refuses the key.
+
 **5. Say which devices you have.** It asks a few questions, then writes the settings:
 
 ```sh
@@ -99,7 +111,7 @@ agent](../README.md#use-it-from-claude-desktop-claude-code-or-another-mcp-client
 | Where | What | If you lose it |
 |---|---|---|
 | `labgate/` beside `compose.yaml` | Your `authorized_keys` | Make the file again |
-| The `config` volume (`/etc/labgate`) | Settings, plugins, Slack webhooks, the SSH host key | Set it up again. Each computer has to accept the new host key |
+| The `config` volume (`/etc/labgate`) | Settings, plugins, Slack webhooks, the SSH host key, a copy of your keys file as last accepted | Set it up again. Each computer has to accept the new host key |
 | The `data` volume (`/var/lib/labgate`) | **The devices' keys,** in plain text, and labgate's own notes | Make new keys on the devices |
 
 Replacing the container keeps all three. **`docker compose down -v` deletes both volumes, and your devices' keys with

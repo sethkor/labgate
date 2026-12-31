@@ -192,6 +192,81 @@ else
   echo "ok: fed on stdin, --check-keys refuses from=\"*\""
 fi
 
+# Kinds of key. A DSA key and the post-quantum hybrids are made up here (zeros in the shape of one), since not every
+# OpenSSH these tests run on can make them; a real mldsa44-ed25519 key is tried too where ssh-keygen can.
+line() { printf 'restrict,from="192.0.2.10",command="%s agent" %s x' "$w" "$1"; }   # line "<type> <base64>"
+made_up() {  # made_up <type> <bytes>...: a public key of that type, with fields of that many zero bytes
+  python3 -I -c 'import base64, struct, sys
+t = sys.argv[1].encode()
+fields = [t] + [bytes(int(n)) for n in sys.argv[2:]]
+print(sys.argv[1], base64.b64encode(b"".join(struct.pack(">I", len(f)) + f for f in fields)).decode())' "$@"
+}
+new() {  # new <name> <ssh-keygen args>: a real key's "<type> <base64>"
+  ssh-keygen -q -N "" -C test -f "$t/$1" "${@:2}" </dev/null || return
+  cut -d' ' -f1,2 "$t/$1.pub"
+}
+said() {  # said <name> <text>: the last run's output has it
+  if grep -qF -- "$2" "$t/out"; then echo "ok: $1"; else echo "FAIL: $1"; cat "$t/out"; fails=$((fails + 1)); fi
+}
+rsa1=$(new rsa1 -t rsa -b 1024)
+rsa2=$(new rsa2 -t rsa -b 2048)
+rsa3=$(new rsa3 -t rsa -b 3072)
+ok "RSA, 3072 bits" "$(line "$rsa3")"
+for bits in 256 384 521; do ok "ECDSA P-$bits" "$(line "$(new "ec$bits" -t ecdsa -b "$bits")")"; done
+ok "ssh-mldsa44-ed25519 (made up)" "$(line "$(made_up ssh-mldsa44-ed25519 1344)")"
+ok "ssh-mldsa87-p384 (made up)" "$(line "$(made_up ssh-mldsa87-p384 2693)")"
+ok "a P-384 security key (made up)" "$(line "$(made_up sk-ecdsa-sha2-nistp384@openssh.com 8 97 4)")"
+if real=$(new mldsa -t mldsa44-ed25519 2>/dev/null) && [[ $real == "ssh-mldsa44-ed25519 "* ]]; then
+  ok "ssh-mldsa44-ed25519 (a real one)" "$(line "$real")"
+else
+  echo "skip: a real ssh-mldsa44-ed25519 key: this ssh-keygen can't make one"
+fi
+dsa=$(made_up ssh-dss 129 21 129 128)
+refused "a DSA key .*ssh-keygen -t ecdsa -b 384" "ssh-dss" "$(line "$dsa")"
+refused "an RSA key of 1024 bits, which is too short: RSA keys need at least 3072" "RSA, 1024 bits" "$(line "$rsa1")"
+refused "an RSA key of 2048 bits" "RSA, 2048 bits" "$(line "$rsa2")"
+refused "an RSA key that can't be read" "an RSA key copied in part" "$(line "${rsa3%????????}")"
+refused "an RSA key that can't be read" "another key's base64 after ssh-rsa" "$(line "ssh-rsa ${pub#* }")"
+for key in "$rsa1" "$rsa2" "$dsa"; do
+  ok "--allow-old-keys takes a ${key%% *} key" "$(line "$key")" --allow-old-keys
+  said "... with a warning" "warning: $t/keys:3: a"
+done
+# One that's installed already is only warned about, so giving the same file again at an upgrade locks nobody out
+installed() {  # installed <the installed file's line> <key>: --keys-only with that file installed (KEYS_DEST faked)
+  printf '%s\n' "$1" > "$t/installed"; line "$2" > "$t/keys"
+  # shellcheck disable=SC2016   # for the inner shell
+  LABGATE_OS_RELEASE=$t/os-release bash -c 'source "$1"; KEYS_DEST=$2; parse_args --dry-run --keys-only --keys "$3"; main' \
+    x "$here/../install.sh" "$t/installed" "$t/keys" > "$t/out" 2>&1
+}
+if installed "$(line "$rsa2")" "$rsa2"; then
+  echo "ok: an installed RSA key of 2048 bits stays"
+else
+  echo "FAIL: an installed RSA key of 2048 bits: refused"; cat "$t/out"; fails=$((fails + 1))
+fi
+said "... with a warning" "an RSA key of 2048 bits, which is too short"
+for now in "$(line "$rsa1")" "#$(line "$rsa2")" ""; do
+  if installed "$now" "$rsa2"; then
+    echo "FAIL: accepted an RSA key of 2048 bits that isn't installed (installed: '${now:0:9}')"; fails=$((fails + 1))
+  fi
+  said "refused when it isn't in use there (installed: '${now:0:9}')" "labgate-install: $t/keys:1: an RSA key of 2048 bits"
+done
+if installed "restrict,from=\"192.0.2.10\",command=\"$w admin\" $rsa2 x" "$rsa2"; then
+  echo "FAIL: an RSA key of 2048 bits installed for the admin role was accepted for the agent's"; fails=$((fails + 1))
+fi
+said "refused when it's installed for another role" "labgate-install: $t/keys:1: an RSA key of 2048 bits"
+# A type this machine's OpenSSH doesn't know (a stand-in ssh here): a warning, once
+mkdir "$t/bin"
+printf '#!/bin/sh\necho ssh-ed25519; echo ssh-rsa\n' > "$t/bin/ssh"; chmod +x "$t/bin/ssh"
+real_path=$PATH
+PATH=$t/bin:$PATH
+pq=$(line "$(made_up ssh-mldsa44-ed25519 1344)")
+ok "a type this OpenSSH doesn't know" "$pq"$'\n'"$pq"
+said "... with a warning" "this machine's OpenSSH doesn't know ssh-mldsa44-ed25519 keys"
+if [[ $(grep -c "OpenSSH doesn't know" "$t/out") != 1 ]]; then echo "FAIL: said more than once"; fails=$((fails + 1)); fi
+ok "a type it knows" "$(line "$pub")"
+if grep -q "OpenSSH doesn't know" "$t/out"; then echo "FAIL: warned about a type it knows"; fails=$((fails + 1)); fi
+PATH=$real_path
+
 good="restrict,from=\"192.0.2.10\",command=\"$w agent\" $pub agent"
 for os in 'debian 12' 'debian 13' 'ubuntu 24.04' 'ubuntu 26.04'; do
   printf 'ID=%s\nVERSION_ID="%s"\n' "${os% *}" "${os#* }" > "$t/os-release"

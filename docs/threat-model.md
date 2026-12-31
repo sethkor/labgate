@@ -28,7 +28,7 @@ This page says what the API gateway defends against, what it doesn't, and what i
 | The Slack webhook URLs (if used: the alerts one, and the routine one if set) | A file each, outside the secrets file, owned by root and readable by the gateway's group | Whoever holds it can post as the gateway, so they could forge or drown out alerts. It can't read the channel |
 | The site configuration (`labgate.yaml`) | Root-owned and not writable by group or other (the gateway refuses it otherwise) | Says which devices are enabled, what may be written and whether anyone is told |
 | The audit journal | The gateway's systemd journal. In [Docker](docker.md), the container's log on the Docker host | The record of every call and refusal |
-| The admin key | The administrator's machine | Sets and removes device credentials, and makes calls that no `writes:` rule limits |
+| The admin key | The administrator's machine, security key or password manager | Sets and removes device credentials, and makes calls that no `writes:` rule limits |
 | The agent key | The agent's machine | Makes calls as the agent's role |
 | The devices themselves | Your network | The point of all this |
 
@@ -54,7 +54,7 @@ flowchart LR
     AG --- AK
   end
   subgraph ADM["Trusted: administrator"]
-    ADK[("admin SSH key<br/>(dedicated, from= limited)")]
+    ADK[("admin SSH key<br/>(one per gateway, from= limited)")]
   end
   subgraph HV["Trusted: the gateway's host (hypervisor)"]
     subgraph GW["API gateway (its own container or VM)"]
@@ -89,8 +89,8 @@ flowchart LR
   source list of addresses and networks only (`install.sh` refuses none, a host name or pattern, or a network
   wider than a /8 or /16: a check for mistakes, not a guarantee of a narrow source) and a forced command that
   names the key's role, and
-  no option outside a short allowlist. The client's command line is data, split by the
-  gateway's parser, and no shell ever runs.
+  no option outside a short allowlist. A new key that's too weak is refused: DSA, or RSA under 3072 bits
+  ([which kinds work](admin-keys.md#which-kinds-of-key-work)). The client's command line is data, split by the gateway's parser, and no shell ever runs.
 - **B2, gateway to devices:** HTTPS: `labgate.yaml` refuses any other scheme. The chain and name are checked on every
   call, except for UniFi Access, whose console serves a certificate no CA signs, so the gateway pins it instead: its
   SHA-256, set per site in `labgate.yaml` (`cert_sha256`, no default). With no pin set, every Access connection is
@@ -159,7 +159,7 @@ entity or area name, a camera title, a VM's notes, a log line. See [Prompt injec
 |---|---|---|
 | Root on the gateway's hypervisor or host | It can read the guest's disk and memory, and so every credential, and it can rewrite the gateway's code. No guest can defend against its host, and an unprivileged container is no exception | Run the gateway on a host you trust at least as much as the devices, and never run the agent there. In [Docker](docker.md) that's everyone who can run `docker` on the host, or has its socket. Slack posts already sent stay sent |
 | Root inside the gateway, or the gateway user outside the forced command | Either can read every credential and skip every check | Posts already in Slack stay there. Sequence numbers show deleted journal lines if the journal is read from outside. labgate doesn't check the gateway's files from outside; do that with your own tooling if you need it |
-| A stolen admin key | The admin role sets and removes credentials, and `writes:` doesn't limit its calls. It can't change a device's URL (those are `labgate.yaml`'s only), but setting a device's TLS override stops verifying its certificate, so with a man in the middle the next call's credential can be taken: treat a stolen admin key as stolen credentials | With Slack, every `setkey`/`delkey` posts first and is refused if that post fails, and admin calls post like writes (the first of each 5-minute window, then a summary listing the rest), so a stolen admin key is noisy. Use a dedicated key with `from=` ([admin-keys.md](admin-keys.md)) |
+| A stolen admin key | The admin role sets and removes credentials, and `writes:` doesn't limit its calls. It can't change a device's URL (those are `labgate.yaml`'s only), but setting a device's TLS override stops verifying its certificate, so with a man in the middle the next call's credential can be taken: treat a stolen admin key as stolen credentials | With Slack, every `setkey`/`delkey` posts first and is refused if that post fails, and admin calls post like writes (the first of each 5-minute window, then a summary listing the rest), so a stolen admin key is noisy. Use a key of its own for each gateway, with `from=`, so that one stolen key opens one gateway ([admin-keys.md](admin-keys.md)) |
 | A compromised device | The gateway trusts nothing a device says, but it can't protect the device | — |
 | A device credential with more power than the task needs | Whatever `writes:` lets through, the device decides | Scope each credential down at the device |
 | A compromised Slack workspace or a leaked webhook | Someone could forge posts or flood the channel | Rotate the webhook ([slack.md](slack.md#rotating-the-webhook)). The journal is the record |
@@ -230,10 +230,16 @@ credentials. The second is up to the agent platform, not the gateway.
 | A revoked token keeps working through the boot fetch's copy | No fetched value is served or kept 48 hours or more after it was fetched, fixed in code |
 | A broken configuration | An unknown setting or a bad value in `labgate.yaml` refuses every call, naming the file and line |
 | Stolen agent or admin key | `from=` on every key, of addresses and networks only: `install.sh` always refuses a host name or a pattern (`*`, `?`), negated or not, since sshd can match those against the client's reverse DNS name, chosen by whoever runs that DNS, when the site has `UseDNS` on (labgate leaves that setting alone). Without `--allow-any-source` it also refuses a key with no `from=`, or with a network wider than a /8 (IPv4) or /16 (IPv6) (`0.0.0.0/0`). IPv6 prefixes that hold IPv4 addresses (6to4, Teredo, NAT64's, IPv4-mapped) keep the IPv4 rule for the address inside, so a network over all of one is refused. A `from=` must have an entry that isn't negated, and no dotted octet with a leading zero (sshd reads `010` in a network as octal). That catches mistakes; it doesn't make `from=` narrow (any /8 passes, and so do many entries that together cover a lot), so read each key's `from=` yourself. A key line may carry only `restrict` (first: sshd applies options in order, and `restrict` undoes any before it), `command=`, `from=`, `pty` (admin only), `expiry-time=` and `verify-required`, each once, and no backslash in a value (sshd reads `\"` there as a quote, so the value it uses wouldn't be the one checked). Revoke a key by removing its line ([admin-keys.md](admin-keys.md)) |
+| A key weak enough to be worked out from its public half | `install.sh` and the guided installer refuse DSA keys and RSA keys under 3072 bits. A short RSA key that's already installed for the same role keeps working, with a warning at each `install.sh` run given a keys file, so that an upgrade never locks anyone out: replace it ([Rotation](admin-keys.md#rotation)). `--allow-old-keys` lets a new gateway take one. **In Docker** it's the same, with no such option: after an upgrade from 0.15.2 or earlier, the first start that works takes the weak keys that are in the keys file then, with a warning, because it can't tell which were used before. They stay for as long as they're in the file, and any added later is refused. A new gateway whose volume was given host keys before its first start looks like an older one, so its first start does the same. A gateway started with `LABGATE_TRY=1`, only for trying labgate out, takes any |
 | The gateway user turns the installer's root against the system | `install.sh` runs as root, but root makes only the gateway user's home (`/var/lib/labgate`, whose parent is root's). Everything below it (`~/.config`, `~/.local/state`, the secrets file's directory, the state dir and the secrets file itself) is made by the gateway user, with `runuser`, so a link it planted can only lead where it could write anyway, and the kernel refuses the rest. Those commands run in a session of their own (`setsid`), with no terminal on any descriptor, an environment of `PATH` alone, and of their output only printable ASCII, tab and newline kept (every other byte is dropped: 7-bit controls, DEL, and every byte from 128 up, so no C1 control such as UTF-8's `C2 9B` either), so it can't drive the admin's terminal: a gateway-user process that ptraces them finds no admin terminal to type into or read, and none of root's environment. The owner or mode of what's already there is fixed through descriptors opened from the home down without following links (`O_NOFOLLOW`, each checked to be a directory, or a plain file with one link), never by a path. Root's own files are written only in directories only root can write, so a `.labgate-new` already there can only be an interrupted run's: it's removed (unlinked, never followed), never written through. Before any of that, a dry run included, it refuses, readably, a `gateway.secrets_file` or `gateway.state_dir` that isn't strictly below the home, has a `.` or `..` component or a symlink from the home down, puts the secrets file in the state dir, or names one of the directories it makes as the secrets file. The gateway refuses a path outside its home at every call too |
 
 ## Residual risks
 
+- **An admin key in a password manager is only as safe as the vault.** Whoever can open the vault, a service account
+  included, can copy the key out. While the password manager is unlocked, one approval can cover more than one use, so
+  malware running as you in an app you approved can use the key without asking again. `from=` still limits where it
+  can be used from, but not on your own computer. Keep it in a vault only you can open and ask for approval every time,
+  or use a security key ([admin-keys.md](admin-keys.md#keep-it-in-a-password-manager)).
 - **`writes: open` means announced, not refused.** On such a target any write goes through, and someone has to read the
   channel. Prefer rules.
 - **Writes in a burst are named late, not refused.** After the first write of a 5-minute window, the next writes

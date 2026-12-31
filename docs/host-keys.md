@@ -33,7 +33,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_p384_key.pub
 logged in once more, keep the machine's own console open, or a root shell on it (`pct enter` on Proxmox).
 
 Once a `HostKey` line exists, sshd offers only the keys that are listed, so list every one you had.
-(`ssh_host_ecdsa_key` is the system's P-256 key, which is why the new one has a name of its own.) If you have `HostKey`
+(Debian's and Ubuntu's own `ssh_host_ecdsa_key` is a P-256 key, which is why the new one has a name of its own.) If you have `HostKey`
 lines somewhere else already, change those instead. Note the fingerprint the last command prints.
 
 **2. Let each computer learn the new key.** OpenSSH does it by itself: when it connects and knows the old key, it saves

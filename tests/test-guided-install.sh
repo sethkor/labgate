@@ -118,7 +118,7 @@ case $1 in
       mkdir -p "$R/etc/ssh"; touch "$R/etc/ssh/ssh_host_ed25519_key" "$R/etc/ssh/ssh_host_ed25519_key.pub"
       cmd=${3//cd \/etc\/ssh/cd $R/etc/ssh}
       [[ $cmd != "$3" ]] || { echo "stub: no cd /etc/ssh to move, and it would remove this machine's own keys" >&2; exit 1; }
-      exec sh -c "$cmd"
+      exec sh -c "${cmd//timeout 60 systemctl is-system-running --wait/true}"   # not this machine's boot
     fi
     # the host keys' fingerprints, the last file unreadable
     [[ $3 != *ssh_host_* ]] || { echo "384 SHA256:stubhostkey root@labgate (ECDSA)"; echo "${STUB_HOSTKEY2:-}"; exit 1; }

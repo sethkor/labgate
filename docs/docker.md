@@ -73,7 +73,8 @@ several host keys on the volume, the log has a line for each.
 It refuses a DSA key, and an RSA key under 3072 bits ([which kinds work](admin-keys.md#which-kinds-of-key-work)). When you
 upgrade a gateway from 0.15.2 or earlier, the first start that works takes every key that's in your keys file then, with a
 warning in the log for a weak one, so that nobody is locked out. The gateway can't tell a key you used before from one you
-added for that start. After that it refuses any new weak key.
+added for that start. After that it refuses any new weak key. A new gateway that you gave your own SSH host keys before
+its first start is treated the same way, because it looks like an older one.
 
 `LABGATE_TRY=1`, which is only for trying labgate out, only warns too; a new gateway then started for real on the same
 volumes still refuses the key.

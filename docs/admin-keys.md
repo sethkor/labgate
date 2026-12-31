@@ -8,14 +8,19 @@ The admin role can set and remove the gateway's credentials. Its key is the most
   already opens your servers and Git hosting, so one leak would open the gateway's admin role too, and a key shared
   across gateways opens all of them at once.
 - **Never give the agent the admin key**, and never put it on the agent's host.
-- Prefer a **hardware-backed key** (FIDO2: `ed25519-sk` on a security key, or a platform key store) so it can't be
-  copied off the machine. A touch per use is fine: admin calls are rare.
+- **Keep it where it can't easily be copied.** Each of these is a good choice:
+
+| Where the key is | Good | Not so good |
+|---|---|---|
+| In a file, with a passphrase | P-384, which NIST, the US standards body, [allows for longer than Ed25519](#nists-dates) | Someone who copies the file and learns the passphrase has the key |
+| On a security key (FIDO2, such as a YubiKey) | It can't be copied, and you touch the key each time you use it. That can matter more than the kind of key | Most make only Ed25519 or P-256 keys, which NIST [disallows after 2027](#nists-dates) |
+| [In a password manager](#keep-it-in-a-password-manager) | No key file on your disk, and it can ask you before the key is used | Whoever can open the vault can copy it |
 
 ```sh
-# a FIDO2 key (needs OpenSSH 8.2+ and a security key)
+# in a file: give it a passphrase when it asks
+ssh-keygen -t ecdsa -b 384 -C "admin@laptop for gw.home.arpa" -f ~/.ssh/labgate_gw_admin
+# or on a security key (your computer and the gateway both need OpenSSH 8.2 or later)
 ssh-keygen -t ed25519-sk -C "admin@laptop for gw.home.arpa" -f ~/.ssh/labgate_gw_admin
-# or a plain one, with a passphrase
-ssh-keygen -t ed25519 -C "admin@laptop for gw.home.arpa" -f ~/.ssh/labgate_gw_admin
 ```
 
 On the client, give it a host alias so it's never offered elsewhere (`HostName` is the gateway's DNS name; an IP address
@@ -37,10 +42,82 @@ also takes a name no device uses, and then nothing reads it. [Each device's guid
 The agent gets its own key and alias the same way, with role `agent` and no `pty`. Set `IdentitiesOnly yes` on both
 aliases so the SSH agent never offers the wrong key.
 
+### NIST's dates
+
+[NIST's page on moving to post-quantum cryptography](https://csrc.nist.gov/projects/crypto-transitions), read on 31 December
+2026, gives these dates:
+
+- **Ed25519 and P-256:** "elliptic-curve cryptography on curves smaller than 384 bits, including P-256 and Ed25519, is
+  deprecated" now, and after 31 December 2027 "those elliptic curves are disallowed".
+- **RSA and P-384:** after 31 December 2028, "other quantum-vulnerable public-key algorithms, such as RSA and
+  elliptic-curve cryptography on P-384 and larger curves, are deprecated". NIST plans to disallow them after 2032.
+
+So the dates go by the kind of key, not by its strength in bits. Older NIST papers (SP 800-57 and the 2024 draft of IR
+8547) went by strength, with RSA of 3072 bits and Ed25519 alike and later dates for both; this page is newer.
+
+## Keep it in a password manager
+
+Some password managers can hold SSH keys and use them for you: they sign when `ssh` asks, and never hand the key over.
+These steps use 1Password as the example (its pages as of 31 December 2026). Others work in a similar way.
+
+**What you gain:** there's no private key file on your disk to steal, and the password manager can ask you before a key
+is used.
+
+**What you don't:**
+
+- **One approval can cover many uses.** In 1Password it normally lasts 8 hours, for the app that asked (your terminal, say)
+  and everything run from it. To be asked each time, choose **Every time** in its settings, and don't tick **Approve for
+  all applications** ([the choices](https://developer.1password.com/docs/ssh/agent/security)).
+- **The key can be copied out.** Whoever can open the vault [can export it](https://developer.1password.com/docs/ssh/manage-keys). A
+  key made on a security key can't be.
+
+**Set it up:**
+
+1. **Make a new key in it for each gateway,** and name each one after its gateway ([one key per
+   gateway](#one-dedicated-key-per-gateway)). Then a key that leaks, or that you take out, affects that gateway only.
+   Choose P-384 if it's offered. 1Password makes [only Ed25519 and RSA
+   keys](https://developer.1password.com/docs/ssh/manage-keys): choose **RSA, 4096 bits**, which NIST [allows for longer
+   than Ed25519](#nists-dates).
+2. **Keep the keys in a vault that only you can open.** No service account, script or other automation should be able to
+   read it, and above all not your AI agent: whoever can read the vault has the admin keys.
+3. **Turn on its SSH agent,** the part that signs for `ssh` ([1Password's steps](https://developer.1password.com/docs/ssh/agent)).
+   1Password's uses only the keys in your built-in vault (Personal, Private or Employee) unless you name others in
+   `~/.config/1Password/ssh/agent.toml`. That file replaces the default, so list every vault you want it to use
+   ([its format](https://developer.1password.com/docs/ssh/agent/config)):
+
+   ```toml
+   [[ssh-keys]]
+   vault = "Private"
+
+   [[ssh-keys]]
+   vault = "Gateways"
+   ```
+
+   Also turn on **Display key names when authorizing connections** in its Developer settings. Each request then names the
+   key, so you can see which gateway it's for, even while 1Password is locked.
+4. **Add the public key to the gateway:** paste it when the guided installer asks for your admin key, or add
+   [its line](#the-key-line) yourself. Moving from an everyday key such as `id_rsa`? Follow [Rotation](#rotation).
+5. **Download the public key** from the password manager to `~/.ssh/labgate_gw_admin.pub`, and put this in
+   `~/.ssh/config`, with your gateway's DNS name or IP address after `HostName`. On Linux, the `IdentityAgent` line is
+   `IdentityAgent ~/.1password/agent.sock`. On Windows, leave that line out.
+
+   For each further gateway, add another block with its own name, `HostName` and `.pub` file. `IdentityFile` is the
+   **public** key here: with `IdentitiesOnly yes`, `ssh` offers that one key, not every key in the vault.
+
+```
+Host labgate-admin
+  HostName gw.home.arpa
+  User labgate
+  IdentityAgent "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+  IdentityFile ~/.ssh/labgate_gw_admin.pub
+  IdentitiesOnly yes
+  RequestTTY yes
+```
+
 ## The key line
 
 ```
-restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 AAAA… admin@laptop
+restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ecdsa-sha2-nistp384 AAAA… admin@laptop
 ```
 
 - `restrict` turns off forwarding, X11, agent forwarding, `~/.ssh/rc` and the terminal; `pty` adds back the one
@@ -53,6 +130,30 @@ restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ssh-ed
 
 `authorized_keys` is root-owned on the gateway. No role, admin included, can change it through the gateway: add,
 replace or remove a key from the gateway's host (or your configuration management), never over the gateway's SSH.
+
+## Which kinds of key work
+
+This goes for the agent's key and the admin key alike. The type is the first word in the `.pub` file.
+
+| Type | How to make it | Taken? |
+|---|---|---|
+| `ecdsa-sha2-nistp384` | `ssh-keygen -t ecdsa -b 384` | Yes, and it works with every OpenSSH labgate runs on |
+| `ssh-rsa` | `ssh-keygen -t rsa -b 4096` | Yes, from 3072 bits. For a program that can't use an ECDSA key |
+| `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ecdsa-sha2-nistp521` | | Yes |
+| `ssh-mldsa44-ed25519` | `ssh-keygen -t mldsa44-ed25519` | Yes, if **both** the gateway and the computer with the key have OpenSSH 10.6 or later |
+| `ssh-mldsa87-p384` | `ssh-keygen -t mldsa87-p384` | Yes, if both have OpenSSH 10.7 or later |
+| `sk-…`, on a security key | `ssh-keygen -t ed25519-sk` | Yes, but `sk-ecdsa-sha2-nistp384@openssh.com` only if both have OpenSSH 10.7 or later |
+| `ssh-rsa` under 3072 bits, `ssh-dss` (DSA) | | No, unless it's already in use |
+
+The two `mldsa` types are OpenSSH's post-quantum hybrids. To see whether a computer has them, run `ssh -Q key` there
+(`ssh -V` gives its version). Debian 13 came with OpenSSH 10.0, which doesn't. `install.sh` installs such a key anyway
+and warns you, but it can't log in until the gateway's OpenSSH knows it, so keep a key of another type beside it.
+
+**A short RSA key you already use keeps working after an upgrade.** `install.sh` warns about it when you give it your
+keys file, and doesn't remove it. To replace it, follow [Rotation](#rotation). When you build a new gateway with that
+key, `install.sh` and `create-lxc.sh` refuse it, unless you add `--allow-old-keys`. The guided installer, and a new
+gateway in Docker, always refuse it: make a new key for them. (Docker's `LABGATE_TRY=1`, only
+for trying labgate out, just warns.) A DSA key can't log in with OpenSSH's defaults anyway: take its line out.
 
 ## What a stolen admin key gives
 

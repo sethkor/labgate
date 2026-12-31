@@ -201,6 +201,12 @@ class ScanSiteData(unittest.TestCase):
     def test_key_material(self):
         self.assertHit("-----" + "BEGIN OPENSSH PRIVATE KEY" + "-----\n", "pem-block")
         self.assertHit("ssh-" + "ed25519 AAAA" + "C3NzaC1lZDI1NTE5AAAAIExample" + " me\n", "ssh-public-key")
+        for kind in ("ssh-rsa", "ssh-mldsa44-ed25519", "ssh-mldsa44-ed25519@openssh.com", "ssh-mldsa87-p384",
+                     "ssh-mldsa87-p384-cert", "ssh-rsa-cert-v01@openssh.com", "ecdsa-sha2-nistp384",
+                     "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp384@openssh.com",
+                     "sk-ssh-ed25519-cert-v01@openssh.com"):
+            with self.subTest(kind=kind):
+                self.assertHit(kind + " AAAA" + "B" * 40 + "\n", "ssh-public-key")
 
     def test_tokens_redacted(self):
         tok = "gh" + "p_" + "A" * 36

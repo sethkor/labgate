@@ -507,7 +507,8 @@ installer numbers them:
      paste the `.pub` line, or type `make` to have one made for you: its private key is shown once, for you to copy, and
      never kept.
 2. **An admin key** (optional, recommended): lets you change device keys later. Make it on the computer you work
-   from, never on the agent machine, and give the address the gateway sees that computer connect from, as above
+   from, never on the agent machine, and give the address the gateway sees that computer connect from, as above. A key
+   made in 1Password or another password manager works too, a separate one for each gateway
    ([docs/admin-keys.md](docs/admin-keys.md)).
 3. **On Proxmox VE, the container's settings**: it suggests an ID, the host name `labgate`, a disk, the bridge `vmbr0`
    and an address from DHCP; change any you like. A fixed address (or one reserved in your router) is best, since the agent
@@ -660,6 +661,10 @@ don't need to give `--shared-host` again: the new release's `install.sh` sees th
 you made it). It keeps your config, keys and secrets. If a version since yours changed what a line in your
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
+
+**From 0.15.2 to 0.16.0:** nothing to change. `install.sh` refuses new DSA keys and new RSA keys under 3072 bits. One you
+already use keeps working, with a warning, but give `--allow-old-keys` if you build a new gateway with it
+([details](docs/upgrading.md#from-0152-to-0160)).
 
 **From 0.15.1 to 0.15.2:** nothing to change, and no need to upgrade a gateway that works. The guided installer now also
 installs on a Debian machine without Proxmox VE, labgate installs on Ubuntu Server 24.04 and 26.04 LTS too, and you can

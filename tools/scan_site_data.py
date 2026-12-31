@@ -61,8 +61,9 @@ SIGNATURE = re.compile(
 PATTERNS = [
     ("pem-block", re.compile(r"-----BEGIN [A-Z0-9 ]+-----"), False),
     ("ssh-public-key", re.compile(
-        r"(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp\d+|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)"
-        r"(?:-cert-v01@openssh\.com)? AAAA[0-9A-Za-z+/]{16,}"), True),
+        r"(?:ssh-(?:ed25519|rsa|dss|mldsa\d+-[a-z0-9]+)|ecdsa-sha2-nistp\d+"
+        r"|sk-(?:ssh-ed25519|ecdsa-sha2-nistp\d+)@openssh\.com)"
+        r"(?:-cert(?:-v01)?)?(?:@openssh\.com)? AAAA[0-9A-Za-z+/]{16,}"), True),
     ("slack-token", re.compile(r"xox[abposr]-[0-9A-Za-z-]{10,}"), True),
     ("slack-app-token", re.compile(r"xapp-\d-[0-9A-Za-z-]{10,}"), True),
     ("slack-webhook", re.compile(r"hooks\.slack\.com/services/T[0-9A-Z]{6,}/B[0-9A-Z]{6,}/[0-9A-Za-z]{16,}"), True),

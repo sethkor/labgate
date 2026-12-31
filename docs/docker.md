@@ -67,6 +67,12 @@ Look for the line `labgate-container: ready`. The one before it gives the gatewa
 letters: check that `ssh` shows the same one the first time it connects. If something's wrong with your keys file, the
 log names the line, and Docker keeps starting labgate again until you put it right.
 
+A gateway you first started with 0.15.2 or earlier keeps its Ed25519 host key; a new one has a P-384 key. If you have put
+several host keys on the volume, the log has a line for each.
+
+A new gateway refuses a DSA key and an RSA key under 3072 bits ([which kinds work](admin-keys.md#which-kinds-of-key-work)). With
+`LABGATE_TRY=1`, which is only for trying labgate out, it warns instead.
+
 **5. Say which devices you have.** It asks a few questions, then writes the settings:
 
 ```sh

@@ -250,6 +250,10 @@ for now in "$(line "$rsa1")" "#$(line "$rsa2")" ""; do
   fi
   said "refused when it isn't in use there (installed: '${now:0:9}')" "labgate-install: $t/keys:1: an RSA key of 2048 bits"
 done
+if installed "restrict,from=\"192.0.2.10\",command=\"$w admin\" $rsa2 x" "$rsa2"; then
+  echo "FAIL: an RSA key of 2048 bits installed for the admin role was accepted for the agent's"; fails=$((fails + 1))
+fi
+said "refused when it's installed for another role" "labgate-install: $t/keys:1: an RSA key of 2048 bits"
 # A type this machine's OpenSSH doesn't know (a stand-in ssh here): a warning, once
 mkdir "$t/bin"
 printf '#!/bin/sh\necho ssh-ed25519; echo ssh-rsa\n' > "$t/bin/ssh"; chmod +x "$t/bin/ssh"

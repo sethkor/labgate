@@ -340,10 +340,11 @@ weak_key() {
   esac
 }
 
-# installed_key TYPE BASE64: true if a line in use in the installed keys file has that key already
+# installed_key TYPE BASE64 COMMAND: true if a line in use in the installed keys file has that key already, for the same
+# command= (so the same role)
 installed_key() {
   local now
-  now=$(grep -v '^[[:space:]]*#' "$KEYS_DEST" 2>/dev/null | tr -s '[:space:]' ' ') || return 1
+  now=$(grep -v '^[[:space:]]*#' "$KEYS_DEST" 2>/dev/null | grep -iF -- "command=\"$3\"" | tr -s '[:space:]' ' ') || return 1
   [[ "$now " == *" $1 $2 "* ]]
 }
 
@@ -388,8 +389,8 @@ check_keys() {
     [[ $rest =~ $KEY_TYPE_RE ]] || die "$file:$n: no public key (a type, then base64) after the options"
     read -r type b64 _ <<<"$rest"
     if weak_key "$type" "$b64"; then
-      # Never a lock-out: a key that's in use here stays, and so does the upgrade that brought this check
-      (( OLD_KEYS )) || installed_key "$type" "$b64" ||
+      # Never a lock-out: a key that's in use here for this role stays, and so does the upgrade that brought this check
+      (( OLD_KEYS )) || installed_key "$type" "$b64" "$cmd" ||
         die "$file:$n: $WEAK. Make a new key (ssh-keygen -t ecdsa -b 384) and put its .pub line here, or, only to keep a key that's in use for now, pass --allow-old-keys"
       say "warning: $file:$n: $WEAK. Kept for now: make a new key (ssh-keygen -t ecdsa -b 384), then replace this one"
     fi

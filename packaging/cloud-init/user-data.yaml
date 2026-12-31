@@ -20,8 +20,8 @@ write_files:
     owner: root:root
     permissions: '0600'
     content: |
-      restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" ssh-ed25519 <the agent's public key> agent@example
-      restrict,pty,from="192.0.2.20",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 <your admin public key> admin@example
+      restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" ecdsa-sha2-nistp384 <the agent's public key> agent@example
+      restrict,pty,from="192.0.2.20",command="/usr/local/bin/labgate-ssh admin" ecdsa-sha2-nistp384 <your admin public key> admin@example
 
 runcmd:
   - - bash

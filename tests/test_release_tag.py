@@ -4,12 +4,14 @@ Each test builds a small repo in a temporary directory: main with a merged PR (a
 a branch commit), throwaway SSH keys, and tags made with `git tag -s`. Nothing touches this checkout's own tags.
 """
 
+import base64
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 
+MIN_RSA_BITS = 3072
 HERE = os.path.dirname(os.path.abspath(__file__))
 VERIFY = os.path.join(HERE, "..", "tools", "verify-release-tag.sh")
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
@@ -139,6 +141,26 @@ class VerifyReleaseTag(unittest.TestCase):
         self.assertRefused("v0.1.0", "isn't an annotated tag")
 
 
+def may_sign(kind, blob):
+    """Whether a public key (its type and base64, as in a .pub file) may sign releases: Ed25519, P-384, or RSA
+    from MIN_RSA_BITS bits. The type and the size are read from the key itself."""
+    try:
+        data, fields = base64.b64decode(blob, validate=True), []
+        while data:
+            size = int.from_bytes(data[:4], "big")
+            if len(data) < 4 + size:
+                return False   # copied in part
+            fields.append(data[4:4 + size])
+            data = data[4 + size:]
+    except ValueError:
+        return False
+    if not fields or fields[0] != kind.encode():
+        return False
+    if kind == "ssh-rsa":   # its type, exponent and modulus
+        return len(fields) == 3 and int.from_bytes(fields[2], "big").bit_length() >= MIN_RSA_BITS
+    return kind in ("ssh-ed25519", "sk-ssh-ed25519@openssh.com", "ecdsa-sha2-nistp384")
+
+
 class AllowedSigners(unittest.TestCase):
     def test_the_repos_signers_file_is_well_formed(self):
         """main's .github/allowed_signers, which release.yml reads: each key line ssh-keygen's format, namespace git.
@@ -150,7 +172,21 @@ class AllowedSigners(unittest.TestCase):
             with self.subTest(principal=k[0]):
                 self.assertEqual(len(k), 4, k)
                 self.assertEqual(k[1], 'namespaces="git"')
-                self.assertIn(k[2], ("ssh-ed25519", "sk-ssh-ed25519@openssh.com"))
+                self.assertTrue(may_sign(k[2], k[3]), f"{k[2]}: not Ed25519, P-384, or RSA from {MIN_RSA_BITS} bits")
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "needs ssh-keygen (openssh-client)")
+    def test_which_keys_may_sign(self):
+        for args, want in ((["ed25519"], True), (["rsa", "-b", "2048"], False), (["rsa", "-b", "3072"], True),
+                           (["rsa", "-b", "4096"], True), (["ecdsa", "-b", "384"], True),
+                           (["ecdsa", "-b", "256"], False)):
+            with self.subTest(key=args), tempfile.TemporaryDirectory() as t:
+                k = os.path.join(t, "k")
+                subprocess.run(["ssh-keygen", "-q", "-t", *args, "-N", "", "-f", k], check=True)
+                with open(k + ".pub", encoding="utf-8") as f:
+                    kind, blob = f.read().split()[:2]
+                self.assertEqual(may_sign(kind, blob), want)
+                self.assertFalse(may_sign(kind, blob[:40]), "copied in part")
+                self.assertFalse(may_sign("ssh-dss", blob), "another kind's name")
 
 
 if __name__ == "__main__":

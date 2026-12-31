@@ -44,6 +44,7 @@ Run `install.sh` as root from an unpacked release. Every option can be left out:
 | `--keys-only` | Checks and installs `--keys` and does nothing else, for example to replace a key |
 | `--check-keys` | Only checks `--keys`: changes nothing, and runs on any machine, without root |
 | `--allow-any-source` | Accepts keys with no `from=`, or with a very wide one. For trying labgate out in Docker |
+| `--allow-old-keys` | Warns about a DSA key, or an RSA key under 3072 bits, instead of refusing it: only to keep one that's in use until you replace it. One that's already installed on this machine for the same role doesn't need it ([which keys labgate takes](admin-keys.md#which-kinds-of-key-work)) |
 | `--shared-host` | Leaves other users' SSH logins alone, for a machine people also log in to. Not recommended: [what it leaves out](threat-model.md#residual-risks). Later runs keep it |
 | `--dedicated-host` | Undoes an earlier `--shared-host`: only the gateway's user can log in over SSH. A first install does that anyway |
 | `--no-auto-updates` | Doesn't install `unattended-upgrades`, which installs the system's security updates. For a machine you patch or rebuild yourself |
@@ -134,8 +135,8 @@ sequenceDiagram
 - **Every key line** has `restrict`, a `from=` list and `command="… <role>"`:
 
   ```
-  restrict,from="192.0.2.20",command="/usr/local/bin/labgate-ssh agent" ssh-ed25519 AAAA… agent@workstation
-  restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 AAAA… admin@laptop
+  restrict,from="192.0.2.20",command="/usr/local/bin/labgate-ssh agent" ecdsa-sha2-nistp384 AAAA… agent@workstation
+  restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ecdsa-sha2-nistp384 AAAA… admin@laptop
   ```
 
   Only the admin line gets `pty`, because only `setkey` and `delkey` need a terminal. `install.sh` checks every line:

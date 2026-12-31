@@ -18,6 +18,31 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.15.2 to 0.16.0
+
+**Nobody's key stops working.** `install.sh` now refuses a *new* DSA key, and a new RSA key under 3072 bits. One that's
+already installed for the same role stays, with a warning when you give `install.sh` your keys file again, so you can
+replace it when it suits you ([which kinds of key work](admin-keys.md#which-kinds-of-key-work), [how to replace one](admin-keys.md#rotation)).
+
+- **If you build a new gateway with your old keys file** (with `create-lxc.sh`, cloud-init or your own image, say) and it
+  has such a key, it's refused, because the new machine can't tell that you already use it. Add `--allow-old-keys` to
+  `install.sh` or `create-lxc.sh`, or replace the key first.
+- **In Docker,** nothing to do for a key you already use: the first start after the upgrade takes the keys in your keys file, and
+  only warns about a weak one. A new gateway, or a key you add later, needs a stronger one.
+  "Later" includes going back to 0.15.2 for a while: a DSA or short RSA key you add there is refused when you upgrade
+  again, and the gateway doesn't start until you take it out of the keys file or replace it.
+- **The guided installer** only makes new gateways, so it needs a new key too.
+
+**A new gateway in Docker makes a P-384 SSH host key,** not an Ed25519 one. Yours keeps the key it has, so `ssh` doesn't
+warn you about a changed key. **Going back** to 0.15.2 or older with a gateway you first started on this version makes a
+second, Ed25519 host key, so `ssh` warns that the key has changed: compare it with the one in `docker logs labgate`.
+
+**The guided installer** takes OpenSSH's post-quantum keys, and makes a P-384 key when you ask it to make one.
+
+**The AWS gateway: a new CA has P-384 keys.** The CA you have keeps working and nothing about it changes. `labgate-aws-ca.sh
+init` now makes a P-384 one, which needs a gateway that's on 0.16.0 and has had its `install-aws.sh` run again. When you're
+ready to replace yours, follow [Replace an older CA](aws.md#replace-an-older-ca): the gateway keeps its AWS access throughout.
+
 ## From 0.15.0 to 0.15.1
 
 **Live video from UniFi Protect opens in a window.** Ask your agent *"Show me the front door live"*. The new tool,

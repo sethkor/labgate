@@ -13,7 +13,10 @@
 # sshd). That check catches mistakes; it doesn't make from= narrow: that's yours. The addresses here are
 # documentation ones (RFC 5737): use yours.
 #
+# The lines below are for P-384 keys (ssh-keygen -t ecdsa -b 384). For another kind of key, use the first word of its .pub
+# file in place of ecdsa-sha2-nistp384.
+#
 # The agent's key: API calls only (role agent: gateway.caller_role in labgate.yaml)
-restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" ssh-ed25519 <the agent's public key> agent@example
+restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" ecdsa-sha2-nistp384 <the agent's public key> agent@example
 # Your own admin key, kept off the agent machine: also setkey and delkey (ssh -t), see docs/admin-keys.md
-restrict,pty,from="192.0.2.20",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 <your admin public key> admin@example
+restrict,pty,from="192.0.2.20",command="/usr/local/bin/labgate-ssh admin" ecdsa-sha2-nistp384 <your admin public key> admin@example

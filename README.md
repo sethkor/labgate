@@ -508,11 +508,12 @@ installer numbers them:
 
      An IP address or a DNS name (like `agent.example.com`) both work. A name is looked up once, now, so if that
      machine's address changes later, update the key.
-   - **its SSH public key**: make it on the agent machine (`ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw`) and paste
-     the `.pub` line, or type `make` to have one made for you: its private key is shown once, for you to copy, and
+   - **its SSH public key**: make it on the agent machine (`ssh-keygen -t ecdsa -b 384 -f ~/.ssh/labgate_gw`) and
+     paste the `.pub` line, or type `make` to have one made for you: its private key is shown once, for you to copy, and
      never kept.
 2. **An admin key** (optional, recommended): lets you change device keys later. Make it on the computer you work
-   from, never on the agent machine, and give the address the gateway sees that computer connect from, as above
+   from, never on the agent machine, and give the address the gateway sees that computer connect from, as above. A key
+   made in 1Password or another password manager works too, a separate one for each gateway
    ([docs/admin-keys.md](docs/admin-keys.md)).
 3. **On Proxmox VE, the container's settings**: it suggests an ID, the host name `labgate`, a disk, the bridge `vmbr0`
    and an address from DHCP; change any you like. A fixed address (or one reserved in your router) is best, since the agent
@@ -666,6 +667,11 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
+**From 0.15.2 to 0.16.0:** nothing to change. `install.sh` refuses new DSA keys and new RSA keys under 3072 bits. One you
+already use keeps working, with a warning, but give `--allow-old-keys` if you build a new gateway with it.
+An AWS gateway's CA keeps working too; a new one has P-384 keys
+([details](docs/upgrading.md#from-0152-to-0160)).
+
 **From 0.15.1 to 0.15.2:** nothing to change, and no need to upgrade a gateway that works. The guided installer now also
 installs on a Debian machine without Proxmox VE, labgate installs on Ubuntu Server 24.04 and 26.04 LTS too, and you can
 run it in [Docker](docs/docker.md). If you tried it in Docker before, a rebuilt image needs `-e LABGATE_TRY=1`
@@ -744,8 +750,8 @@ docker build -f packaging/docker/Dockerfile -t labgate-try .
 
 # Two throwaway keys for the try (from= is optional in the try container only): an agent key for calls, as a
 # real agent's, and an admin key for setkey
-ssh-keygen -t ed25519 -N '' -f ./try-agent
-ssh-keygen -t ed25519 -N '' -f ./try-admin
+ssh-keygen -t ecdsa -b 384 -N '' -f ./try-agent
+ssh-keygen -t ecdsa -b 384 -N '' -f ./try-admin
 { printf 'restrict,command="/usr/local/bin/labgate-ssh agent" %s\n' "$(cut -d' ' -f1,2 try-agent.pub)"
   printf 'restrict,pty,command="/usr/local/bin/labgate-ssh admin" %s\n' "$(cut -d' ' -f1,2 try-admin.pub)"; } > try-keys
 
@@ -830,6 +836,8 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Docker](docs/docker.md): labgate on a NAS or another Docker host that the agent can't log in to
 - [Names and certificates](docs/names-and-certificates.md): internal names, a private CA, and publicly-trusted device
   certificates from a registered domain without publishing addresses or making devices reachable
+- [Post-quantum status](docs/post-quantum.md): which of labgate's connections and keys a future quantum computer
+  could break, and what to do now
 - [Verifying a release](docs/verify-release.md): the tarball's provenance and the signed tag
 - [Extending labgate](docs/extending.md): more devices of a known type, plugins for new ones, and getting one built in
 - [Admin keys](docs/admin-keys.md): a dedicated admin key per gateway, kept away from the agent

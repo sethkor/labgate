@@ -302,6 +302,10 @@ jobs:
             printf '    image: %s:%s@%s\n\n' "$IMAGE" "${TAG#v}" "$DIGEST"
             printf "The tag is signed with the maintainer's SSH key. Check it (git verify-tag) against a copy\n"
             printf 'of the key you keep yourself, not one fetched from this repository at the same time.\n'
+            printf 'Releases up to 0.16.0 are signed with the Ed25519 key, later ones with the RSA-4096 key:\n\n'
+            printf '    Ed25519   SHA256:g3h1Npq9PHDH3sNmC6BG6YpNWYrIDVQVAZlWHiWKQyg\n'
+            printf '    RSA-4096  SHA256:RODf/tuslHLuv+njfk8QoHbvD4Z/CB5n6KYbOytbIzY\n\n'
+            printf 'How to get the RSA-4096 key safely: docs/verify-release.md, "The release key changes after 0.16.0".\n'
             if [[ -n $BUNDLE ]]; then
               printf '\nBuild provenance, pinned to this workflow on main:\n\n'
               printf '    gh attestation verify %s --bundle %s.sigstore.json -R %s \\\n' "$tarball" "$tarball" "$GH_REPO"

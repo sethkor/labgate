@@ -405,10 +405,11 @@ flowchart LR
   every call.
 - **One Python file**, standard library only (Python 3.11 or later).
 
-For Claude Code there's also a [plugin](plugin/), which adds a skill that teaches Claude how to use the gateway.
-Once your gateway is [installed](#install), and `ssh labgate help` works from your machine, two commands install the
-plugin (use your own `Host` alias from `~/.ssh/config` in place of `labgate`, if you chose another). Up to
-0.13.0 the installer prints `Host gw`: put `gw` there, or change that line to `Host labgate gw`, which keeps both names.
+For Claude Code there's also a [plugin](plugin/), which adds two skills: one teaches Claude how to use the gateway, the
+other [helps you set one up](#install). Two commands install the plugin. If your gateway is [installed](#install)
+already, check first that `ssh labgate help` works from your machine (use your own `Host` alias from `~/.ssh/config` in
+place of `labgate`, if you chose another). Up to 0.13.0 the installer prints `Host gw`: put `gw` there, or change that
+line to `Host labgate gw`, which keeps both names.
 
 ```sh
 claude plugin marketplace add sethkor/labgate
@@ -435,6 +436,10 @@ isn't answering. If you rely on your client to ask before each write, make its r
 over SSH, reads and writes are the same command to it.
 
 ## Install
+
+**Using Claude Code?** [Install the plugin](#use-it-from-claude-desktop-claude-code-or-another-mcp-client) first, and ask
+*"Help me set up labgate."* It takes you through the steps below. You still run the installer and type your keys into it
+yourself, so Claude never has them. (In releases after 0.15.2.)
 
 The guided installer, `labgate-install.sh`, does it all: it installs labgate, sets up your first device and checks that
 it answers. Run it as root on one of these:

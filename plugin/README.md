@@ -4,9 +4,9 @@ Let Claude read and change your home network's devices through a [labgate](https
 that you run, without giving it their API keys. UniFi Network, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE,
 Proxmox Backup Server and Frigate are built in, and you can add more.
 
-**You need your own labgate gateway first.** This plugin is the part that runs beside Claude. The gateway is a small
+**You need your own labgate gateway.** This plugin is the part that runs beside Claude. The gateway is a small
 machine or container on your network that holds the device keys, checks every call and logs it. On its own the plugin
-can't reach anything.
+can't reach anything. No gateway yet? The plugin can help you set one up.
 
 ## What you get
 
@@ -15,9 +15,14 @@ can't reach anything.
 - **Room for your other devices:** add a second one of the same type with a few lines of configuration, or a new type
   with a small Python file on the gateway. Their tools then come from the gateway too, so this plugin needs no change.
   [Extending labgate](https://github.com/sethkor/labgate/blob/main/docs/extending.md) has a worked TrueNAS example.
-- **A skill** that teaches Claude how to call each built-in device and when to ask you first.
+- **A skill for using it**, which teaches Claude how to call each built-in device and when to ask you first.
+- **A skill for setting it up**, which guides you through installing a gateway. You run the installer and type the keys
+  into it yourself, so Claude never has them.
 
 ## Set up
+
+**Want help?** Do steps 3 and 4 first, then ask Claude: *"Help me set up labgate."* It takes you through the rest.
+(In releases after 0.15.2.)
 
 1. [Install a gateway](https://github.com/sethkor/labgate#install) and add your first device.
 2. Give the gateway a `Host` alias in `~/.ssh/config` (`labgate` here, as the installer prints it). Run

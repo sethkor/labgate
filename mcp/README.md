@@ -45,9 +45,10 @@ flowchart LR
   same gateway wait too.
 - **Live video has a tool of its own**, `<gw>_<target>_watch`, for UniFi Protect: [below](#live-video).
 - **A guide**, `<gw>_guide`, gives the agent the rules for every device and, with `target`, the paths, examples and
-  pitfalls of that one. It's the text of the plugin's skill, for clients that have no skills, such as Claude Desktop, and
-  for agents that skip them. Nothing is sent to the gateway. It's there when the server finds that text: the plugin and
-  the extension have it. A copy of `labgate_mcp.py` on its own needs it [beside it](#install), and says so on stderr.
+  pitfalls of that one. It's the text of the plugin's `labgate-api` skill, for clients that have no skills, such as
+  Claude Desktop, and for agents that skip them. Nothing is sent to the gateway. It's there when the server finds that
+  text: the plugin and the extension have it. A copy of `labgate_mcp.py` on its own needs it [beside it](#install), and
+  says so on stderr.
 - **It can't send files.** An upload tool would let the model name any file on your machine. Where `writes:` allows an
   upload, the agent can use [SSH](../docs/design.md#uploads-sending-a-file).
 - **No credentials, no HTTP, no shell.** It holds nothing but the host alias, and for [live video](#live-video) a
@@ -120,8 +121,9 @@ Logs go to stderr.
 
 ## Claude Code
 
-As a plugin (the MCP server and the `labgate-api` skill), installed for every session. This repository is its own
-plugin marketplace; put your `Host` alias after `gateway_host=`:
+As a plugin (the MCP server, the `labgate-api` skill for using a gateway and the `labgate-setup` skill for installing
+one), installed for every session. This repository is its own plugin marketplace; put your `Host` alias after
+`gateway_host=`:
 
 ```bash
 claude plugin marketplace add sethkor/labgate
@@ -162,7 +164,7 @@ time:
 claude --plugin-dir ./plugin      # from a checkout or an unpacked release; uses the alias labgate
 ```
 
-Or just the server, without the skill or updates:
+Or just the server, without the skills or updates:
 
 ```bash
 claude mcp add --transport stdio --scope user labgate -- python3 /path/to/labgate_mcp.py --host labgate

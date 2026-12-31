@@ -133,6 +133,20 @@ and values, and which roles they apply to) let through only what they name. What
 least-privileged credential each device supports, because that is the limit if the gateway's own checks are ever
 wrong.
 
+#### An agent that helps you set labgate up
+
+The Claude Code plugin's `labgate-setup` skill guides you through an install. There's no gateway yet to check anything,
+so here the skill is advice, and you are the control:
+
+| The agent | You |
+|---|---|
+| Makes its own key on its own machine, and sees your public keys, addresses and device names | Run the installer, and everything else on the gateway's host |
+| Suggests the commands, with those filled in | Check the download, and read each command before you paste it. In the installer's summary, check that the `admin` line has your own key and address, or that there is none. In Docker, check the keys file the same way before you start the container |
+| Is told never to log in to the gateway's host, run the installer, or ask for or take a secret | Type the device keys into the installer, never into the chat |
+| Adds its own `Host labgate` entry, never the admin's | Compare the gateway's host key fingerprint, and keep the admin key off the agent's machine |
+
+What's left is a [residual risk](#residual-risks).
+
 ### A2. Controls the agent host
 
 Everything in A1, plus whatever else is on that machine. The agent's host holds no device credential, so taking it
@@ -385,6 +399,15 @@ credentials. The second is up to the agent platform, not the gateway.
   `MaxStartups` counts your own clients too: past 5 connections still in the handshake, sshd drops new ones at
   random, so many clients connecting at once can see a closed connection. Anyone who can reach the port can still
   use up those slots; limit who can reach it at the network.
+- **A misled agent can suggest a wrong command while it helps you set labgate up.** You would run it as root, where a
+  bad one can do anything, such as install something else or send your device keys away. The plugin's skill gives fixed
+  commands, but nothing makes an agent follow a skill. So compare a command with the [README](../README.md#install)
+  before you paste it, above all the download address and the checksum step, and don't paste one you don't understand.
+  It could also fill in a second key of its own as the admin key, which `writes:` doesn't limit. The installer lists the
+  keys before it changes anything: check that the `admin` line is yours. Docker has no such list, so check the keys file.
+  A key you type into the chat has been seen by the agent and its model provider: revoke it. And if the agent's machine
+  can log in to the gateway's host, with a saved SSH key or a browser still signed in to it, the agent can read the
+  device keys there, whatever the skill tells it.
 - **`install.sh --shared-host` leaves the machine's other logins as they are.** It's for a machine people also log in to,
   and a machine of its own is safer. The gateway's user is still held to its keys, with no forwarding and
   `MaxAuthTries 3`. What the installer leaves out is what would reach everyone else: `AllowUsers`,

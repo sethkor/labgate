@@ -206,7 +206,8 @@ and deletions keeps a published tag where it is.
 
 Adding or replacing a key is a PR to `.github/allowed_signers` (`ssh-keygen`'s format: `<name> namespaces="git"
 <public key>` per line), merged before the first tag it signs, after a PR adding the key's base64 to
-`tools/site-data-allow` (the site-data scan reports key material, and reads `main`'s allowlist, never a branch's).
+`tools/site-data-allow` (the site-data scan reports key material, and reads `main`'s allowlist, never a branch's),
+each `+` written `\+` and any `=` at the end left off, as the scan's match stops before it.
 Consumers that check the signature keep their own copy of the key, so tell them too.
 
 ## Licence of contributions

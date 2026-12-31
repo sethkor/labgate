@@ -169,8 +169,11 @@ if (( ! DRY_RUN )); then
 fi
 # Its SSH host key: one P-384 key, as the Docker image makes, in place of the ones Proxmox made (NIST disallows Ed25519
 # and P-256 after 2027: docs/post-quantum.md). Only here, where nobody has connected yet: never on a machine or gateway
-# that's in use, whose clients know its key. install.sh restarts sshd, which then offers this one only
-run pct exec "$VMID" -- sh -c 'set -e; cd /etc/ssh; rm -f ssh_host_*_key ssh_host_*_key.pub
+# that's in use, whose clients know its key. install.sh restarts sshd, which then offers this one only. It waits for the
+# first boot to end, as Debian 13 makes missing host keys during it. An update of Debian 12's openssh-server can put the
+# RSA and Ed25519 files back, but sshd still offers only the key that's named here
+run pct exec "$VMID" -- sh -c 'set -e; timeout 60 systemctl is-system-running --wait >/dev/null 2>&1 || true
+cd /etc/ssh; rm -f ssh_host_*_key ssh_host_*_key.pub
 ssh-keygen -q -t ecdsa -b 384 -N "" -C labgate -f ssh_host_ecdsa_key
 mkdir -p sshd_config.d; echo "HostKey /etc/ssh/ssh_host_ecdsa_key" > sshd_config.d/10-labgate-host-key.conf'
 run pct push "$VMID" "$TARBALL" /root/labgate.tar.gz --perms 0600

@@ -93,7 +93,7 @@ cat > "$B/pct" <<'EOF'
 #!/usr/bin/env bash
 # pct, faked: the container is $STUB_ROOT
 R=$STUB_ROOT
-echo "pct $*" >> "$STUB_LOG"   # plain words (the checks grep them), one call a line but the helper's code
+echo "pct $*" >> "$STUB_LOG"   # plain words (the checks grep them), one call a line but the helper's code and the host key's
 rw() {  # the container's paths the installer uses, in the fake root
   case $1 in
     /etc/labgate/lib|/etc/labgate/labgate-api|/root/*) echo "$R$1" ;;
@@ -116,7 +116,9 @@ case $1 in
     if [[ $3 == *'HostKey /etc/ssh/'* ]]; then
       [[ ${STUB_FAIL:-} != hostkey ]] || { echo "ssh-keygen failed (stub)" >&2; exit 1; }
       mkdir -p "$R/etc/ssh"; touch "$R/etc/ssh/ssh_host_ed25519_key" "$R/etc/ssh/ssh_host_ed25519_key.pub"
-      exec sh -c "${3//cd \/etc\/ssh/cd $R/etc/ssh}"
+      cmd=${3//cd \/etc\/ssh/cd $R/etc/ssh}
+      [[ $cmd != "$3" ]] || { echo "stub: no cd /etc/ssh to move, and it would remove this machine's own keys" >&2; exit 1; }
+      exec sh -c "$cmd"
     fi
     # the host keys' fingerprints, the last file unreadable
     [[ $3 != *ssh_host_* ]] || { echo "384 SHA256:stubhostkey root@labgate (ECDSA)"; echo "${STUB_HOSTKEY2:-}"; exit 1; }

@@ -27,8 +27,8 @@ suits you ([which kinds of key work](admin-keys.md#which-kinds-of-key-work), [ho
 - **If you build a new gateway with your old keys file** (with `create-lxc.sh`, cloud-init or your own image, say) and it
   has such a key, it's refused, because the new machine can't tell that you already use it. Add `--allow-old-keys` to
   `install.sh` or `create-lxc.sh`, or replace the key first.
-- **In Docker,** nothing to do for a key you already use: the gateway only warns. A new gateway, or a key you add later, needs
-  a stronger one.
+- **In Docker,** nothing to do for a key you already use: the first start after the upgrade takes the keys in your keys file, and
+  only warns about a weak one. A new gateway, or a key you add later, needs a stronger one.
 - **The guided installer** only makes new gateways, so it needs a new key too.
 
 **A new gateway in Docker makes a P-384 SSH host key,** not an Ed25519 one. Yours keeps the key it has, so `ssh` doesn't

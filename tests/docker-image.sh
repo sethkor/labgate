@@ -39,10 +39,11 @@ sudo ip -n "$ns" link set lgt-agent up
 
 mkdir "$t/labgate"
 for k in agent admin; do ssh-keygen -q -t ed25519 -N '' -f "$t/$k"; done
-keys() {  # keys <the agent key's from=>
+keys() {  # keys <the agent key's from=>: replaced in one go, as Docker may be starting the gateway again meanwhile
   { printf 'restrict,from="%s",command="/usr/local/bin/labgate-ssh agent" %s\n' "$1" "$(cut -d' ' -f1,2 "$t/agent.pub")"
     printf 'restrict,pty,from="192.0.2.10",command="/usr/local/bin/labgate-ssh admin" %s\n' "$(cut -d' ' -f1,2 "$t/admin.pub")"
-  } > "$t/labgate/authorized_keys"
+  } > "$t/new-keys"
+  mv "$t/new-keys" "$t/labgate/authorized_keys"
 }
 use() {  # use <image>: compose.yaml as published, but for this
   sed "s|^    image: .*|    image: $1|" "$repo/packaging/docker/compose.yaml" > "$t/compose.yaml"

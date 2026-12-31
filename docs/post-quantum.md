@@ -79,6 +79,14 @@ So, for a new key:
   Keep a P-384 key on the gateway as well until you've seen the new one work.
 
 **Already have Ed25519 keys?** They keep working, and labgate has no plan to refuse them. Replace them when it suits
-you, [one at a time](admin-keys.md#rotation).
+you, [one at a time](admin-keys.md#rotation). `ssh labgate check` says which ones to replace, by their line in the
+gateway's `authorized_keys` and their role:
+
+```
+ssh keys to replace by the end of 2027: line 2 (agent) Ed25519. They still work; NIST disallows these kinds after that (docs/post-quantum.md)
+```
+
+It lists Ed25519 and P-256 keys there, and warns about a DSA key or an RSA key under 3072 bits. It leaves out security
+keys (`sk-…`), and doesn't look at the gateway's own host keys.
 
 **P-384 and RSA are stopgaps.** A quantum computer would break them too.

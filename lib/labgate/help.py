@@ -232,7 +232,8 @@ def commands(role, prole, tnames):
     out = []
     if prole is None:
         out.append({"name": "check", "argv": ["check"], "params": [], "effect": "read", "output": "text",
-                    "jq": False, "description": "every enabled target's credential and every certificate"})
+                    "jq": False,
+                    "description": "every enabled target's credential, every certificate, and SSH keys to replace"})
     out.append({"name": "classify", "argv": ["classify"], "effect": "read", "output": "json", "jq": True,
                 "description": "the gateway's own verdict on a call, nothing sent: {effect, allowed, why}",
                 "params": [{"name": "target", "type": "string", "position": 0, "required": True,

@@ -539,7 +539,7 @@
       "effect": "read",
       "output": "text",
       "jq": false,
-      "description": "every enabled target's credential and every certificate"
+      "description": "every enabled target's credential, every certificate, and SSH keys to replace"
     },
     {
       "name": "classify",

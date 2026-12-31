@@ -34,8 +34,9 @@ replace it when it suits you ([which kinds of key work](admin-keys.md#which-kind
 - **The guided installer** only makes new gateways, so it needs a new key too.
 
 **`check` says which SSH keys to replace.** It names each Ed25519 and P-256 key by its line and role, and warns about a
-DSA key or a short RSA key. All of them keep working except a DSA key, which OpenSSH itself no longer accepts. If a
-script reads `check`'s output, expect new lines starting `ssh keys` at the end ([more](post-quantum.md#ssh-keys)).
+DSA key or a short RSA key. They keep working, except the ones OpenSSH itself no longer accepts: a DSA key, or an RSA
+key under 1024 bits. If a script reads `check`'s output, expect new lines starting `ssh keys` at the end
+([more](post-quantum.md#ssh-keys)).
 
 **A new gateway in Docker makes a P-384 SSH host key,** not an Ed25519 one. Yours keeps the key it has, so `ssh` doesn't
 warn you about a changed key. **Going back** to 0.15.2 or older with a gateway you first started on this version makes a

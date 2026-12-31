@@ -9,7 +9,9 @@ import pwd
 import re
 
 KEYS_DIR = "/etc/ssh/authorized_keys"   # install.sh's KEYS_DEST, and Docker's: a file per user, root's, 0644
+USER = "labgate"   # install.sh's USER_NAME
 MIN_RSA_BITS = 3072   # install.sh's
+SSHD_MIN_RSA_BITS = 1024   # sshd refuses a shorter one (its RequiredRSASize, unless set higher)
 # Options (a quoted value can hold spaces, and sshd reads \" in one as a quote; install.sh takes no backslash there),
 # then the key's type and its base64
 LINE_RE = re.compile(r'\s*(?P<opts>(?:[^\s"]|"(?:[^"\\]|\\.)*")+\s+)??'
@@ -22,7 +24,9 @@ OLD_CURVES = {"ssh-ed25519": "Ed25519", "ecdsa-sha2-nistp256": "P-256"}
 
 
 def keys_file():
-    return os.path.join(KEYS_DIR, pwd.getpwuid(os.geteuid()).pw_name)
+    """The gateway user's keys file: this user's own, or labgate's when root runs check from a shell on the gateway."""
+    uid = os.geteuid()
+    return os.path.join(KEYS_DIR, pwd.getpwuid(uid).pw_name if uid else USER)
 
 
 def rsa_bits(key):
@@ -50,6 +54,8 @@ def weak(kind, key):
         bits = rsa_bits(key)
         if bits is None:
             return "is an RSA key that can't be read" + replace
+        if bits < SSHD_MIN_RSA_BITS:
+            return f"is an RSA key of {bits} bits, which OpenSSH no longer accepts: take its line out"
         if bits < MIN_RSA_BITS:
             return f"is an RSA key of {bits} bits, under {MIN_RSA_BITS}{replace}"
     return None

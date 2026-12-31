@@ -64,6 +64,11 @@ class KeyLines(unittest.TestCase):
         self.assertIn("line 4 (agent) is an RSA key of 3071 bits", got[2])
         self.assertIn("line 1 (agent) Ed25519", got[3])
 
+    def test_rsa_that_sshd_refuses(self):
+        for bits, says in ((1023, "which OpenSSH no longer accepts: take its line out"),
+                           (1024, "under 3072: replace it")):
+            self.assertIn(f"an RSA key of {bits} bits, {says}", self.lines(f"{opts('agent')} {rsa(bits)}")[0])
+
     def test_rsa_that_cant_be_read(self):
         for bad in ("ssh-rsa ****", "ssh-rsa AAAA", rsa(4096)[:-40], rsa(4096, tail=b"\0"), rsa(4096, name=b"ssh-dss")):
             self.assertIn("an RSA key that can't be read", "".join(self.lines(f"{opts('agent')} {bad}")), bad)
@@ -79,15 +84,21 @@ class KeyLines(unittest.TestCase):
             self.assertEqual(sshkeys.key_lines(d), ["ssh keys: can't be checked: Is a directory"])
 
     def test_the_file_is_the_users_own(self):
-        with mock.patch.object(sshkeys.pwd, "getpwuid", return_value=mock.Mock(pw_name="labgate")):
+        with mock.patch.object(sshkeys.os, "geteuid", return_value=1234):
+            with mock.patch.object(sshkeys.pwd, "getpwuid", return_value=mock.Mock(pw_name="gw")):
+                self.assertEqual(sshkeys.keys_file(), "/etc/ssh/authorized_keys/gw")
+            with mock.patch.object(sshkeys.pwd, "getpwuid", side_effect=KeyError):
+                self.assertEqual(sshkeys.key_lines(), [])
+
+    def test_root_reads_the_gateway_users_file(self):
+        with mock.patch.object(sshkeys.os, "geteuid", return_value=0):
             self.assertEqual(sshkeys.keys_file(), "/etc/ssh/authorized_keys/labgate")
-        with mock.patch.object(sshkeys.pwd, "getpwuid", side_effect=KeyError):
-            self.assertEqual(sshkeys.key_lines(), [])
 
     def test_install_sh_has_the_same_limit_and_place(self):
         with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
             text = f.read()
         self.assertIn(f"\nMIN_RSA_BITS={sshkeys.MIN_RSA_BITS} ", text)
+        self.assertIn(f"\nUSER_NAME={sshkeys.USER}\n", text)
         self.assertIn(f"\nKEYS_DEST={sshkeys.KEYS_DIR}/$USER_NAME\n", text)
 
 

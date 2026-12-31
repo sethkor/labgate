@@ -137,7 +137,8 @@ docker build -q -t labgate-test:old - >/dev/null <<EOF
 FROM $image
 RUN sed -i 's/^__version__ = .*/__version__ = "0.6.0"/' /usr/src/labgate/lib/labgate/__init__.py \
       /etc/labgate/lib/labgate/__init__.py \
- && sed -i 's/ssh_host_ecdsa_key/ssh_host_ed25519_key/; s/-t ecdsa -b 384/-t ed25519/; /accepted[.]new/d' \
+ && sed -i -e 's/ssh_host_ecdsa_key/ssh_host_ed25519_key/; s/-t ecdsa -b 384/-t ed25519/' \
+      -e '/cmp -s/,/die /d; /accepted[.]new/d' \
       /usr/local/sbin/labgate-entrypoint
 EOF
 use labgate-test:old

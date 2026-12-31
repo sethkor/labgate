@@ -21,8 +21,8 @@ how to turn it off.
 ## From 0.15.2 to 0.16.0
 
 **Nobody's key stops working.** `install.sh` now refuses a *new* DSA key, and a new RSA key under 3072 bits. One that's
-already installed stays, with a warning when you give `install.sh` your keys file again, so you can replace it when it
-suits you ([which kinds of key work](admin-keys.md#which-kinds-of-key-work), [how to replace one](admin-keys.md#rotation)).
+already installed for the same role stays, with a warning when you give `install.sh` your keys file again, so you can
+replace it when it suits you ([which kinds of key work](admin-keys.md#which-kinds-of-key-work), [how to replace one](admin-keys.md#rotation)).
 
 - **If you build a new gateway with your old keys file** (with `create-lxc.sh`, cloud-init or your own image, say) and it
   has such a key, it's refused, because the new machine can't tell that you already use it. Add `--allow-old-keys` to
@@ -38,6 +38,10 @@ warn you about a changed key. **Going back** to 0.15.2 or older with a gateway y
 second, Ed25519 host key, so `ssh` warns that the key has changed: compare it with the one in `docker logs labgate`.
 
 **The guided installer** takes OpenSSH's post-quantum keys, and makes a P-384 key when you ask it to make one.
+
+**The AWS gateway: a new CA has P-384 keys.** The CA you have keeps working and nothing about it changes. `labgate-aws-ca.sh
+init` now makes a P-384 one, which needs a gateway that's on 0.16.0 and has had its `install-aws.sh` run again. When you're
+ready to replace yours, follow [Replace an older CA](aws.md#replace-an-older-ca): the gateway keeps its AWS access throughout.
 
 ## From 0.15.0 to 0.15.1
 

@@ -116,6 +116,8 @@ case $1 in
     if [[ $3 == *'cd /etc/ssh'* ]]; then
       [[ ${STUB_FAIL:-} != hostkey ]] || { echo "ssh-keygen failed (stub)" >&2; exit 1; }
       mkdir -p "$R/etc/ssh"; touch "$R/etc/ssh/ssh_host_ed25519_key" "$R/etc/ssh/ssh_host_ed25519_key.pub"
+      # the first boot makes it again as P-256, after install.sh
+      [[ ${STUB_FAIL:-} != p256 || $3 == *ssh-keygen* ]] || echo "ecdsa-sha2-nistp256 AAAA" > "$R/etc/ssh/ssh_host_ecdsa_key.pub"
       cmd=${3//cd \/etc\/ssh/cd $R/etc/ssh}
       [[ $cmd != "$3" ]] || { echo "stub: no cd /etc/ssh to move, and it would remove this machine's own keys" >&2; exit 1; }
       exec sh -c "${cmd//timeout 60 systemctl is-system-running --wait/true}"   # not this machine's boot
@@ -429,6 +431,9 @@ expect "pct start fails: a container with no labgate in it, how to remove it, no
 lxc hostkey
 expect "its host key can't be made: stopped before the keys go in, how to remove it" \
   "[[ $rc != 0 ]] && grep -qF 'container 123 is made but not finished, with no labgate in it yet' '$T/out' && grep -qF '$left' '$T/out' && ! grep -q '^pct push' '$STUB_LOG'" "$T/out"
+lxc p256
+expect "its host key isn't the P-384 one at the end: said, and how to remove it" \
+  "[[ $rc != 0 ]] && grep -qF 'is not the P-384 one that was made' '$T/out' && grep -qF '$left' '$T/out'" "$T/out"
 lxc install
 expect "install.sh fails: the keys may already work, how to remove it, not removed" \
   "[[ $rc != 0 ]] && grep -qF 'may already let in the keys you gave' '$T/out' && grep -qF '$left' '$T/out' && ! grep -qE '^pct (stop|destroy)' '$STUB_LOG'" "$T/out"

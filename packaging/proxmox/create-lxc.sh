@@ -187,9 +187,11 @@ run pct exec "$VMID" -- sh -c 'rm -rf /root/labgate-src && mkdir /root/labgate-s
 (( DRY_RUN )) || STATE="is made but not finished: it may already let in the keys you gave, and the files copied into its /root may still be there"
 run pct exec "$VMID" -- /root/labgate-src/install.sh "${args[@]}"
 # A first boot slower than the wait above may have made other host keys since. sshd doesn't offer them, but the guided
-# installer would list their fingerprints
+# installer would list their fingerprints. If it made the P-384 one again as another type, this stops
 # shellcheck disable=SC2016   # $f is for the shell in the container
-run pct exec "$VMID" -- sh -c 'cd /etc/ssh && for f in ssh_host_*; do case $f in ssh_host_ecdsa_key*) ;; *) rm -f "$f" ;; esac; done'
+run pct exec "$VMID" -- sh -c 'cd /etc/ssh && for f in ssh_host_*; do case $f in ssh_host_ecdsa_key*) ;; *) rm -f "$f" ;; esac; done
+grep -q "^ecdsa-sha2-nistp384 " ssh_host_ecdsa_key.pub ||
+  { echo "the SSH host key in the container is not the P-384 one that was made: its first boot replaced it" >&2; exit 1; }'
 run pct exec "$VMID" -- rm -rf /root/labgate.tar.gz /root/labgate-keys /root/labgate-labgate.yaml /root/labgate-src
 STATE=""
 

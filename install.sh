@@ -25,7 +25,8 @@
 #     path is refused, readably, before anything changes;
 #   - installs the SSH keys to /etc/ssh/authorized_keys/labgate (root-owned), each one checked: only the options
 #     restrict (first), command="labgate-ssh <role>", from=, pty (admin only), expiry-time= and verify-required,
-#     each once, no backslash; and a from= of addresses and networks only (no host names, no patterns), networks
+#     each once, no backslash; no DSA key, and no RSA key under 3072 bits (--allow-old-keys, or one that's installed
+#     already: a warning); and a from= of addresses and networks only (no host names, no patterns), networks
 #     at least a /8 (IPv4) or /16 (IPv6) (none, or a wider one such as 0.0.0.0/0, needs --allow-any-source);
 #   - writes an sshd drop-in (key-only logins, no forwarding, no user rc, tighter limits before authentication; on a
 #     dedicated machine only `labgate` may log in at all; with --shared-host the limits that would reach other users
@@ -53,9 +54,10 @@ JOURNAL_DROPIN=/etc/systemd/journald.conf.d/50-labgate.conf
 UNIT_DIR=/etc/systemd/system
 WRAPPER=$BIN_DIR/labgate-ssh   # TODO(contract): the wrapper's installed path (the design names it, not where it lives)
 ROLE_RE='^[a-z][a-z0-9-]{0,31}$'
+MIN_RSA_BITS=3072   # the least that's 128 bits strong (NIST SP 800-57 part 1); no key type taken here is weaker
 
 DRY_RUN=0 KEYS="" CONFIG="" WEBHOOK="" ROUTINE_WEBHOOK="" SKIP_CODE=0 KEYS_ONLY=0 CHECK_KEYS=0 SHARED_HOST=0
-DEDICATED_HOST=0 ANY_SOURCE=0 AUTO_UPDATES=1
+DEDICATED_HOST=0 ANY_SOURCE=0 OLD_KEYS=0 AUTO_UPDATES=1
 
 usage() {
   cat <<EOF
@@ -69,6 +71,8 @@ Usage: $0 [options]
   --check-keys        only check --keys and exit; changes nothing, runs anywhere (create-lxc.sh uses it first)
   --allow-any-source  accept keys without from=, or with a wide network (wider than a /8 or /16; 0.0.0.0/0, ::/0)
                       (for trying it out in Docker)
+  --allow-old-keys    warn about a DSA key, or an RSA key under $MIN_RSA_BITS bits, instead of refusing it (one that's already
+                      installed here is only warned about anyway)
   --shared-host       don't restrict sshd to the gateway user, and leave other users' sshd limits alone (a machine
                       you also log in to; not recommended). Later runs keep this
   --dedicated-host    undo an earlier --shared-host: only the gateway user may log in over SSH (what a first install
@@ -93,6 +97,7 @@ parse_args() {
       --keys-only) KEYS_ONLY=1; shift ;;
       --check-keys) CHECK_KEYS=1; shift ;;
       --allow-any-source) ANY_SOURCE=1; shift ;;
+      --allow-old-keys) OLD_KEYS=1; shift ;;
       --shared-host) SHARED_HOST=1; shift ;;
       --dedicated-host) DEDICATED_HOST=1; shift ;;
       --no-auto-updates) AUTO_UPDATES=0; shift ;;
@@ -290,12 +295,66 @@ KEY_VALUED=",command,from,expiry-time,"
 KEY_OPT_RE='^([A-Za-z0-9-]+)(="([^"]*)")?(,|[[:blank:]]+|$)'
 KEY_TYPE_RE='^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+[[:blank:]]+[A-Za-z0-9+/]+=*([[:blank:]]|$)'
 
+# key_fields BASE64: a public key's base64 as its fields, in hex, in FIELDS (the first is the key's type); fails if the
+# base64 isn't whole fields from its start to its end (a key copied in part). The same in install.sh and
+# packaging/proxmox/labgate-install.sh.
+key_fields() {
+  local hex len
+  FIELDS=()
+  hex=$(base64 -d <<<"$1" 2>/dev/null | od -An -v -tx1 | tr -d ' \n') || return 1
+  while [[ -n $hex ]]; do
+    [[ ${hex:0:8} =~ ^0000[0-9a-f]{4}$ ]] || return 1   # a field's length: no real key has one over 64 KiB
+    len=$((16#${hex:0:8} * 2)) hex=${hex:8}
+    (( ${#hex} >= len )) || return 1
+    FIELDS+=("${hex:0:len}") hex=${hex:len}
+  done
+  (( ${#FIELDS[@]} > 0 ))
+}
+
+# rsa_bits BASE64: the size of the ssh-rsa key BASE64 in BITS; fails if it doesn't read as one. The same in both, too.
+rsa_bits() {
+  local n
+  key_fields "$1" && [[ ${#FIELDS[@]} == 3 && ${FIELDS[0]} == 7373682d727361 ]] || return 1   # "ssh-rsa", e, n
+  n=${FIELDS[2]}
+  while [[ $n == 0* ]]; do n=${n#0}; done
+  [[ -n $n ]] || return 1
+  BITS=$(( (${#n} - 1) * 4 ))
+  case $n in 1*) BITS=$((BITS + 1)) ;; [23]*) BITS=$((BITS + 2)) ;; [4-7]*) BITS=$((BITS + 3)) ;; *) BITS=$((BITS + 4)) ;; esac
+}
+
+# weak_key TYPE BASE64: true if a new key of that kind is refused, with the reason in WEAK. Only DSA and RSA are looked
+# at: a type this script doesn't know passes, so a newer OpenSSH's keys need no newer labgate (warn_key_types says when
+# this machine's OpenSSH doesn't know one).
+weak_key() {
+  case $1 in
+    ssh-dss) WEAK="a DSA key (ssh-dss): OpenSSH stopped accepting them years ago, so it can't log in" ;;
+    ssh-rsa)
+      if ! rsa_bits "$2"; then
+        WEAK="an RSA key that can't be read (copied in part?)"
+      elif (( BITS < MIN_RSA_BITS )); then
+        WEAK="an RSA key of $BITS bits, which is too short: RSA keys need at least $MIN_RSA_BITS"
+      else
+        return 1
+      fi ;;
+    *) return 1 ;;
+  esac
+}
+
+# installed_key TYPE BASE64 COMMAND: true if a line in use in the installed keys file has that key already, for the same
+# command= (so the same role)
+installed_key() {
+  local now
+  now=$(grep -v '^[[:space:]]*#' "$KEYS_DEST" 2>/dev/null | grep -iF -- "command=\"$3\"" | tr -s '[:space:]' ' ') || return 1
+  [[ "$now " == *" $1 $2 "* ]]
+}
+
 # Every key line: restrict, command="<wrapper> <role>" and from= (unless --allow-any-source); only the options above,
 # each once (sshd reads option names in any case, Port-Forwarding is port-forwarding, so they're compared in lower
 # case), and no backslash in a value (sshd reads \" in a value as a quote, so it wouldn't use the value checked
 # here). Comments and blank lines pass.
 check_keys() {
-  local file=$1 n=0 line rest raw name val has_val sep seen role keys=0 cmd from has_from frc
+  local file=$1 n=0 line rest raw name val has_val sep seen role keys=0 cmd from has_from frc type b64
+  KEY_TYPES=()
   [[ -r $file ]] || die "can't read keys file $file"
   while IFS= read -r line || [[ -n $line ]]; do
     n=$((n + 1))
@@ -328,6 +387,14 @@ check_keys() {
       [[ $sep == , ]] || break
     done
     [[ $rest =~ $KEY_TYPE_RE ]] || die "$file:$n: no public key (a type, then base64) after the options"
+    read -r type b64 _ <<<"$rest"
+    if weak_key "$type" "$b64"; then
+      # Never a lock-out: a key that's in use here for this role stays, and so does the upgrade that brought this check
+      (( OLD_KEYS )) || installed_key "$type" "$b64" "$cmd" ||
+        die "$file:$n: $WEAK. Make a new key (ssh-keygen -t ecdsa -b 384) and put its .pub line here, or, only to keep a key that's in use for now, pass --allow-old-keys"
+      say "warning: $file:$n: $WEAK. Kept for now: make a new key (ssh-keygen -t ecdsa -b 384), then replace this one"
+    fi
+    KEY_TYPES+=("$type")
     # restrict first: sshd applies the options in order, and restrict turns off what came before it (a pty)
     [[ $seen == *,restrict,* ]] || die "$file:$n: key without 'restrict'"
     [[ $seen == ,restrict,* ]] ||
@@ -358,6 +425,20 @@ install_keys() {
   check_keys "$KEYS"
   run install -d -m 0755 -o root -g root "$(dirname "$KEYS_DEST")"
   put 0644 root:root "$KEYS_DEST" < "$KEYS" || say "$KEYS_DEST unchanged"
+  warn_key_types
+}
+
+# warn_key_types: name each type of key in --keys that this machine's OpenSSH doesn't know (one of the post-quantum
+# types, say, on a system from before it). Only a warning: the file can hold other keys, and an update may bring the type.
+warn_key_types() {
+  local known type said=" "
+  known=$(ssh -Q key 2>/dev/null) && [[ -n $known ]] || return 0   # no OpenSSH yet (a dry run): nothing to say
+  for type in "${KEY_TYPES[@]}"; do
+    [[ $type != ssh-dss && $said != *" $type "* ]] || continue   # DSA: weak_key has said it
+    said+="$type "
+    grep -qxF -- "$type" <<<"$known" ||
+      say "warning: this machine's OpenSSH doesn't know $type keys, so one can't log in yet: use an ecdsa -b 384 key until it does (docs/admin-keys.md)"
+  done
 }
 
 install_packages() {

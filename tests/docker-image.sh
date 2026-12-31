@@ -39,10 +39,11 @@ sudo ip -n "$ns" link set lgt-agent up
 
 mkdir "$t/labgate"
 for k in agent admin; do ssh-keygen -q -t ed25519 -N '' -f "$t/$k"; done
-keys() {  # keys <the agent key's from=>
+keys() {  # keys <the agent key's from=>: replaced in one go, as Docker may be starting the gateway again meanwhile
   { printf 'restrict,from="%s",command="/usr/local/bin/labgate-ssh agent" %s\n' "$1" "$(cut -d' ' -f1,2 "$t/agent.pub")"
     printf 'restrict,pty,from="192.0.2.10",command="/usr/local/bin/labgate-ssh admin" %s\n' "$(cut -d' ' -f1,2 "$t/admin.pub")"
-  } > "$t/labgate/authorized_keys"
+  } > "$t/new-keys"
+  mv "$t/new-keys" "$t/labgate/authorized_keys"
 }
 use() {  # use <image>: compose.yaml as published, but for this
   sed "s|^    image: .*|    image: $1|" "$repo/packaging/docker/compose.yaml" > "$t/compose.yaml"
@@ -74,13 +75,71 @@ if docker run --rm -v "$t/anywhere:/files/authorized_keys:ro" -v /etc/labgate -v
 fi
 grep -q 'key without from=' "$t/out" || fail "no reason given: $(cat "$t/out")"
 ok "a key without from= is refused"
+# A new gateway: an RSA key that's too short is refused at every start, not only the first; its host key is P-384
+ssh-keygen -q -t rsa -b 2048 -N '' -f "$t/short"
+short() {
+  printf 'restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" %s\n' "$(cut -d' ' -f1,2 "$t/short.pub")"
+}
+short > "$t/short-keys"
+new=$(docker create -v "$t/short-keys:/files/authorized_keys:ro" -v /etc/labgate -v /var/lib/labgate "$image")
+for _ in 1 2; do
+  rc=0; docker start -a "$new" > "$t/out" 2>&1 || rc=$?
+  [[ $rc != 0 ]] || fail "a new gateway took an RSA key of 2048 bits"
+  grep -q 'an RSA key of 2048 bits' "$t/out" || fail "no reason given: $(cat "$t/out")"
+done
+docker rm -f -v "$new" >/dev/null
+new=$(docker run -d -v "$t/labgate:/files:ro" -v /etc/labgate -v /var/lib/labgate "$image")
+for _ in $(seq 45); do
+  docker logs "$new" > "$t/out" 2>&1
+  if grep -q 'labgate-container: ready' "$t/out"; then break; fi
+  sleep 1
+done
+docker rm -f -v "$new" >/dev/null
+grep -q 'labgate-container: ready' "$t/out" || fail "a new gateway doesn't start: $(cat "$t/out")"
+grep -q "^labgate: this gateway's SSH host key is 384 SHA256:.*(ECDSA)" "$t/out" ||
+  fail "not a P-384 host key: $(cat "$t/out")"
+ok "a new gateway refuses an RSA key that's too short, and makes a P-384 host key"
+# Its first start gets as far as the host key, then fails (labgate.yaml is a folder): it's still a new gateway
+mkdir -p "$t/first/labgate.yaml"
+cp "$t/labgate/authorized_keys" "$t/first/authorized_keys"
+new=$(docker create -v "$t/first:/files:ro" -v /etc/labgate -v /var/lib/labgate "$image")
+rc=0; timeout 120 docker start -a "$new" > "$t/out" 2>&1 || rc=$?
+[[ $rc != 0 && $rc != 124 ]] || fail "started with a folder as labgate.yaml (exit $rc): $(cat "$t/out")"
+if grep -q 'your keys file was refused' "$t/out"; then fail "refused good keys: $(cat "$t/out")"; fi
+short > "$t/first/authorized_keys"
+rc=0; timeout 120 docker start -a "$new" > "$t/out" 2>&1 || rc=$?
+if [[ $rc == 0 || $rc == 124 ]] || ! grep -q 'your keys file was refused' "$t/out"; then
+  fail "took an RSA key of 2048 bits before its first start had worked (exit $rc): $(cat "$t/out")"
+fi
+docker rm -f -v "$new" >/dev/null
+ok "a first start that failed doesn't let a short RSA key in at the next"
+# Tried out on new volumes with a short RSA key, then run for real on the same ones
+tried=$(docker run -d -e LABGATE_TRY=1 -v "$t/short-keys:/files/authorized_keys:ro" -v /etc/labgate -v /var/lib/labgate "$image")
+for _ in $(seq 45); do
+  docker logs "$tried" > "$t/out" 2>&1
+  if grep -q 'labgate-container: ready' "$t/out"; then break; fi
+  sleep 1
+done
+grep -q 'labgate-container: ready' "$t/out" || fail "LABGATE_TRY=1 doesn't start with a short RSA key: $(cat "$t/out")"
+docker stop "$tried" >/dev/null
+rc=0
+timeout 120 docker run --rm --volumes-from "$tried" "$image" > "$t/out" 2>&1 || rc=$?
+if [[ $rc == 0 || $rc == 124 ]] || ! grep -q 'your keys file was refused' "$t/out"; then
+  fail "took an RSA key of 2048 bits because it had been tried out (exit $rc): $(cat "$t/out")"
+fi
+docker rm -f -v "$tried" >/dev/null
+ok "trying labgate out doesn't let a short RSA key in for real"
 
 # --- An older version first -----------------------------------------------------------------------------------------
-# The same image, calling itself 0.6.0: the upgrade below then takes each version's step
+# The same image, calling itself 0.6.0: the upgrade below then takes each version's step. As with 0.15.2 and earlier, its
+# host key is Ed25519, and it keeps no copy of the keys file
 docker build -q -t labgate-test:old - >/dev/null <<EOF
 FROM $image
 RUN sed -i 's/^__version__ = .*/__version__ = "0.6.0"/' /usr/src/labgate/lib/labgate/__init__.py \
-      /etc/labgate/lib/labgate/__init__.py
+      /etc/labgate/lib/labgate/__init__.py \
+ && sed -i -e 's/ssh_host_ecdsa_key/ssh_host_ed25519_key/; s/-t ecdsa -b 384/-t ed25519/' \
+      -e '/cmp -s/,/die /d; /accepted[.]new/d' \
+      /usr/local/sbin/labgate-entrypoint
 EOF
 use labgate-test:old
 up
@@ -131,8 +190,13 @@ EOF
 docker exec -i labgate sh -c 'cat > /etc/labgate/lib/plugins/tick.py' < "$repo/tests/fixtures/docker-tick.py"
 host_key=$(in_box cat /etc/labgate/ssh/ssh_host_ed25519_key.pub)
 version=$(cat "$repo/VERSION")
+short >> "$t/labgate/authorized_keys"   # as if a version that took it had it: the upgrade mustn't lock it out
 use "$image"
 up   # known_hosts is kept, so a new host key would stop this
+gw 192.0.2.10 short help >/dev/null || fail "a short RSA key that was in use is locked out by the upgrade"
+has 'warning: .*an RSA key of 2048 bits' || fail "the log doesn't warn about the short RSA key"
+if in_box test -e /etc/labgate/ssh/ssh_host_ecdsa_key; then fail "a second host key was made"; fi
+ok "an upgrade keeps a short RSA key working, with a warning"
 started=$SECONDS
 [[ $(in_box cat /etc/labgate/ssh/ssh_host_ed25519_key.pub) == "$host_key" ]] || fail "the SSH host key changed"
 in_box grep -qx 'UNIFI_NETWORK_API_KEY=a-fake-key' /var/lib/labgate/.config/labgate/secrets.env ||
@@ -175,6 +239,12 @@ if grep -q printed "$t/audit"; then
 fi
 if has "labgate-container: .*\(failed\|didn't start\)"; then fail "a scheduled job failed"; fi
 ok "the scheduled jobs run, as the gateway user in the agent's role"
+
+# --- The start after the upgrade: a new container, with only the volumes to say which keys were in use ---------------
+compose up -d --force-recreate --quiet-pull
+for _ in $(seq 45); do if gw 192.0.2.10 short help >/dev/null 2>&1; then break; fi; sleep 1; done
+gw 192.0.2.10 short help >/dev/null || fail "a short RSA key that was in use is locked out by the start after the upgrade"
+ok "a short RSA key that was in use at the upgrade works after the next start too"
 
 # --- A from= with the bridge's own address, and stopping -------------------------------------------------------------
 keys "192.0.2.10,$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' labgate)"
@@ -221,6 +291,17 @@ keys 192.0.2.10
 docker restart labgate >/dev/null
 for _ in $(seq 30); do if gw 192.0.2.10 agent help >/dev/null 2>&1; then break; fi; sleep 1; done
 gw 192.0.2.10 agent help >/dev/null 2>&1 || fail "it doesn't start again once the key is put right"
+# The short RSA key's line went with that start, so it's no longer in use: added again, it's refused as any new one
+if has 'your keys file was refused'; then fail "refused already: $(cat "$t/log")"; fi
+short >> "$t/labgate/authorized_keys"
+docker restart labgate >/dev/null
+for _ in $(seq 30); do if has 'your keys file was refused'; then break; fi; sleep 1; done
+has 'your keys file was refused' || fail "a gateway that has run before took a new RSA key of 2048 bits"
+ok "a gateway that has run before refuses a new short RSA key"
+keys 192.0.2.10
+docker restart labgate >/dev/null
+for _ in $(seq 30); do if gw 192.0.2.10 agent help >/dev/null 2>&1; then break; fi; sleep 1; done
+gw 192.0.2.10 agent help >/dev/null 2>&1 || fail "it doesn't start again without the short RSA key"
 restarts=$(docker inspect -f '{{.RestartCount}}' labgate)
 in_box python3 -c '
 import os, signal

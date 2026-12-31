@@ -75,8 +75,8 @@ and warns you, but it can't log in until the gateway's OpenSSH knows it, so keep
 **A short RSA key you already use keeps working after an upgrade.** `install.sh` warns about it when you give it your
 keys file, and doesn't remove it. To replace it, follow [Rotation](#rotation). When you build a new gateway with that
 key, `install.sh` and `create-lxc.sh` refuse it, unless you add `--allow-old-keys`. The guided installer, and a new
-gateway in Docker, always refuse it: make a new key for them. A DSA key can't log in
-with OpenSSH's defaults anyway: take its line out.
+gateway in Docker, always refuse it: make a new key for them. (Docker's `LABGATE_TRY=1`, only
+for trying labgate out, just warns.) A DSA key can't log in with OpenSSH's defaults anyway: take its line out.
 
 ## What a stolen admin key gives
 

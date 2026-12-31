@@ -7,7 +7,8 @@
 # SSH host key) and /var/lib/labgate (the device keys and the gateway's state). Your files come from /files,
 # mounted read-only: authorized_keys, and labgate.yaml, slack-webhook and slack-webhook-routine if you keep them there.
 #
-# LABGATE_TRY=1 is for trying it out: no volumes needed, and keys without from= are taken.
+# LABGATE_TRY=1 is for trying it out: no volumes needed, keys without from= are taken, and DSA and short
+# RSA keys only get a warning.
 set -euo pipefail
 
 die() { echo "labgate: $*" >&2; exit 1; }
@@ -50,8 +51,8 @@ if (( ! ${#host_keys[@]} )); then
   # A new gateway: DSA and short RSA keys are refused, before there's a host key. Later starts only warn about one, so
   # a new image never shuts out a key that worked with the last. Trying it out (LABGATE_TRY=1) only warns, too
   [[ ${LABGATE_TRY:-0} == 1 ]] || /usr/src/labgate/install.sh --check-keys --keys "$keys" >&2 ||
-    die "your keys file was refused (above). A new gateway in Docker needs a new key in place of a DSA or short RSA" \
-      "one: --allow-old-keys isn't an option here (docs/docker.md)"
+    die "your keys file was refused: the reason is above. If it's a DSA or short RSA key, make a new key:" \
+      "--allow-old-keys isn't an option in Docker (docs/docker.md)"
   host_keys=("$ssh_dir/ssh_host_ecdsa_key")
   rm -f "${host_keys[0]}" "${host_keys[0]}.pub"
   ssh-keygen -q -t ecdsa -b 384 -N '' -C labgate -f "${host_keys[0]}"

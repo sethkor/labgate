@@ -44,8 +44,9 @@ aliases so the SSH agent never offers the wrong key.
 
 ### NIST's dates
 
-[NIST's page on moving to post-quantum cryptography](https://csrc.nist.gov/projects/crypto-transitions), read on 31 December
-2026, gives these dates:
+[NIST's page on moving to post-quantum cryptography](https://csrc.nist.gov/projects/crypto-transitions), gives these dates. The
+page was new on 23 December 2026 and last updated on 30 December. The words in quotes are its own, checked against it on 31
+December; if it has changed since, go by the page:
 
 - **Ed25519 and P-256:** "elliptic-curve cryptography on curves smaller than 384 bits, including P-256 and Ed25519, is
   deprecated" now, and after 31 December 2027 "those elliptic curves are disallowed".
@@ -53,7 +54,7 @@ aliases so the SSH agent never offers the wrong key.
   elliptic-curve cryptography on P-384 and larger curves, are deprecated". NIST plans to disallow them after 2032.
 
 So the dates go by the kind of key, not by its strength in bits. Older NIST papers (SP 800-57 and the 2024 draft of IR
-8547) went by strength, with RSA of 3072 bits and Ed25519 alike and later dates for both; this page is newer.
+8547) went by strength, with RSA of 3072 bits and Ed25519 alike and later dates for both. This page is newer than those and replaces their dates here.
 
 ## Keep it in a password manager
 

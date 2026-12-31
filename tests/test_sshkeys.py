@@ -48,12 +48,19 @@ class KeyLines(unittest.TestCase):
         for private in ("AAAA", "private-host", "192.0.2"):
             self.assertNotIn(private, got[0])
 
+    def test_only_labgates_own_role_is_said(self):
+        for cmd in ("/bin/x --password hunter2", "/bin/x labgate-ssh-not hunter2",
+                    "/usr/local/bin/labgate-ssh a hunter2"):
+            got = self.lines(f'restrict,command="{cmd}" ssh-ed25519 AAAA')
+            self.assertIn("line 1 Ed25519.", got[0], cmd)
+            self.assertNotIn("hunter2", got[0])
+
     def test_weak_keys_warn_first(self):
         got = self.lines(f"{opts('agent')} ssh-ed25519 AAAA", f"{opts('admin')} {rsa(2048)}",
                          f"{opts('agent')} ssh-dss AAAA", f"{opts('agent')} {rsa(3071)}")
         self.assertEqual([g.split(":")[0] for g in got[:3]], ["ssh keys WARNING"] * 3)
         self.assertIn("line 2 (admin) is an RSA key of 2048 bits, under 3072", got[0])
-        self.assertIn("line 3 (agent) is a DSA key", got[1])
+        self.assertIn("line 3 (agent) is a DSA key, which OpenSSH no longer accepts: take its line out", got[1])
         self.assertIn("line 4 (agent) is an RSA key of 3071 bits", got[2])
         self.assertIn("line 1 (agent) Ed25519", got[3])
 

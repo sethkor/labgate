@@ -4,7 +4,6 @@ It only reads the keys file, and only reports: install.sh decides which keys go 
 named by its line and role, never by its comment or its value: the agent's role sees check's output too.
 """
 import base64
-import binascii
 import os
 import pwd
 import re
@@ -14,7 +13,8 @@ MIN_RSA_BITS = 3072   # install.sh's
 # Options (a quoted value can hold spaces, and sshd reads \" in one as a quote), then the key's type and its base64
 LINE_RE = re.compile(r'\s*(?P<opts>(?:[^\s"]|"(?:\\"|[^"\\]|\\(?!"))*")+\s+)??'
                      r'(?P<type>(?:ssh|ecdsa|sk)-[^\s",=]+)\s+(?P<key>\S+)')
-ROLE_RE = re.compile(r'(?:^|,)command="[^"]*\s([a-z][a-z0-9-]{0,31})"', re.I)
+# Only labgate-ssh's own role: the last word of another command, in a file edited by hand, could be a secret
+ROLE_RE = re.compile(r'(?:^|,)command="(?:[^"\s]*/)?labgate-ssh\s+([a-z][a-z0-9-]{0,31})"', re.I)
 # NIST disallows these after 2027 (docs/post-quantum.md). Security keys (sk-…) aren't here: most can't make another
 # kind, and docs/admin-keys.md still recommends them.
 OLD_CURVES = {"ssh-ed25519": "Ed25519", "ecdsa-sha2-nistp256": "P-256"}
@@ -29,7 +29,7 @@ def rsa_bits(key):
     front), or None when it can't be read."""
     try:
         blob, parts = base64.b64decode(key, validate=True), []
-    except (binascii.Error, ValueError):
+    except ValueError:   # binascii.Error is one
         return None
     while blob:
         size = int.from_bytes(blob[:4], "big")
@@ -41,15 +41,16 @@ def rsa_bits(key):
 
 
 def weak(kind, key):
-    """Why install.sh would refuse this key as a new one, or None."""
+    """Why install.sh would refuse this key as a new one, and what to do, or None."""
     if kind == "ssh-dss":
-        return "is a DSA key, which OpenSSH no longer accepts"
+        return "is a DSA key, which OpenSSH no longer accepts: take its line out"
+    replace = ": replace it (docs/admin-keys.md, Rotation)"
     if kind == "ssh-rsa":
         bits = rsa_bits(key)
         if bits is None:
-            return "is an RSA key that can't be read"
+            return "is an RSA key that can't be read" + replace
         if bits < MIN_RSA_BITS:
-            return f"is an RSA key of {bits} bits, under {MIN_RSA_BITS}"
+            return f"is an RSA key of {bits} bits, under {MIN_RSA_BITS}{replace}"
     return None
 
 
@@ -72,7 +73,7 @@ def key_lines(path=None):
         where = f"line {n}" + (f" ({role[1]})" if role else "")
         why = weak(m["type"], m["key"])
         if why:
-            out.append(f"ssh keys WARNING: {where} {why}: replace it (docs/admin-keys.md, Rotation)")
+            out.append(f"ssh keys WARNING: {where} {why}")
         elif m["type"] in OLD_CURVES:
             old.append(f"{where} {OLD_CURVES[m['type']]}")
     if old:

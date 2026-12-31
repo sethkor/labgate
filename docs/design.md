@@ -486,7 +486,9 @@ with a worked example, in [extending.md](extending.md).
   gives the `openssl` command that prints it. A failure stops the call with the host and OpenSSL's reason. A
   per-device override (`<NAME>_TLS_INSECURE=1`, set by the admin with `setkey`, which posts) exists for emergencies.
   Home Assistant has none, and nothing skips Access's pin. Frigate's certificate is checked by chain and name, or against a
-  pin if its target has a `cert_sha256:`, which the override doesn't skip either.
+  pin if its target has a `cert_sha256:`, which the override doesn't skip either. TLS 1.2 is the oldest version accepted, or
+  1.3 for a target with `min_tls: 1.3`, which the override doesn't skip. `check` shows what each device
+  negotiated ([post-quantum status](post-quantum.md#check-your-devices)).
 - **Signing in:** every device but Frigate takes a fixed key with each call. Frigate has none, so the gateway signs in
   with a user name and password just before each call (`POST /api/login`), sends the token it gets with that one call, and
   forgets it. The sign-in comes after every check that can refuse the call but the write budget, and before a write is

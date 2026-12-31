@@ -209,6 +209,14 @@ check("cert_sha256: frigate takes one, or none", [parse(f"targets:\n  frigate: {
       for t in (f"{{cert_sha256: '{pinned}'}}", "{url: 'https://frigate.example:8971'}")] == [H.lower(), None])
 refused("cert_sha256: only unifi-access and frigate take it", f"targets:\n  unifi-protect: {{cert_sha256: '{H}'}}\n",
         "f.yaml:2: unknown key targets.unifi-protect.cert_sha256")
+# --- min_tls: every type takes it; 1.2 or 1.3, quoted or not ---
+for typ in ("unifi-network", "unifi-protect", "unifi-access", "proxmox-ve", "proxmox-backup", "home-assistant", "frigate"):
+    check(f"min_tls: {typ} takes it, and unset is None",
+          [parse(f"targets:\n  {typ}: {{{v}}}\n").targets[typ].min_tls for v in ("min_tls: 1.3", "min_tls: '1.2'", "")]
+          == ["1.3", "1.2", None])
+for v in ("1.1", "1", "TLSv1.3", "''"):
+    refused(f"min_tls: {v} refused at load", f"targets:\n  proxmox-ve:\n    min_tls: {v}\n",
+            "f.yaml:3: targets.proxmox-ve.min_tls: the oldest TLS version to accept: 1.2 (the default) or 1.3")
 w = parse("targets:\n  proxmox-ve:\n    writes:\n      presets: [vm-power]\n      rules: [POST /x]\n")
 w = w.targets["proxmox-ve"].writes
 check("writes: presets and rules load (tests/test-labgate-writes.sh has the rest)",

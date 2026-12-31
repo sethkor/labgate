@@ -38,21 +38,31 @@ def cert_endpoints(env, pins=None):
     return seen
 
 
+def negotiated(sock):
+    """A TLS connection's version, and its key exchange where Python can tell (3.15 and later): "TLS 1.3, key exchange
+    X25519MLKEM768". For check to show: never a problem by itself."""
+    try:
+        group = getattr(sock, "group", lambda: None)()
+    except NotImplementedError:   # Python 3.15 or later built with an OpenSSL before 3.2
+        group = None
+    return (sock.version() or "TLS").replace("TLSv", "TLS ") + (f", key exchange {group}" if group else "")
+
+
 def pinned_status(host, port, pin, name=None):
     """cert_status for a pinned endpoint: ok when it serves exactly the pinned certificate (its expiry isn't checked:
     the pin is the check, and a new certificate is a problem until the pin changes)."""
     where = f"{host}:{port}"
     try:
         with socket.create_connection((host, port), timeout=CERT_TIMEOUT) as sock:
-            with http.pinned_tls(pin, name, port).wrap_socket(sock, server_hostname=host):
-                pass
+            with http.pinned_tls(pin, name, port).wrap_socket(sock, server_hostname=host) as tls:
+                how = negotiated(tls)
     except ssl.SSLCertVerificationError as e:
         return "problem", f"{where}: {e.verify_message}"
     except ssl.SSLError as e:
         return "problem", f"{where}: TLS failed ({e.reason or type(e).__name__})"
     except OSError as e:
         return "unreachable", f"{where}: unreachable ({type(e).__name__}), not checked"
-    return "ok", f"{where}: ok, the pinned certificate"
+    return "ok", f"{where}: ok, the pinned certificate; {how}"
 
 
 def cert_status(host, port, now):
@@ -63,7 +73,7 @@ def cert_status(host, port, now):
     try:
         with socket.create_connection((host, port), timeout=CERT_TIMEOUT) as sock:
             with ssl.create_default_context().wrap_socket(sock, server_hostname=host) as tls:
-                cert = tls.getpeercert()
+                cert, how = tls.getpeercert(), negotiated(tls)
     except ssl.SSLCertVerificationError as e:
         return "problem", f"{where}: doesn't verify ({e.verify_message})"
     except ssl.SSLError as e:
@@ -78,7 +88,7 @@ def cert_status(host, port, now):
     when = datetime.fromtimestamp(end, gateway.LOCAL_TZ).strftime("%a %d %b %Y")
     if days < CERT_MIN_DAYS:
         return "problem", f"{where}: expires {when} ({days} days left)"
-    return "ok", f"{where}: ok, expires {when} ({days} days)"
+    return "ok", f"{where}: ok, expires {when} ({days} days); {how}"
 
 
 def cert_statuses(env, now):

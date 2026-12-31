@@ -44,9 +44,9 @@ class AuthFailed(Exception):
     """Home Assistant didn't take the token."""
 
 
-def hass_open(base_url, token, deadline=None):
-    """A websocket.Socket to Home Assistant's WebSocket API, signed in."""
-    ws = websocket.Socket(base_url + "/api/websocket", http.VERIFIED, deadline=deadline)
+def hass_open(base_url, token, deadline=None, ctx=None):
+    """A websocket.Socket to Home Assistant's WebSocket API, signed in. ctx: the target's TLS context."""
+    ws = websocket.Socket(base_url + "/api/websocket", ctx or http.VERIFIED, deadline=deadline)
     try:
         ws.recv()   # auth_required
         ws.send({"type": "auth", "access_token": token})
@@ -58,7 +58,7 @@ def hass_open(base_url, token, deadline=None):
     return ws
 
 
-def hass_ws(base_url, token, msg):
+def hass_ws(base_url, token, msg, ctx=None):
     """One HA WebSocket request and its response, within WS_WAIT. render_template is a subscription: its result is
     empty and the text comes in an event after it, within RENDER_WAIT more, so for that type the first event's text is
     the answer."""
@@ -67,7 +67,7 @@ def hass_ws(base_url, token, msg):
     if render:   # without it, a template that fails to render sends no event at all; a caller's own false stands
         msg.setdefault("report_errors", True)
     try:
-        ws = hass_open(base_url, token, time.monotonic() + WS_WAIT)
+        ws = hass_open(base_url, token, time.monotonic() + WS_WAIT, ctx)
     except (AuthFailed, websocket.NotUpgraded) as e:
         sys.exit(f"{gateway.PROG}: {e}")
     with ws:
@@ -136,15 +136,15 @@ def listen_label(msg):
 def listen_open(env, t, msg, deadline):
     """(the subscribed websocket.Socket, event(message) -> the event or None), or listen.NotOpened."""
     try:
-        ws = hass_open(hass_url(env, t), env.get(t.key("token"), ""), deadline)
+        ws = hass_open(hass_url(env, t), env.get(t.key("token"), ""), deadline, http.verified(t.min_tls))
     except AuthFailed as e:
         raise listen.NotOpened(401, str(e)) from None
     except websocket.NotUpgraded as e:
         raise listen.not_opened(e) from None
     except OSError as e:
-        bad = http.not_verified(hass_url(env, t), http.VERIFIED, e)
+        bad = http.not_verified(hass_url(env, t), http.verified(t.min_tls), e)
         if bad:
-            raise http.CertNotVerified(bad) from None
+            raise bad from None
         raise
     try:
         ws.send(dict(msg, id=1))
@@ -183,10 +183,12 @@ def hass_ws_call(env, arg, t):
     policy.announce_call(*logged, msg=msg)
     with policy.no_hangup():
         try:
-            status, out = hass_ws(hass_url(env, t), env.get(t.key("token"), ""), msg)
+            status, out = hass_ws(hass_url(env, t), env.get(t.key("token"), ""), msg, http.verified(t.min_tls))
         except SystemExit:
             policy.audit("call", *logged, status="error"); raise
         except Exception as e:
+            if isinstance(e, OSError):   # a certificate or TLS version refused: its own words
+                e = http.not_verified(hass_url(env, t), http.verified(t.min_tls), e) or e
             policy.audit("call", *logged, status=f"error:{type(e).__name__}")
             sys.exit(f"{gateway.PROG}: {type(e).__name__}: {e}")
         policy.audit("call", *logged, status=status)
@@ -262,7 +264,7 @@ def make(t):
     return Target(
         base=lambda env: hass_url(env, t) + "/api",
         auth=lambda env: {"Authorization": f"Bearer {env.get(key, '')}"},
-        ctx=lambda env: http.VERIFIED,   # no override for Home Assistant
+        ctx=lambda env: http.verified(t.min_tls),   # no override for Home Assistant
         probe=("GET", "/"),
         # answers that never end; events come by listen, with its own rules and limits
         get_denied=("stream", "camera_proxy_stream", "follow"),   # follow: a Supervisor log's

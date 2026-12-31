@@ -61,7 +61,7 @@ KNOWN_KEYS = sorted({"gateway", "notify", "secret_sources", "targets", "plugins"
                      "slack", "webhook_file", "routine_webhook_file", "alerts_label", "routine_label",
                      "webhook_source", "command", "token", "token_env", "env", "env_prefix", "env_allow", "timeout",
                      "ref_spaces", "ref_pattern", "type", "url", "writes", "keys", "site", "cert_sha256", "presets",
-                     "rules", "ws", "method", "path", "match", "body", "values", "roles", "note", "api_key",
+                     "min_tls", "rules", "ws", "method", "path", "match", "body", "values", "roles", "note", "api_key",
                      "token_id", "token_secret", "open", "none"} | set(config.TYPES))
 # Values that are nearly right, or wrong in a way a check might not expect
 TRICKY = ["open", "none", "true", "false", "admin", "agent", "UTC", "+01:00", "-23:59", "Europe/Berlin", "../etc",

@@ -81,7 +81,8 @@ answers as one array, once they're all there.
 
    Check it: `ssh labgate help --json | head -c 200`, and say yes to the host key the first time. The adapter runs ssh
    with `BatchMode=yes`, which never asks: the host key must already be in `known_hosts`, and a key with a passphrase
-   must be loaded in `ssh-agent`.
+   must be loaded in `ssh-agent`. So before you change the gateway's host key, see [how to do it with no
+   failures](../docs/host-keys.md).
 2. Get `labgate_mcp.py`: it's one file, in `mcp/` of a checkout or an unpacked
    [release](https://github.com/sethkor/labgate/releases/latest). Copy it anywhere, and
    `plugin/skills/labgate-api/SKILL.md` beside it as `guide.md`, for the guide tool. For Claude Code, skip to the

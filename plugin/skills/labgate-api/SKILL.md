@@ -209,4 +209,7 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
   is missing, or while two answer with the same name: that is the gateway admin's to fix.
 - `ssh … failed (exit 255)`: no route, a wrong host alias, or the key isn't loaded (the adapter runs ssh in batch
   mode, so a key with a passphrase needs ssh-agent). Tell the user; don't fall back to the web UI without asking.
+- `Host key verification failed`: the gateway's SSH host key isn't the one this computer knows. Stop and tell the user:
+  it's expected only if they changed or rebuilt the gateway. Don't edit `known_hosts` or turn the check off; they compare
+  the fingerprint and accept the new key themselves (https://github.com/sethkor/labgate/blob/main/docs/host-keys.md).
 - A 401 from a device: its key on the gateway is wrong or expired; `<gw>_check` shows which. Report it.

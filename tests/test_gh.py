@@ -13,10 +13,11 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.path[:0] = [os.path.join(ROOT, "tests"), os.path.join(ROOT, "lib")]
 sys.dont_write_bytecode = True
 
 import stubhttp
+from labgate import plugins
 
 PLUGIN = os.path.join(ROOT, "packaging", "gh", "gh.py")
 SCANNER = os.path.join(ROOT, "tools", "scan_site_data.py")
@@ -92,6 +93,11 @@ class GhPlugin(unittest.TestCase):
             text = f.read()
         for k in keys:   # in an example's labgate.yaml
             self.assertRegex(text, rf"(?m)^ +{k}:", k)
+
+    def test_its_token_is_named_as_its_own(self):
+        """On its SECRET_KEYS line, as docs/extending.md asks of every plugin, not only in the core's built-in list."""
+        with open(PLUGIN, encoding="utf-8") as f:
+            self.assertEqual(plugins.declared_secrets(f.read()), ({"GITHUB_TOKEN"}, None))
 
     # --- reads and writes that go ------------------------------------------------------------------------------
 

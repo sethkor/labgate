@@ -36,6 +36,7 @@ from labgate import help as helpdoc  # not the builtin help
 from labgate.targets import Target
 
 PLUGIN_API = 1
+SECRET_KEYS = ("GITHUB_TOKEN",)   # no device target's key may be the bot's token (labgate reads this line as text)
 NAME = "gh"
 # the bot's token, in secrets.env (setkey GITHUB_TOKEN)
 TOKEN = "GITHUB_TOKEN"  # noqa: S105 (a secrets.env key's name, not a value)

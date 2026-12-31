@@ -188,6 +188,7 @@ run pct exec "$VMID" -- sh -c 'rm -rf /root/labgate-src && mkdir /root/labgate-s
 run pct exec "$VMID" -- /root/labgate-src/install.sh "${args[@]}"
 # A first boot slower than the wait above may have made other host keys since. sshd doesn't offer them, but the guided
 # installer would list their fingerprints
+# shellcheck disable=SC2016   # $f is for the shell in the container
 run pct exec "$VMID" -- sh -c 'cd /etc/ssh && for f in ssh_host_*; do case $f in ssh_host_ecdsa_key*) ;; *) rm -f "$f" ;; esac; done'
 run pct exec "$VMID" -- rm -rf /root/labgate.tar.gz /root/labgate-keys /root/labgate-labgate.yaml /root/labgate-src
 STATE=""

@@ -53,7 +53,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, BinaryIO
 
 SERVER_NAME = "labgate-mcp"
-SERVER_VERSION = "0.15.2"
+SERVER_VERSION = "0.16.0"
 
 MODERN_VERSIONS = ["2026-07-28"]
 # The only revision whose clients may send several messages as one array

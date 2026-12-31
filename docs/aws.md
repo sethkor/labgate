@@ -97,8 +97,8 @@ this CA for nothing else.
 The CA and the gateway's own keys are ECDSA P-384 keys. AWS says that IAM Roles Anywhere takes RSA, ECDSA and ML-DSA
 keys, but [its pages](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/trust-model.html) don't say which ECDSA
 curves (checked on 31 December 2026). AWS tests its own `aws_signing_helper`, which makes the sign-in, with P-384 keys.
-labgate's tests make and renew these certificates, but don't sign in to AWS. If AWS refuses yours, please
-[open an issue](https://github.com/sethkor/labgate/issues/new/choose).
+A real sign-in with a P-384 CA worked on 1 January 2027. labgate's tests make and renew these certificates, but don't
+sign in to AWS, so if AWS refuses yours, please [open an issue](https://github.com/sethkor/labgate/issues/new/choose).
 
 **Already have a CA?** One made by labgate 0.15.2 or older uses P-256 keys. It keeps working after an upgrade, and
 nothing about it changes until you [replace it](#replace-an-older-ca).

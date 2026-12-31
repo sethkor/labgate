@@ -669,7 +669,8 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 
 **From 0.15.2 to 0.16.0:** nothing to change. `install.sh` refuses new DSA keys and new RSA keys under 3072 bits. One you
 already use keeps working, with a warning, but give `--allow-old-keys` if you build a new gateway with it.
-An AWS gateway's CA keeps working too; a new one has P-384 keys
+An AWS gateway's CA keeps working too; a new one has P-384 keys. `check` now says which SSH keys to replace and which TLS
+version each device uses. If you check release tags yourself, get labgate's new release key from this one
 ([details](docs/upgrading.md#from-0152-to-0160)).
 
 **From 0.15.1 to 0.15.2:** nothing to change, and no need to upgrade a gateway that works. The guided installer now also

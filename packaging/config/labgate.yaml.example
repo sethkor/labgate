@@ -98,6 +98,10 @@ notify: none
 #     downloads:
 #       rules:
 #         - {method: GET, path: '/proxy/protect/integration/v1/cameras/{id}/snapshot', query: [highQuality]}
+#
+# min_tls: the oldest TLS version the gateway accepts from the device: 1.2 (the default) or 1.3. `check` shows which one
+# each device uses; 1.3 stops every call to a device that hasn't got it (docs/post-quantum.md):
+#     min_tls: 1.3
 targets:
   unifi-network:                # UniFi Network on a UniFi OS console (UDM, UDR, Cloud Gateway)
     url: https://unifi.home.arpa

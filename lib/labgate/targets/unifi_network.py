@@ -172,7 +172,7 @@ def make(t):
     return Target(
         base=lambda env: targets.device_url(t.name),
         auth=lambda env: {"X-API-KEY": env.get(key, "")},
-        ctx=lambda env: http.tls(env, t.prefix),
+        ctx=lambda env: http.tls(env, t.prefix, t.min_tls),
         probe=("GET", "/proxy/network/integration/v1/sites"),
         get_denied=("dl",),   # a download: /dl/backup/*.unf holds the console's secrets (its HEAD stays a read)
         read_posts=(r"/proxy/network/api/s/[A-Za-z0-9_-]+/stat/report"   # UniFi report queries, no . or .. segment

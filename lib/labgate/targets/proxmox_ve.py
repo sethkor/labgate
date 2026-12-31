@@ -20,7 +20,7 @@ def make(t):
     return Target(
         base=lambda env: [u + "/api2/json" for u in targets.device_url(t.name).split()],
         auth=lambda env: {"Authorization": f"PVEAPIToken={env.get(tid, '')}={env.get(secret, '')}"},
-        ctx=lambda env: http.tls(env, t.prefix),
+        ctx=lambda env: http.tls(env, t.prefix, t.min_tls),
         probe=("GET", "/version"),
         unwrap=True,
         writes=targets.writes_for(t, PRESETS),

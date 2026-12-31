@@ -5,7 +5,7 @@ passed on as bytes, and upload(), the same call with a file from the client as i
 A name's patch point (tests) is this module's attribute, read at each
 call. Every import at the top: install.sh swaps lib/ under running calls.
 """
-import hashlib, hmac, http.client, ipaddress, json, ssl, sys, time, urllib.error, urllib.request
+import hashlib, hmac, http.client, ipaddress, json, re, ssl, sys, time, urllib.error, urllib.request
 from urllib.parse import urlparse
 
 from labgate import common, gateway, uploads
@@ -17,8 +17,18 @@ from labgate import common, gateway, uploads
 # in secrets.env, set with the admin key's setkey (which posts), makes that device's calls encrypted only, and every
 # run that uses it warns on stderr. A plugin role that reads no secrets.env always verifies (the daily certificate
 # check says first when a certificate stops verifying).
-VERIFIED = ssl.create_default_context()
-VERIFIED.minimum_version = ssl.TLSVersion.TLSv1_2   # Python's default already, spelled out, as in each context below
+
+# The oldest TLS version is 1.2 (Python's default already, spelled out), or 1.3 for a target whose labgate.yaml entry has
+# min_tls: 1.3 (min_tls below, a context's hl_min_tls).
+def _minimum(ctx, min_tls):
+    """ctx, taking no TLS older than min_tls ("1.3"; anything else: 1.2)."""
+    ctx.hl_min_tls = min_tls
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3 if min_tls == "1.3" else ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
+VERIFIED = _minimum(ssl.create_default_context(), None)
+VERIFIED_1_3 = _minimum(ssl.create_default_context(), "1.3")
 _INSECURE_WARNED = set()
 
 
@@ -26,11 +36,19 @@ class CertNotVerified(Exception):
     """A device's certificate didn't verify; the text names the host, OpenSSL's reason and the override."""
 
 
-def tls(env, dev):
+class TlsTooOld(CertNotVerified):
+    """A device didn't agree to the TLS version its target's min_tls asks for; the text says what to change."""
+
+
+def verified(min_tls=None):
+    """The context of a target with no override (Home Assistant)."""
+    return VERIFIED_1_3 if min_tls == "1.3" else VERIFIED
+
+
+def tls(env, dev, min_tls=None):
     """dev's context: verified, knowing its override's name for the error; with <DEV>_TLS_INSECURE=1, a context
-    with no chain or name check (encrypted only)."""
-    ctx = ssl.create_default_context()
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    with no chain or name check (encrypted only), which min_tls still applies to."""
+    ctx = _minimum(ssl.create_default_context(), min_tls)
     ctx.hl_override = f"{dev}_TLS_INSECURE"
     ctx.hl_insecure = env.get(ctx.hl_override) == "1"
     if ctx.hl_insecure:
@@ -84,13 +102,12 @@ class PinnedContext(ssl.SSLContext):
         return s
 
 
-def pinned_tls(pin, name=None, port=None):
+def pinned_tls(pin, name=None, port=None, min_tls=None):
     """The context for a target whose certificate is pinned (Access, Frigate if set; labgate.yaml's targets.<name>.cert_sha256):
     encrypted, no chain or name check, the pin checked instead (PinnedContext). No pin: every connection refused.
     name and port (the target's, as its URL has them) are for the messages only. No <DEV>_TLS_INSECURE override
     applies (hl_insecure stays False)."""
-    ctx = PinnedContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx = _minimum(PinnedContext(ssl.PROTOCOL_TLS_CLIENT), min_tls)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     ctx.hl_pin, ctx.hl_name, ctx.hl_port, ctx.hl_insecure = pin or "", name, port, False
@@ -183,14 +200,28 @@ def open_url(req, ctx, timeout):
 
 
 def not_verified(url, ctx, e):
-    """The error text when e is a certificate that didn't verify, else None."""
+    """The CertNotVerified to raise when e is a certificate that didn't verify (TlsTooOld: a device without the target's
+    min_tls), else None."""
     r = e.reason if isinstance(e, urllib.error.URLError) else e
+    u = urlparse(url)
+    where = f"{u.hostname}:{u.port or 443}"
+    least = getattr(ctx, "hl_min_tls", None)
+    if least == "1.3" and isinstance(r, ssl.SSLError):
+        asks = f"TLS {least}, which its min_tls: in labgate.yaml asks for"
+        # the device's alert, or OpenSSL's own words for an answer in an older version
+        if re.search("PROTOCOL_VERSION|UNSUPPORTED_PROTOCOL", r.reason or ""):
+            return TlsTooOld(f"{where}: the device didn't agree to {asks}. The call wasn't sent. If it only has "
+                             "TLS 1.2, update it, or take that line out")
+        # what a TLS stack from before 1.3 answers (it knows none of the ciphers offered), but other causes give it too
+        if "HANDSHAKE_FAILURE" in (r.reason or ""):
+            return TlsTooOld(f"{where}: the TLS handshake failed ({r.reason}). The device probably doesn't have "
+                             f"{asks}. The call wasn't sent. If it only has TLS 1.2, update it, or take that line out")
     if not isinstance(r, ssl.SSLCertVerificationError):
         return None
-    u = urlparse(url)
-    text = f"{u.hostname}:{u.port or 443}: certificate doesn't verify ({r.verify_message or r.reason})"
+    text = f"{where}: certificate doesn't verify ({r.verify_message or r.reason})"
     o = getattr(ctx, "hl_override", None)
-    return text + (f"; emergency override: {o}=1 in secrets.env ({gateway.hint('admin_ssh')} setkey {o})" if o else "")
+    return CertNotVerified(
+        text + (f"; emergency override: {o}=1 in secrets.env ({gateway.hint('admin_ssh')} setkey {o})" if o else ""))
 
 
 class ResponseTooLarge(Exception):
@@ -299,7 +330,7 @@ def _send(base, headers, ctx, method, path, body, read, timeout=None, redirects=
             bad = not_verified(b, ctx, e)
             if last or sent:
                 if bad:
-                    raise CertNotVerified(bad) from None
+                    raise bad from None
                 raise
             why = bad or f"{urlparse(b).hostname} unreachable ({getattr(e, 'reason', e)})"
             print(f"{gateway.PROG}: {why}, trying next", file=sys.stderr)

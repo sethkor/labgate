@@ -36,12 +36,12 @@ def make(t):
         return {"X-API-KEY": env.get(key, "")}
 
     def subscribe(env, msg, deadline):
-        return listen.feed(targets.device_url(t.name) + FEED_ROOT + msg["feed"], auth(env), http.tls(env, t.prefix),
-                           deadline)
+        return listen.feed(targets.device_url(t.name) + FEED_ROOT + msg["feed"], auth(env),
+                           http.tls(env, t.prefix, t.min_tls), deadline)
     return Target(
         base=lambda env: targets.device_url(t.name),
         auth=auth,
-        ctx=lambda env: http.tls(env, t.prefix),
+        ctx=lambda env: http.tls(env, t.prefix, t.min_tls),
         listen=listen.Listen(target=t.name, problem=feed_problem, read=lambda msg: True,
                              label=lambda msg: FEED_ROOT + msg["feed"], open=subscribe, doc=LISTEN),
         probe=("GET", "/proxy/protect/integration/v1/meta/info"),

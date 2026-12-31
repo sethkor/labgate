@@ -62,6 +62,7 @@ SITE = re.compile(r"[A-Za-z0-9_-]+")
 # A certificate's SHA-256 (unifi-access's and frigate's cert_sha256): 64 hex digits, either case, bare or in colon-separated pairs as
 # openssl x509 -fingerprint prints them (the part after "="); kept lower case without colons
 CERT_SHA256 = re.compile(r"[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31}")
+MIN_TLS = re.compile(r"1\.[23]")   # targets.<name>.min_tls
 KEY_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")   # a secrets.env key a targets.<name>.keys entry names
 # Keys no target's slot may be: the enabled-targets list (labgate.gateway), the 1Password service account's token
 # (an older labgate's fixed name, kept reserved) and, checked once the whole file is read, any secret source's token
@@ -195,8 +196,9 @@ class Config:
 class Target:
     """One targets.<name> entry: type, url (a string, or a list for a type that takes one; None: the target is off),
     site (unifi-network), cert_sha256 (its certificate's pin, lower-case hex; None when unset, and then
-    unifi-access refuses every connection, and frigate checks by chain and name), writes (None: read-only, the default; "open": any write; else a writes.Spec,
-    its presets looked up when the target's module makes it: labgate.writes.resolve), downloads (None: no line, so
+    unifi-access refuses every connection, and frigate checks by chain and name), min_tls (the oldest TLS version its
+    connections may use: "1.2" or "1.3"; None, unset, is 1.2), writes (None: read-only, the default; "open": any
+    write; else a writes.Spec, its presets looked up when the target's module makes it: labgate.writes.resolve), downloads (None: no line, so
     any file may be downloaded, as with "open"; "none": no file; else a writes.Spec whose rules are DownloadRules),
     keys ({slot: secrets.env key},
     the overrides only: key() works out the rest), line (for messages)."""
@@ -205,6 +207,7 @@ class Target:
         self.name, self.line = name, line
         self.type, self.url, self.site, self.writes, self.keys = name, None, None, None, {}
         self.cert_sha256 = None
+        self.min_tls = None
         self.downloads = None
 
     @property
@@ -706,7 +709,7 @@ def _targets(cfg, path, node):
             raise _err(path, knode, f"{where}: no type: line, and {name!r} isn't a type's name "
                                     f"(known: {', '.join(TYPES)})")
         kind = TYPES[t.type]
-        _check_keys(path, e, {"type", "url", "writes", "downloads", "keys"} | kind["keys"], where)
+        _check_keys(path, e, {"type", "url", "min_tls", "writes", "downloads", "keys"} | kind["keys"], where)
         if "url" in e:
             u = e["url"][1]
             if isinstance(u, yaml.SequenceNode):
@@ -726,6 +729,9 @@ def _targets(cfg, path, node):
             t.cert_sha256 = _matching(CERT_SHA256, "the certificate's SHA-256: 64 hex digits, bare or in pairs "
                                       "with colons (openssl x509 -noout -fingerprint -sha256, the part after =)")(
                 path, e["cert_sha256"][1], f"{where}.cert_sha256").replace(":", "").lower()
+        if "min_tls" in e:
+            t.min_tls = _matching(MIN_TLS, "the oldest TLS version to accept: 1.2 (the default) or 1.3")(
+                path, e["min_tls"][1], f"{where}.min_tls")
         if "keys" in e:
             for slot, (sk, sv) in _mapping(path, e["keys"][1], f"{where}.keys").items():
                 if slot not in kind["slots"]:

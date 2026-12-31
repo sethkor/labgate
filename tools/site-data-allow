@@ -5,3 +5,6 @@
 # once it's reviewed and merged. Never add anything that names a site (an address, a host, a MAC): that's what the
 # scan is there to stop. A key's base64 can hold '+', a regex character: write it as '\+'.
 AAAAC3NzaC1lZDI1NTE5AAAAILa6xBpg1/xyymQVt/FSCKfxk4ajOtKzuptJrqa6NJ\+c
+# The RSA-4096 release signing key, for releases after 0.16.0: the same form, without the trailing == (the scan's match
+# stops before it, so a pattern with it never matches)
+AAAAB3NzaC1yc2EAAAADAQABAAACAQDno4INC7ID3ohBfWb1mG2cszxOwO0yFWgNJuSWlW\+Wy\+wkC2wto3YYSrLtrM4XhMmTuQ5Op4S0p1IBWPtBfI7xWnAXbqWB7ZszzmAhswNcUTSZnTdjUzMqqh3gQTOi1HLR7gvMkp113Sfwa2MjWEWLEBHwsTa47w0Q98wQyNSLFtD7pCPLn40JqGtITBqoPVFlVGZnLq1YOMaaFULyZ1AqDRZlxHeNtgpiHfMppVvhnucJgj5DhdyJn9ChUJ7GswUbvyqI4EZd8Jo1xZKMtZtIPsCXpsXAJtSFz4E9OZSoqcQVWwikRYqCXgbafXsAmZ7z/6M7HVDwuyCyJXagWMbF1OltHGx95xj2XcRHMGJZrlEka8\+9ljBjHhCz3sz3coL1\+lFkvPN3I7ZT9OHCtiFRLlQRP\+FdzSRJMA3qf\+L8CDTiJnQZ\+By36MEPCgBWArKylWZi32df2YIKyy1rtlsQ7ONAdUoET575N2mw5V/EL5nVs2hZp9ZmiFp66HJCDAKKrXgIseOnf0XgCrFPYqBTR9AqSbMmKVjF7/XIHPFcJHn1rCsfLQRpcjWSLL8FTellfN7iGEt98nyImCknkls7KU/9YgvmcdazBhDx4Z8Iv3JxexZ0oq3DVPbxHej2ygajAYYSLoPjxx0I6FVE7h88\+YLW1\+N8bKAiZ7Mv7hERFQ

@@ -87,7 +87,7 @@ def make(t):
         return {"Authorization": f"Bearer {env.get(key, '')}"}
 
     def ctx(env):
-        return http.pinned_tls(t.cert_sha256, t.name, urlparse(access_url(env, t)).port or 443)
+        return http.pinned_tls(t.cert_sha256, t.name, urlparse(access_url(env, t)).port or 443, t.min_tls)
     return Target(
         base=base,
         auth=auth,

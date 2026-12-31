@@ -27,7 +27,7 @@ def make(t):
     return Target(
         base=lambda env: targets.device_url(t.name) + "/api2/json",
         auth=lambda env: {"Authorization": f"PBSAPIToken={env.get(tid, '')}:{env.get(secret, '')}"},
-        ctx=lambda env: http.tls(env, t.prefix),
+        ctx=lambda env: http.tls(env, t.prefix, t.min_tls),
         probe=("GET", "/version"),
         unwrap=True,
         read_encoded=TASK_PATHS,

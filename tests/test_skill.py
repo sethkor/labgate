@@ -89,7 +89,7 @@ class Skill(unittest.TestCase):
         self.assertEqual(codes - set(self.doc.exit), set())
         with open(os.path.join(ROOT, "lib", "labgate", "http.py"), encoding="utf-8") as f:
             errors = f.read()
-        for name in ("NotText", "CertNotVerified"):
+        for name in ("NotText", "CertNotVerified", "TlsTooOld"):
             self.assertIn(name, self.text)
             self.assertIn(f"class {name}(", errors)
 

@@ -282,5 +282,5 @@ def feed(url, headers, ctx, deadline):
     except OSError as e:
         bad = http.not_verified(url, ctx, e)
         if bad:
-            raise http.CertNotVerified(bad) from None
+            raise bad from None
         raise

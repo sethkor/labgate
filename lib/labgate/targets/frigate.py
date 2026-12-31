@@ -118,8 +118,8 @@ def make(t):
 
     def ctx(env):
         if t.cert_sha256:
-            return http.pinned_tls(t.cert_sha256, t.name, urlparse(base(env)).port or 443)
-        return http.tls(env, t.prefix)
+            return http.pinned_tls(t.cert_sha256, t.name, urlparse(base(env)).port or 443, t.min_tls)
+        return http.tls(env, t.prefix, t.min_tls)
 
     def auth(env):
         name, secret = env.get(user), env.get(password)

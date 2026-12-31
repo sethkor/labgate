@@ -68,6 +68,8 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
   them to the user if they matter.
 - `CertNotVerified: <host>` means the gateway couldn't verify that device's certificate (expired, wrong name): tell
   the user the reason. Turning verification off is the gateway admin's call, for an emergency only.
+- `TlsTooOld: <host>` means the device didn't agree to the TLS version that `min_tls:` in `labgate.yaml` requires. Tell the
+  user: updating the device or changing that line is theirs to decide.
 - Saving or deleting a device key (`setkey`, `delkey`) is the gateway admin's, from a terminal, never yours.
 - The gateway needs a route to it (LAN or VPN): a cloud session with no route can't use it.
 

@@ -51,6 +51,11 @@ Containers you already have keep theirs, and so does any Debian or Ubuntu machin
 init` now makes a P-384 one, which needs a gateway that's on 0.16.0 and has had its `install-aws.sh` run again. When you're
 ready to replace yours, follow [Replace an older CA](aws.md#replace-an-older-ca): the gateway keeps its AWS access throughout.
 
+**`check` shows each device's TLS version,** at the end of its `cert` line, and its key exchange where the gateway's Python
+can tell. If a script reads those lines, expect the extra text. A new setting, `min_tls: 1.3`, refuses anything older for one
+device. It's off unless you add it ([how](post-quantum.md#check-your-devices)). **Before you go back** to 0.15.2 or older,
+take that line out of `labgate.yaml`: an older labgate doesn't know it, and refuses every call.
+
 **The Claude Code plugin can help set up a new gateway.** Its new skill, `labgate-setup`, guides you through an install.
 You still run the installer and type the device keys yourself. A gateway you already have isn't affected.
 [What's left to you](threat-model.md#an-agent-that-helps-you-set-labgate-up).

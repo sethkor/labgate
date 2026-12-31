@@ -12,8 +12,8 @@ The admin role can set and remove the gateway's credentials. Its key is the most
 
 | Where the key is | Good | Not so good |
 |---|---|---|
-| In a file, with a passphrase | P-384, which NIST, the US standards body, [allows for longer than Ed25519](https://csrc.nist.gov/projects/crypto-transitions) | Someone who copies the file and learns the passphrase has the key |
-| On a security key (FIDO2, such as a YubiKey) | It can't be copied, and you touch the key each time you use it. That can matter more than the kind of key | Most make only Ed25519 or P-256 keys, which NIST disallows after 2027 (the page linked above, read on 31 December 2026; its older draft, IR 8547, had later dates) |
+| In a file, with a passphrase | P-384, which NIST, the US standards body, [allows for longer than Ed25519](#nists-dates) | Someone who copies the file and learns the passphrase has the key |
+| On a security key (FIDO2, such as a YubiKey) | It can't be copied, and you touch the key each time you use it. That can matter more than the kind of key | Most make only Ed25519 or P-256 keys, which NIST [disallows after 2027](#nists-dates) |
 | [In a password manager](#keep-it-in-a-password-manager) | No key file on your disk, and it can ask you before the key is used | Whoever can open the vault can copy it |
 
 ```sh
@@ -42,6 +42,19 @@ also takes a name no device uses, and then nothing reads it. [Each device's guid
 The agent gets its own key and alias the same way, with role `agent` and no `pty`. Set `IdentitiesOnly yes` on both
 aliases so the SSH agent never offers the wrong key.
 
+### NIST's dates
+
+[NIST's page on moving to post-quantum cryptography](https://csrc.nist.gov/projects/crypto-transitions), read on 31 December
+2026, gives these dates:
+
+- **Ed25519 and P-256:** "elliptic-curve cryptography on curves smaller than 384 bits, including P-256 and Ed25519, is
+  deprecated" now, and after 31 December 2027 "those elliptic curves are disallowed".
+- **RSA and P-384:** after 31 December 2028, "other quantum-vulnerable public-key algorithms, such as RSA and
+  elliptic-curve cryptography on P-384 and larger curves, are deprecated". NIST plans to disallow them after 2032.
+
+So the dates go by the kind of key, not by its strength in bits. Older NIST papers (SP 800-57 and the 2024 draft of IR
+8547) went by strength, with RSA of 3072 bits and Ed25519 alike and later dates for both; this page is newer.
+
 ## Keep it in a password manager
 
 Some password managers can hold SSH keys and use them for you: they sign when `ssh` asks, and never hand the key over.
@@ -64,7 +77,7 @@ is used.
    gateway](#one-dedicated-key-per-gateway)). Then a key that leaks, or that you take out, affects that gateway only.
    Choose P-384 if it's offered. 1Password makes [only Ed25519 and RSA
    keys](https://developer.1password.com/docs/ssh/manage-keys): choose **RSA, 4096 bits**, which NIST [allows for longer
-   than Ed25519](https://csrc.nist.gov/projects/crypto-transitions).
+   than Ed25519](#nists-dates).
 2. **Keep the keys in a vault that only you can open.** No service account, script or other automation should be able to
    read it, and above all not your AI agent: whoever can read the vault has the admin keys.
 3. **Turn on its SSH agent,** the part that signs for `ssh` ([1Password's steps](https://developer.1password.com/docs/ssh/agent)).

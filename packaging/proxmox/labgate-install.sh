@@ -24,10 +24,10 @@ PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin; export PATH   # Debian's plain su ke
 
 PROG=labgate-install
 REPO_URL=https://github.com/sethkor/labgate
-ADMIN_DOC=$REPO_URL/blob/main/docs/admin-keys.md
 # Filled in by the release (tools/pin-installer.sh): the release this copy installs, and its tarball's sha256
 PINNED_VERSION=""
 PINNED_SHA256=""
+ADMIN_DOC=$REPO_URL/blob/${PINNED_VERSION:-main}/docs/admin-keys.md   # as of the release this copy installs
 
 WRAPPER=/usr/local/bin/labgate-ssh
 TYPES=(unifi-network unifi-protect unifi-access home-assistant proxmox-ve proxmox-backup frigate)

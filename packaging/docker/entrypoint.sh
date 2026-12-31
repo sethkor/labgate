@@ -14,7 +14,7 @@ die() { echo "labgate: $*" >&2; exit 1; }
 
 IN=/files
 keys=${LABGATE_KEYS:-$IN/authorized_keys} config=${LABGATE_CONFIG:-$IN/labgate.yaml}   # docker run -e, if elsewhere
-args=(--no-auto-updates --keys "$keys")
+args=(--no-auto-updates --keys "$keys") any=()
 
 case ${LABGATE_TRY:-0} in
   1)
@@ -24,7 +24,7 @@ case ${LABGATE_TRY:-0} in
 * volumes. Use test credentials, and see docs/docker.md to run it for real.                    *
 ************************************************************************************************
 WARN
-    args+=(--allow-any-source) ;;
+    any=(--allow-any-source) ;;
   0)
     for d in /etc/labgate /var/lib/labgate; do
       mountpoint -q "$d" || die "$d isn't on a volume, so your settings and device keys would go with this container:" \
@@ -38,14 +38,25 @@ esac
 [[ ! -e $IN/slack-webhook ]] || args+=(--slack-webhook "$IN/slack-webhook")
 [[ ! -e $IN/slack-webhook-routine ]] || args+=(--slack-routine-webhook "$IN/slack-webhook-routine")
 
-# One SSH host key, made at the first start and kept on the volume, so clients still know the gateway after an upgrade
-# (never in the image: everyone who has the image would have it)
+# The SSH host key, made at the first start and kept on the volume, so clients still know the gateway after an upgrade
+# (never in the image: everyone who has the image would have it). A new gateway gets a P-384 one. Every key that's there
+# is used and none is replaced: gateways made by 0.15.2 and earlier have an Ed25519 one, which their clients know
+ssh_dir=/etc/labgate/ssh
 install -d -m 0755 -o root -g root /etc/labgate
-install -d -m 0700 -o root -g root /etc/labgate/ssh
-host_key=/etc/labgate/ssh/ssh_host_ed25519_key
-[[ -s $host_key ]] || { rm -f "$host_key" "$host_key.pub"; ssh-keygen -q -t ed25519 -N '' -C labgate -f "$host_key"; }
+install -d -m 0700 -o root -g root "$ssh_dir"
+host_keys=()
+for f in "$ssh_dir"/ssh_host_*_key; do [[ ! -s $f ]] || host_keys+=("$f"); done
+if (( ! ${#host_keys[@]} )); then
+  # A new gateway: DSA and short RSA keys are refused, before there's a host key. Later starts only warn about one, so
+  # a new image never shuts out a key that worked with the last
+  /usr/src/labgate/install.sh --check-keys --keys "$keys" ${any[@]+"${any[@]}"} >&2
+  host_keys=("$ssh_dir/ssh_host_ecdsa_key")
+  rm -f "${host_keys[0]}" "${host_keys[0]}.pub"
+  ssh-keygen -q -t ecdsa -b 384 -N '' -C labgate -f "${host_keys[0]}"
+fi
+printf 'HostKey %s\n' "${host_keys[@]}" > /etc/ssh/sshd_config.d/10-labgate-host-key.conf
 
-/usr/src/labgate/install.sh "${args[@]}"
+/usr/src/labgate/install.sh "${args[@]}" ${any[@]+"${any[@]}"} --allow-old-keys
 [[ ${LABGATE_TRY:-0} == 1 ]] || /usr/local/sbin/labgate-container --check-from "$keys"
-echo "labgate: this gateway's SSH host key is $(ssh-keygen -lf "$host_key")"
+for f in "${host_keys[@]}"; do echo "labgate: this gateway's SSH host key is $(ssh-keygen -lf "$f")"; done
 exec /usr/local/sbin/labgate-container

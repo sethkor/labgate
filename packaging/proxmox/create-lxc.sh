@@ -13,7 +13,7 @@ set -euo pipefail
 PROG=labgate-create-lxc
 REPO_URL=https://github.com/sethkor/labgate
 VMID="" HOSTNAME_="labgate" STORAGE="local-lvm" DISK_GB=2 BRIDGE="vmbr0" VLAN="" IP="dhcp" GW=""
-TEMPLATE_STORAGE="local" DEBIAN=13 TARBALL="" VERSION="" SHA256="" KEYS="" CONFIG="" ANY_SOURCE="" DRY_RUN=0 START_TIMEOUT=120
+TEMPLATE_STORAGE="local" DEBIAN=13 TARBALL="" VERSION="" SHA256="" KEYS="" CONFIG="" ANY_SOURCE="" OLD_KEYS="" DRY_RUN=0 START_TIMEOUT=120
 
 usage() {
   cat <<EOF
@@ -23,6 +23,7 @@ Usage: $0 --keys FILE (--version vX.Y.Z --sha256 HEX | --tarball FILE) [options]
   --sha256 HEX             the release tarball's sha256
   --tarball FILE           a release tarball you already have (its sha256 is printed; --sha256 checks it)
   --allow-any-source       accept keys without from=, or with a network wider than a /8 or /16 (0.0.0.0/0, ::/0; not recommended)
+  --allow-old-keys         accept a DSA key, or an RSA key that's too short, with a warning (only to keep one already in use)
   --config FILE            the gateway's labgate.yaml (default: the release's example, edit it after)
   --vmid N                 container ID (default: the cluster's next free ID)
   --hostname NAME          (default: $HOSTNAME_)
@@ -44,6 +45,7 @@ while [[ $# -gt 0 ]]; do
   case $1 in
     --keys) KEYS=${2:?}; shift 2 ;;
     --allow-any-source) ANY_SOURCE=1; shift ;;
+    --allow-old-keys) OLD_KEYS=1; shift ;;
     --version) VERSION=${2:?}; shift 2 ;;
     --sha256) SHA256=${2:?}; shift 2 ;;
     --tarball) TARBALL=${2:?}; shift 2 ;;
@@ -119,7 +121,8 @@ fi
 # The keys checked by the release's own install.sh before a container exists (it checks them again inside)
 if (( ! DRY_RUN )); then
   tar -xzf "$TARBALL" -C "$work" --strip-components=1 --wildcards '*/install.sh' || die "$TARBALL has no install.sh"
-  bash "$work/install.sh" --check-keys --keys "$KEYS" ${ANY_SOURCE:+--allow-any-source} || die "fix --keys first: nothing created"
+  bash "$work/install.sh" --check-keys --keys "$KEYS" ${ANY_SOURCE:+--allow-any-source} ${OLD_KEYS:+--allow-old-keys} ||
+    die "fix --keys first: nothing created"
 fi
 
 # 2. The Debian template (the newest debian-<N>-standard Proxmox offers), downloaded once
@@ -164,7 +167,7 @@ if (( ! DRY_RUN )); then
 fi
 run pct push "$VMID" "$TARBALL" /root/labgate.tar.gz --perms 0600
 run pct push "$VMID" "$KEYS" /root/labgate-keys --perms 0600
-args=(--keys /root/labgate-keys ${ANY_SOURCE:+--allow-any-source})
+args=(--keys /root/labgate-keys ${ANY_SOURCE:+--allow-any-source} ${OLD_KEYS:+--allow-old-keys})
 if [[ -n $CONFIG ]]; then
   run pct push "$VMID" "$CONFIG" /root/labgate-labgate.yaml --perms 0600
   args+=(--config /root/labgate-labgate.yaml)

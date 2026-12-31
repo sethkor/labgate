@@ -74,13 +74,38 @@ if docker run --rm -v "$t/anywhere:/files/authorized_keys:ro" -v /etc/labgate -v
 fi
 grep -q 'key without from=' "$t/out" || fail "no reason given: $(cat "$t/out")"
 ok "a key without from= is refused"
+# A new gateway: an RSA key that's too short is refused at every start, not only the first; its host key is P-384
+ssh-keygen -q -t rsa -b 2048 -N '' -f "$t/short"
+short() {
+  printf 'restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" %s\n' "$(cut -d' ' -f1,2 "$t/short.pub")"
+}
+short > "$t/short-keys"
+new=$(docker create -v "$t/short-keys:/files/authorized_keys:ro" -v /etc/labgate -v /var/lib/labgate "$image")
+for _ in 1 2; do
+  rc=0; docker start -a "$new" > "$t/out" 2>&1 || rc=$?
+  [[ $rc != 0 ]] || fail "a new gateway took an RSA key of 2048 bits"
+  grep -q 'an RSA key of 2048 bits' "$t/out" || fail "no reason given: $(cat "$t/out")"
+done
+docker rm -f -v "$new" >/dev/null
+new=$(docker run -d -v "$t/labgate:/files:ro" -v /etc/labgate -v /var/lib/labgate "$image")
+for _ in $(seq 45); do
+  docker logs "$new" > "$t/out" 2>&1
+  if grep -q 'labgate-container: ready' "$t/out"; then break; fi
+  sleep 1
+done
+docker rm -f -v "$new" >/dev/null
+grep -q "^labgate: this gateway's SSH host key is 384 SHA256:.*(ECDSA)" "$t/out" ||
+  fail "not a P-384 host key: $(cat "$t/out")"
+ok "a new gateway refuses an RSA key that's too short, and makes a P-384 host key"
 
 # --- An older version first -----------------------------------------------------------------------------------------
-# The same image, calling itself 0.6.0: the upgrade below then takes each version's step
+# The same image, calling itself 0.6.0: the upgrade below then takes each version's step. Its host key is Ed25519, as
+# 0.15.2 and earlier made it
 docker build -q -t labgate-test:old - >/dev/null <<EOF
 FROM $image
 RUN sed -i 's/^__version__ = .*/__version__ = "0.6.0"/' /usr/src/labgate/lib/labgate/__init__.py \
-      /etc/labgate/lib/labgate/__init__.py
+      /etc/labgate/lib/labgate/__init__.py \
+ && sed -i 's/ssh_host_ecdsa_key/ssh_host_ed25519_key/; s/-t ecdsa -b 384/-t ed25519/' /usr/local/sbin/labgate-entrypoint
 EOF
 use labgate-test:old
 up
@@ -131,8 +156,13 @@ EOF
 docker exec -i labgate sh -c 'cat > /etc/labgate/lib/plugins/tick.py' < "$repo/tests/fixtures/docker-tick.py"
 host_key=$(in_box cat /etc/labgate/ssh/ssh_host_ed25519_key.pub)
 version=$(cat "$repo/VERSION")
+short >> "$t/labgate/authorized_keys"   # as if a version that took it had it: the upgrade mustn't lock it out
 use "$image"
 up   # known_hosts is kept, so a new host key would stop this
+gw 192.0.2.10 short help >/dev/null || fail "a short RSA key that was in use is locked out by the upgrade"
+has 'warning: .*an RSA key of 2048 bits' || fail "the log doesn't warn about the short RSA key"
+if in_box test -e /etc/labgate/ssh/ssh_host_ecdsa_key; then fail "a second host key was made"; fi
+ok "an upgrade keeps a short RSA key working, with a warning"
 started=$SECONDS
 [[ $(in_box cat /etc/labgate/ssh/ssh_host_ed25519_key.pub) == "$host_key" ]] || fail "the SSH host key changed"
 in_box grep -qx 'UNIFI_NETWORK_API_KEY=a-fake-key' /var/lib/labgate/.config/labgate/secrets.env ||

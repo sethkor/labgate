@@ -18,6 +18,23 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.15.2 to 0.16.0
+
+**Nobody's key stops working.** `install.sh` now refuses a *new* DSA key, and a new RSA key under 3072 bits. One that's
+already installed stays, with a warning when you give `install.sh` your keys file again, so you can replace it when it
+suits you ([which kinds of key work](admin-keys.md#which-kinds-of-key-work), [how to replace one](admin-keys.md#rotation)).
+
+- **If you build a new gateway with your old keys file** (with `create-lxc.sh`, cloud-init or your own image, say) and it
+  has such a key, it's refused, because the new machine can't tell that you already use it. Add `--allow-old-keys` to
+  `install.sh` or `create-lxc.sh`, or replace the key first.
+- **In Docker,** nothing to do: a gateway that has run before only warns.
+
+**A new gateway in Docker makes a P-384 SSH host key,** not an Ed25519 one. Yours keeps the key it has, so `ssh` doesn't
+warn you about a changed key. **Going back** to 0.15.2 or older with a gateway you first started on this version makes a
+second, Ed25519 host key, so `ssh` warns that the key has changed: compare it with the one in `docker logs labgate`.
+
+**The guided installer** takes OpenSSH's post-quantum keys, and makes a P-384 key when you ask it to make one.
+
 ## From 0.15.0 to 0.15.1
 
 **Live video from UniFi Protect opens in a window.** Ask your agent *"Show me the front door live"*. The new tool,

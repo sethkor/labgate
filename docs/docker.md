@@ -64,7 +64,7 @@ docker logs labgate
 ```
 
 Look for the line `labgate-container: ready`. The one before it gives the gateway's SSH host key, `SHA256:` and some
-letters: check that `ssh` shows the same one the first time it connects. If something's wrong with your keys file, the
+letters (a gateway first started with 0.15.2 or earlier keeps the Ed25519 key it has; a new one makes a P-384 key): check that `ssh` shows the same one the first time it connects. If something's wrong with your keys file, the
 log names the line, and Docker keeps starting labgate again until you put it right.
 
 **5. Say which devices you have.** It asks a few questions, then writes the settings:

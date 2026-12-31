@@ -661,6 +661,10 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
+**From 0.15.2 to 0.16.0:** nothing to change. `install.sh` refuses new DSA keys and new RSA keys under 3072 bits. One you
+already use keeps working, with a warning, but give `--allow-old-keys` if you build a new gateway with it
+([details](docs/upgrading.md#from-0152-to-0160)).
+
 **From 0.15.1 to 0.15.2:** nothing to change, and no need to upgrade a gateway that works. The guided installer now also
 installs on a Debian machine without Proxmox VE, labgate installs on Ubuntu Server 24.04 and 26.04 LTS too, and you can
 run it in [Docker](docs/docker.md). If you tried it in Docker before, a rebuilt image needs `-e LABGATE_TRY=1`

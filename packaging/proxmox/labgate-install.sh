@@ -279,7 +279,36 @@ check_from() {
   VAL=$(IFS=,; echo "${out[*]}")
 }
 
-KEY_RE='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:blank:]]+[A-Za-z0-9+/]+=*([[:blank:]].*)?$'
+# OpenSSH's own names for them (ssh -Q key): the two ssh-mldsa ones are its post-quantum hybrids
+KEY_RE='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|ssh-mldsa44-ed25519|ssh-mldsa87-p384|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp(256|384)@openssh\.com)[[:blank:]]+[A-Za-z0-9+/]+=*([[:blank:]].*)?$'
+MIN_RSA_BITS=3072   # install.sh's
+
+# key_fields BASE64: a public key's base64 as its fields, in hex, in FIELDS (the first is the key's type); fails if the
+# base64 isn't whole fields from its start to its end (a key copied in part). The same in install.sh and
+# packaging/proxmox/labgate-install.sh.
+key_fields() {
+  local hex len
+  FIELDS=()
+  hex=$(base64 -d <<<"$1" 2>/dev/null | od -An -v -tx1 | tr -d ' \n') || return 1
+  while [[ -n $hex ]]; do
+    [[ ${hex:0:8} =~ ^0000[0-9a-f]{4}$ ]] || return 1   # a field's length: no real key has one over 64 KiB
+    len=$((16#${hex:0:8} * 2)) hex=${hex:8}
+    (( ${#hex} >= len )) || return 1
+    FIELDS+=("${hex:0:len}") hex=${hex:len}
+  done
+  (( ${#FIELDS[@]} > 0 ))
+}
+
+# rsa_bits BASE64: the size of the ssh-rsa key BASE64 in BITS; fails if it doesn't read as one. The same in both, too.
+rsa_bits() {
+  local n
+  key_fields "$1" && [[ ${#FIELDS[@]} == 3 && ${FIELDS[0]} == 7373682d727361 ]] || return 1   # "ssh-rsa", e, n
+  n=${FIELDS[2]}
+  while [[ $n == 0* ]]; do n=${n#0}; done
+  [[ -n $n ]] || return 1
+  BITS=$(( (${#n} - 1) * 4 ))
+  case $n in 1*) BITS=$((BITS + 1)) ;; [23]*) BITS=$((BITS + 2)) ;; [4-7]*) BITS=$((BITS + 3)) ;; *) BITS=$((BITS + 4)) ;; esac
+}
 
 # A public key: a file (its first key line) or the line itself. VAL is "type base64", without the comment.
 check_pubkey() {
@@ -291,18 +320,38 @@ check_pubkey() {
       ERR="$text is a private key: give the public one (the .pub file next to it); never copy a private key around"
       return 1
     fi
-    line=$(grep -m1 -E "$KEY_RE" "$text" || true)
+    line=$(grep -m1 -E "$KEY_RE" "$text" || grep -m1 '^ssh-dss ' "$text" || true)
   else
     [[ $text != *'PRIVATE KEY'* ]] || { ERR="that's a private key: give the public one (the .pub file's line)"; return 1; }
     line=$text
   fi
-  [[ $line =~ $KEY_RE ]] || { ERR="not an SSH public key: it starts ssh-ed25519 AAAA... (the .pub file's one line), or give the .pub file's path"; return 1; }
+  [[ $line != ssh-dss\ * ]] || { ERR="that's a DSA key (ssh-dss), which OpenSSH stopped accepting years ago. Make a new key: ssh-keygen -t ecdsa -b 384"; return 1; }
+  [[ $line =~ $KEY_RE ]] || { ERR="not an SSH public key: it starts with its type, like ecdsa-sha2-nistp384 AAAA... (the .pub file's one line), or give the .pub file's path"; return 1; }
   local a b
   read -r a b _ <<<"$line"
-  if command -v ssh-keygen >/dev/null && ! ssh-keygen -l -f /dev/stdin <<<"$a $b" >/dev/null 2>&1; then
+  # Its base64 starts with the same type. ssh-keygen checks the rest, if it knows the type: this machine's may be older
+  # than the agent's
+  if ! key_fields "$b" || [[ ${FIELDS[0]} != "$(printf %s "$a" | od -An -v -tx1 | tr -d ' \n')" ]] ||
+     { ssh -Q key 2>/dev/null | grep -xF -- "$a" >/dev/null && ! ssh-keygen -l -f /dev/stdin <<<"$a $b" >/dev/null 2>&1; }; then
     ERR="that key doesn't read as an SSH public key (copied in part?)"; return 1
   fi
+  if [[ $a == ssh-rsa ]]; then
+    rsa_bits "$b" || { ERR="that key doesn't read as an RSA key (copied in part?)"; return 1; }
+    (( BITS >= MIN_RSA_BITS )) ||
+      { ERR="that's an RSA key of $BITS bits, which is too short: RSA keys need at least $MIN_RSA_BITS. Make a new key: ssh-keygen -t ecdsa -b 384"; return 1; }
+  fi
   VAL="$a $b"
+}
+
+# newer_key KEY WHOSE: say so if KEY is of a type only a recent OpenSSH takes, since the gateway's has to know it too
+newer_key() {
+  local need
+  case $1 in
+    ssh-mldsa44-ed25519\ *) need=10.6 ;;
+    ssh-mldsa87-p384\ * | sk-ecdsa-sha2-nistp384@*) need=10.7 ;;
+    *) return 0 ;;
+  esac
+  say "warning: $2 key is of the type ${1%% *}, which can log in only if the gateway has OpenSSH $need or later too. Debian 13, for one, came with 10.0. If the gateway's is older, use another key: ssh-keygen -t ecdsa -b 384"
 }
 
 check_vmid() { [[ $1 =~ ^[1-9][0-9]{2,8}$ ]] || { ERR="a container ID is a number, 100 or more"; return 1; }; VAL=$1; }
@@ -471,7 +520,7 @@ gen_agent_key() {
   local kdir
   [[ -z $AGENT_KEY ]] || die "--agent-key or --generate-agent-key, not both"
   if (( DRY_RUN )); then
-    AGENT_KEY="ssh-ed25519 DryRunNoKeyMade"
+    AGENT_KEY="ecdsa-sha2-nistp384 DryRunNoKeyMade"
     say "would make the agent's key pair, show its private key once before $BEFORE (on a terminal, then wait for Enter), and keep neither"
     return 0
   fi
@@ -479,7 +528,7 @@ gen_agent_key() {
   command -v ssh-keygen >/dev/null || die "no ssh-keygen here to make a key: make it on the agent machine and give its .pub"
   kdir=$(mktemp -d "$([[ -d /dev/shm ]] && echo /dev/shm || echo "${TMPDIR:-/tmp}")/labgate-key.XXXXXX")
   trap 'rm -rf "$kdir"' EXIT; trap 'rm -rf "$kdir"; exit 130' INT TERM   # never left behind, even on Ctrl-C
-  ssh-keygen -q -t ed25519 -N "" -C "labgate agent" -f "$kdir/k" </dev/null || { rm -rf "$kdir"; die "ssh-keygen failed"; }
+  ssh-keygen -q -t ecdsa -b 384 -N "" -C "labgate agent" -f "$kdir/k" </dev/null || { rm -rf "$kdir"; die "ssh-keygen failed"; }
   AGENT_PRIV=$(cat "$kdir/k")
   AGENT_KEY=$(cut -d' ' -f1,2 "$kdir/k.pub")
   rm -rf "$kdir"
@@ -489,8 +538,8 @@ check_key_or_make() { if [[ $1 == make ]]; then VAL="make"; else check_pubkey "$
 if (( GEN_AGENT_KEY )); then
   gen_agent_key
 elif [[ -z $AGENT_KEY ]] && (( INTERACTIVE )); then
-  note "Its SSH public key. Best made on the agent machine itself: ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw
-then paste the line from ~/.ssh/labgate_gw.pub here (it starts ssh-ed25519), or give that file's path.
+  note "Its SSH public key. Best made on the agent machine itself: ssh-keygen -t ecdsa -b 384 -f ~/.ssh/labgate_gw
+then paste the line from ~/.ssh/labgate_gw.pub here (it starts ecdsa-sha2-nistp384), or give that file's path.
 No key yet? Type make and one is made here: its private key is shown once, after you say yes
 and before $BEFORE, for you to copy; it's never kept."
   ask AGENT_KEY --agent-key "The agent's public key, its .pub file, or make" "" check_key_or_make
@@ -498,9 +547,11 @@ and before $BEFORE, for you to copy; it's never kept."
 else
   ask AGENT_KEY --agent-key "The agent's public key" "" check_pubkey
 fi
+newer_key "$AGENT_KEY" "the agent's"
 
 note "2. Your admin key: lets you change device keys later (ssh -t ... setkey). Make it on the computer you work from,
-never on the agent machine (its whole point is that the agent can't use it): ssh-keygen -t ed25519 -f ~/.ssh/labgate_gw_admin"
+never on the agent machine (its whole point is that the agent can't use it):
+ssh-keygen -t ecdsa -b 384 -f ~/.ssh/labgate_gw_admin"
 if [[ -z $ADMIN_KEY ]] && (( ! NO_ADMIN )); then
   if (( INTERACTIVE )); then
     if ! yes_no "Add an admin key now?" y; then
@@ -513,6 +564,7 @@ if [[ -z $ADMIN_KEY ]] && (( ! NO_ADMIN )); then
 fi
 if (( ! NO_ADMIN )); then
   ask ADMIN_KEY --admin-key "Your admin public key (the .pub line or file)" "" check_pubkey
+  newer_key "$ADMIN_KEY" "your admin"
   [[ ${ADMIN_KEY#* } != "${AGENT_KEY#* }" ]] || die "the admin key is the agent's key: the admin key must be a different one, kept off the agent machine"
   ask ADMIN_ADDRESS --admin-address "The address the gateway sees the computer you work from connect from (IP address or DNS name; see step 1)" "" check_from
   [[ -z $RESOLVED_NOTE ]] || say "${RESOLVED_NOTE%; }"
@@ -1027,10 +1079,19 @@ if (( HERE )); then
   read -ra addrs <<<"$all"
   (( ${#addrs[@]} < 2 )) || MORE="This machine has several addresses (${addrs[*]}): use the one the agent can reach."
 fi
-HOSTKEY=$("${IN[@]}" ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | awk '{print $2}') || HOSTKEY=""
+# Every host key the gateway has, whatever its type: which one ssh shows depends on the agent's ssh. Lines like
+# "SHA256:... (ECDSA)"
+# shellcheck disable=SC2016   # $f is for the shell in the container
+HOSTKEYS=$("${IN[@]}" sh -c 'for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -l -f "$f"; done' 2>/dev/null |
+  awk '$2 ~ /^SHA256:/ {print $2, $NF}') || true   # one unreadable file doesn't hide the others
 TRUST="The first time, ssh asks whether to trust the gateway."
-[[ -z $HOSTKEY ]] || TRUST="The first time, ssh asks whether to trust the gateway: its key's fingerprint is $HOSTKEY,
+if [[ $HOSTKEYS == *$'\n'* ]]; then
+  TRUST="The first time, ssh asks whether to trust the gateway, and shows its key's fingerprint. Say yes only if it's one of these:
+  ${HOSTKEYS//$'\n'/$'\n'  }"
+elif [[ -n $HOSTKEYS ]]; then
+  TRUST="The first time, ssh asks whether to trust the gateway: its key's fingerprint is ${HOSTKEYS% *},
 so say yes only if that's the one it shows."
+fi
 case $DEVICE_TYPE in
   unifi-network) FIRST="$DEVICE_NAME GET /proxy/network/integration/v1/sites --jq '.data[].name'" WHAT="its sites' names" ;;
   unifi-protect) FIRST="$DEVICE_NAME GET /proxy/protect/integration/v1/meta/info" WHAT="Protect's version" ;;

@@ -54,6 +54,29 @@ restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ssh-ed
 `authorized_keys` is root-owned on the gateway. No role, admin included, can change it through the gateway: add,
 replace or remove a key from the gateway's host (or your configuration management), never over the gateway's SSH.
 
+## Which kinds of key work
+
+This goes for the agent's key and the admin key alike. The type is the first word in the `.pub` file.
+
+| Type | How to make it | Taken? |
+|---|---|---|
+| `ecdsa-sha2-nistp384` | `ssh-keygen -t ecdsa -b 384` | Yes, and it works with every OpenSSH labgate runs on |
+| `ssh-rsa` | `ssh-keygen -t rsa -b 4096` | Yes, from 3072 bits. For a program that can't use an ECDSA key |
+| `ssh-ed25519`, `ecdsa-sha2-nistp256` | | Yes |
+| `ssh-mldsa44-ed25519` | `ssh-keygen -t mldsa44-ed25519` | Yes, if **both** the gateway and the computer with the key have OpenSSH 10.6 or later |
+| `ssh-mldsa87-p384` | `ssh-keygen -t mldsa87-p384` | Yes, if both have OpenSSH 10.7 or later |
+| `sk-…`, on a security key | `ssh-keygen -t ed25519-sk` | Yes |
+| `ssh-rsa` under 3072 bits, `ssh-dss` (DSA) | | No, unless it's already in use |
+
+The two `mldsa` types are OpenSSH's post-quantum hybrids. To see whether a computer has them, run `ssh -Q key` there
+(`ssh -V` gives its version). Debian 13 came with OpenSSH 10.0, which doesn't. `install.sh` installs such a key anyway
+and warns you, but it can't log in until the gateway's OpenSSH knows it, so keep a key of another type beside it.
+
+**A short RSA key you already use keeps working after an upgrade.** `install.sh` warns about it when you give it your
+keys file, and doesn't remove it. To replace it, follow [Rotation](#rotation). When you build a new gateway with that
+key, `install.sh` and `create-lxc.sh` refuse it, unless you add `--allow-old-keys`. A DSA key can't log in with
+OpenSSH's defaults anyway: take its line out.
+
 ## What a stolen admin key gives
 
 It can set or remove any credential, and make any call: `writes:` doesn't limit the admin role. It can't point a device at

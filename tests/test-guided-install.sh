@@ -111,9 +111,10 @@ esac
 case $1 in
   getent) exit 0 ;;
   hostname) [[ ${STUB_FAIL:-} != hostname ]] || exit 1; echo "192.0.2.50 "; exit 0 ;;
-  ssh-keygen) echo "256 SHA256:stubhostkey root@labgate (ED25519)"; exit 0 ;;
   rm) exit 0 ;;   # kept, to be checked
-  sh) exec sh -c "${3//\/root\//$R/root/}" ;;
+  sh) # the host keys' fingerprints, the last file unreadable
+    [[ $3 != *ssh_host_* ]] || { echo "384 SHA256:stubhostkey root@labgate (ECDSA)"; echo "${STUB_HOSTKEY2:-}"; exit 1; }
+    exec sh -c "${3//\/root\//$R/root/}" ;;
   */install.sh)   # install.sh, faked: the code, the config and the webhook into place
     [[ ${STUB_FAIL:-} != install ]] || { echo "install failed (stub)" >&2; exit 1; }
     [[ ${STUB_FAIL:-} != TERM && ${STUB_FAIL:-} != HUP ]] || { kill -s "$STUB_FAIL" "$PPID"; exit 0; }   # create-lxc.sh
@@ -204,7 +205,7 @@ expect "--device-tls-insecure stored as its override" "grep -qx 'UNIFI_NETWORK_T
 expect "the device key never on a command line" "! grep -q test-api-key-1234 '$STUB_LOG' && ! grep -q test-api-key-1234 '$T/out'"
 expect "check ran in the container as the gateway user" "grep -q 'runuser -u labgate -- env -i HOME=/var/lib/labgate .*/etc/labgate/labgate-api check' '$STUB_LOG'" "$STUB_LOG"
 expect "the finish: Host labgate block, the first read, the admin alias, the host key" \
-  "grep -qx 'Host labgate' '$T/out' && grep -qx '  HostName 192.0.2.50' '$T/out' && grep -qx '  User labgate' '$T/out' && grep -q \"ssh labgate unifi-network GET /proxy/network/integration/v1/sites --jq '.data\\[\\].name'\" '$T/out' && grep -qx 'Host labgate-admin' '$T/out' && grep -q 'SHA256:stubhostkey' '$T/out'" "$T/out"
+  "grep -qx 'Host labgate' '$T/out' && grep -qx '  HostName 192.0.2.50' '$T/out' && grep -qx '  User labgate' '$T/out' && grep -q \"ssh labgate unifi-network GET /proxy/network/integration/v1/sites --jq '.data\\[\\].name'\" '$T/out' && grep -qx 'Host labgate-admin' '$T/out' && grep -qF \"its key's fingerprint is SHA256:stubhostkey,\" '$T/out'" "$T/out"
 
 # --- proxmox-ve, a DNS name for the agent, a generated agent key, Slack, no admin key --------------------------------
 # On a terminal: a generated private key is shown only on one
@@ -223,7 +224,7 @@ k=$STUB_ROOT/root/labgate-keys
 expect "a DNS name is looked up: from= has its addresses, not the name" \
   "grep -q 'restrict,from=\"[^\"]*127.0.0.1' '$k' && ! grep -q localhost '$k' && grep -q 'localhost is .*127.0.0.1' '$T/out'" "$T/out"
 expect "the generated agent key: in the keys file, its private key shown once, nothing kept" \
-  "[[ \$(grep -c 'BEGIN OPENSSH PRIVATE KEY' '$T/out') == 1 ]] && [[ \$(grep -c 'command=\"$w agent\" ssh-ed25519 ' '$k') == 1 ]] && ! compgen -G '/dev/shm/labgate-key.*' >/dev/null" "$T/out"
+  "[[ \$(grep -c 'BEGIN OPENSSH PRIVATE KEY' '$T/out') == 1 ]] && [[ \$(grep -c 'command=\"$w agent\" ecdsa-sha2-nistp384 ' '$k') == 1 ]] && ! compgen -G '/dev/shm/labgate-key.*' >/dev/null" "$T/out"
 expect "no admin key line" "! grep -q 'labgate-ssh admin' '$k'"
 expect "fixed address, gateway and VLAN passed to the container" \
   "grep -q '^pct create 456 .*--net0 name=eth0,bridge=vmbr0,ip=192.0.2.60/24,firewall=1,gw=192.0.2.1,tag=20' '$STUB_LOG'" "$STUB_LOG"
@@ -236,12 +237,16 @@ expect "proxmox-ve's first read" "grep -q 'ssh labgate pve GET /version' '$T/out
 
 # --- unifi-access: its API's port and its certificate pin ------------------------------------------------------------
 fresh
-bash "$inst" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key \
+STUB_HOSTKEY2="256 SHA256:stubother root@labgate (ED25519)" \
+  bash "$inst" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent.pub" --no-admin-key \
   --device-type unifi-access --device-name door --device-address 127.0.0.1 \
   --device-cert-sha256 "sha256 Fingerprint=$(printf 'AB:%.0s' {1..31})AB" --device-key-file "$T/devkey" > "$T/out" 2>&1
 y=$STUB_ROOT/etc/labgate/labgate.yaml
 expect "unifi-access: port 12445, the pin as openssl prints it, the token stored" \
   "grep -q 'url: \"https://127.0.0.1:12445\"' '$y' && grep -q 'cert_sha256: \"AB:' '$y' && grep -qx 'DOOR_TOKEN=test-api-key-1234' '$STUB_ROOT/var/lib/labgate/.config/labgate/secrets.env'" "$T/out"
+
+expect "a gateway with several host keys: every fingerprint, with its type" \
+  "grep -q \"only if it's one of these\" '$T/out' && grep -qx '  SHA256:stubhostkey (ECDSA)' '$T/out' && grep -qx '  SHA256:stubother (ED25519)' '$T/out'" "$T/out"
 
 # --- frigate: its port, a user name beside the password, and a pin only when it's given ------------------------------
 fresh
@@ -288,6 +293,47 @@ refused "must be 64 lower-case hex" "a malformed sha256" --non-interactive --ver
   --agent-address 192.0.2.10 "${good[@]}"
 refused "is a private key" "a private key as the agent's" "${base[@]}" --agent-address 192.0.2.10 --agent-key "$T/agent" \
   --no-admin-key --device-type unifi-network --device-url https://192.0.2.1 --device-key-file "$T/devkey"
+# Kinds of key. install.sh's own check has its tests in test-install-keys.sh; what the two share is the same text
+for f in key_fields rsa_bits; do
+  for s in "$inst" "$repo/install.sh"; do sed -n "/^$f() {/,/^}/p" "$s"; done > "$T/fn"
+  n=$(wc -l < "$T/fn")
+  expect "$f is the same here and in install.sh" \
+    "(( n > 4 )) && cmp -s <(head -n $((n / 2)) '$T/fn') <(tail -n $((n / 2)) '$T/fn')" "$T/fn"
+done
+expect "the shortest RSA key taken is the same here and in install.sh" \
+  "[[ \$(grep -ho '^MIN_RSA_BITS=[0-9]*' '$inst' '$repo/install.sh' | uniq -c | awk '{print \$1}') == 2 ]]"
+key_args() {  # key_args <.pub file>: every answer, with that agent key, in kargs
+  kargs=("${base[@]}" --agent-address 192.0.2.10 --agent-key "$1" --no-admin-key --device-type unifi-network
+         --device-url https://192.0.2.1 --device-key-file "$T/devkey")
+}
+for bits in 2048 3072; do ssh-keygen -q -t rsa -b "$bits" -N "" -C x -f "$T/rsa$bits" </dev/null; done
+printf 'ssh-%s AAAAB3NzaC1kc3M= x\n' dss > "$T/dsa.pub"
+printf 'ssh-%s %s x\n' ed25519 "$(cut -d' ' -f2 "$T/rsa3072.pub")" > "$T/mixed.pub"
+sed 's/^\(.\{200\}\).*/\1/' "$T/rsa3072.pub" > "$T/part.pub"
+for k in "rsa2048:that's an RSA key of 2048 bits, which is too short" "dsa:that's a DSA key" \
+         "mixed:doesn't read as an SSH public key" "part:doesn't read as an SSH public key"; do
+  key_args "$T/${k%%:*}.pub"
+  refused "${k#*:}" "a key refused: ${k%%:*}" "${kargs[@]}"
+done
+key_args "$T/rsa3072.pub"
+fresh
+bash "$inst" "${kargs[@]}" --dry-run > "$T/out" 2>&1; rc=$?
+expect "an RSA key of 3072 bits is taken" "[[ $rc == 0 ]] && ! grep -q 'only if the gateway has OpenSSH' '$T/out'" "$T/out"
+# The post-quantum hybrids, made up (zeros in the shape of one), as not every OpenSSH these tests run on can make them:
+# an ssh that knows neither, as Proxmox VE 9's and Debian 13's don't
+mkdir "$T/oldssh"; printf '#!/bin/sh\necho ssh-ed25519\n' > "$T/oldssh/ssh"; chmod +x "$T/oldssh/ssh"
+for k in "ssh-mldsa44-ed25519 1344 10.6" "ssh-mldsa87-p384 2693 10.7"; do
+  read -r type n need <<<"$k"
+  python3 -I -c 'import base64, struct, sys
+t, n = sys.argv[1].encode(), int(sys.argv[2])
+print(sys.argv[1], base64.b64encode(struct.pack(">I", len(t)) + t + struct.pack(">I", n) + bytes(n)).decode(), "x")' \
+    "$type" "$n" > "$T/$type.pub"
+  key_args "$T/$type.pub"
+  fresh
+  PATH=$T/oldssh:$PATH bash "$inst" "${kargs[@]}" --dry-run > "$T/out" 2>&1; rc=$?
+  expect "a $type key is taken, saying which OpenSSH the gateway needs" \
+    "[[ $rc == 0 ]] && grep -q 'only if the gateway has OpenSSH $need or later' '$T/out'" "$T/out"
+done
 refused "the admin key is the agent's key" "the admin key the agent's" "${base[@]}" --agent-address 192.0.2.10 \
   --agent-key "$T/agent.pub" --admin-key "$T/agent.pub" --admin-address 192.0.2.20 --device-type unifi-network \
   --device-url https://192.0.2.1 --device-key-file "$T/devkey"

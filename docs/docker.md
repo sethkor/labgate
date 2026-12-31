@@ -22,14 +22,14 @@ You need:
 - **Two SSH keys,** each made on the computer that will use it. On your agent's computer:
 
   ```sh
-  ssh-keygen -t ed25519 -N '' -f ~/.ssh/labgate_agent
+  ssh-keygen -t ecdsa -b 384 -N '' -f ~/.ssh/labgate_agent
   ```
 
   And on your own, for yourself as the admin. Give this one a passphrase, and keep it off the agent's computer
   ([why](admin-keys.md)):
 
   ```sh
-  ssh-keygen -t ed25519 -f ~/.ssh/labgate_admin
+  ssh-keygen -t ecdsa -b 384 -f ~/.ssh/labgate_admin
   ```
 
 ## Set it up
@@ -41,11 +41,11 @@ mkdir -p labgate-gateway/labgate && cd labgate-gateway
 ```
 
 **2. Add the keys that may log in.** Save this as `labgate/authorized_keys`, one line for each key. Put in your own two
-addresses, and after each `ssh-ed25519` the long text from that key's `.pub` file:
+addresses, and after each `ecdsa-sha2-nistp384` the long text from that key's `.pub` file:
 
 ```
-restrict,from="192.0.2.20",command="/usr/local/bin/labgate-ssh agent" ssh-ed25519 AAAA... agent
-restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 AAAA... admin
+restrict,from="192.0.2.20",command="/usr/local/bin/labgate-ssh agent" ecdsa-sha2-nistp384 AAAA... agent
+restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ecdsa-sha2-nistp384 AAAA... admin
 ```
 
 `from=` is the address of the computer that has the key. The key won't work from anywhere else. Anyone who can change

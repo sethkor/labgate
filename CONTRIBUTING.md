@@ -118,7 +118,9 @@ then **Actions → Release → Run workflow** on `main` with that version. `.git
 rest. A tag push on its own releases nothing.
 
 0. Once, before the first release: a PR adding your signing key's public half to `.github/allowed_signers`
-   (below). Until there's one, every tag is refused.
+   (below). Until there's one, every tag is refused. For a new key, use P-384
+   (`ssh-keygen -t ecdsa -b 384`), or RSA with 4096 bits if the password manager that holds it can't do P-384
+   ([why not Ed25519](docs/post-quantum.md#ssh-keys)). The tests take Ed25519, P-384, and RSA from 3072 bits.
 1. Merge a PR that sets `VERSION` to the new `X.Y.Z`, and the same version in `lib/labgate/__init__.py`
    (`__version__`), `mcp/labgate_mcp.py` and `plugin/server/labgate_mcp.py` (`SERVER_VERSION`) and
    `plugin/.claude-plugin/plugin.json` (`version`), and `vX.Y.Z` in `.claude-plugin/marketplace.json` (`ref`, the tag

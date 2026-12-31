@@ -281,6 +281,9 @@ credentials. The second is up to the agent platform, not the gateway.
 - **In Docker, the container's log takes the journal's place, and an update loses it.** It's the newest 100 MB, on the
   Docker host, and replacing the container, as every update does, deletes it unless you save it first
   ([docker.md](docker.md#day-to-day)). Anyone who can run `docker` there can read it or remove it.
+- **Only part of labgate is post-quantum so far.** SSH connections between current versions are protected against being
+  recorded now and read later by a quantum computer. The usual SSH keys, the connections to many devices, the devices'
+  certificates, the AWS plugin's certificates and the release signatures aren't ([what is and isn't](post-quantum.md)).
 - **The checks bind the SSH path only.** A shell inside the gateway (from its host's console) can run the CLI without
   them. Only the administrator should have one.
 - **A per-device TLS override exists** (`<NAME>_TLS_INSECURE=1`, set by the admin with `setkey`; Home Assistant has

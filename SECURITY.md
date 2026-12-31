@@ -27,5 +27,6 @@ the workflows that build them. The [threat model](docs/threat-model.md) says wha
 one of its claims is a vulnerability.
 
 Out of scope: the devices labgate fronts (report those to their vendors), the Docker image's documented weakness (anyone
-who can run `docker` on its host can read its keys), and setups that ignore the documented placement (for example the
+who can run `docker` on its host can read its keys), keys and connections that aren't post-quantum yet, where
+[the status page](docs/post-quantum.md) says so, and setups that ignore the documented placement (for example the
 gateway on the agent's own machine).

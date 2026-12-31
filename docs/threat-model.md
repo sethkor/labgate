@@ -141,7 +141,7 @@ so here the skill is advice, and you are the control:
 | The agent | You |
 |---|---|
 | Makes its own key on its own machine, and sees your public keys, addresses and device names | Run the installer, and everything else on the gateway's host |
-| Suggests the commands, with those filled in | Check the download, and read each command before you paste it. In the installer's summary, check that the `admin` line has your own key and address, or that there is none |
+| Suggests the commands, with those filled in | Check the download, and read each command before you paste it. In the installer's summary, check that the `admin` line has your own key and address, or that there is none. In Docker, check the keys file the same way before you start the container |
 | Is told never to log in to the gateway's host, run the installer, or ask for or take a secret | Type the device keys into the installer, never into the chat |
 | Adds its own `Host labgate` entry, never the admin's | Compare the gateway's host key fingerprint, and keep the admin key off the agent's machine |
 
@@ -404,7 +404,7 @@ credentials. The second is up to the agent platform, not the gateway.
   commands, but nothing makes an agent follow a skill. So compare a command with the [README](../README.md#install)
   before you paste it, above all the download address and the checksum step, and don't paste one you don't understand.
   It could also fill in a second key of its own as the admin key, which `writes:` doesn't limit. The installer lists the
-  keys before it changes anything: check that the `admin` line is yours.
+  keys before it changes anything: check that the `admin` line is yours. Docker has no such list, so check the keys file.
   A key you type into the chat has been seen by the agent and its model provider: revoke it. And if the agent's machine
   can log in to the gateway's host, with a saved SSH key or a browser still signed in to it, the agent can read the
   device keys there, whatever the skill tells it.

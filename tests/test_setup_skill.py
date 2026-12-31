@@ -75,7 +75,8 @@ def differences(skill, installer):
     # Questions and answers it tells the user to look for, word for word
     text = " ".join(skill.split())
     out += [f"the installer never says {words!r}" for words in (
-        "Is this a different machine from the one your agent runs on?", "Slack webhook URL", "Go ahead?",
+        "Is this a different machine from the one your agent runs on?", "Its URL",
+        "Did Frigate make its own certificate?", "Use it?", "Slack webhook URL", "Go ahead?",
         "labgate is running", "didn't answer the check yet") if words not in text or words not in installer]
     # And what it takes from the installer: paths, the agent's Host entry, the keys file's options, the key commands
     for value in ("/etc/ssh/authorized_keys/labgate", "/var/lib/labgate", "/etc/labgate/labgate-api",
@@ -179,6 +180,7 @@ class Text(unittest.TestCase):
         changes = [(rf"(?m)^( +|.*\|){f}(?=[|)])", r"\1--renamed") for f in sorted(flags)]
         changes += [(rf"(?m)^(TYPES=\(.*)\b{t}\b(?=[ )])", r"\1renamed") for t in types]
         changes += [(r"(?m)^TYPES=\(", "TYPES=(new-device "), ("Go ahead", "Continue"),
+                    ("Its URL", "The URL"), ("Did Frigate make", "Has Frigate made"), (r"Use it\?", "Is it right?"),
                     ("Slack webhook URL", "Webhook"), ("a different machine", "another machine"),
                     ("labgate is running", "labgate runs"),
                     ("didn't answer the check yet", "failed"), ("-t ecdsa -b 384", "-t mldsa87-p384"),

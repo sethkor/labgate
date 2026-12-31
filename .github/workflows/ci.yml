@@ -603,8 +603,8 @@ jobs:
       - name: Try it
         run: |
           set -x
-          ssh-keygen -q -t ed25519 -N '' -f ./try-agent
-          ssh-keygen -q -t ed25519 -N '' -f ./try-admin
+          ssh-keygen -q -t ecdsa -b 384 -N '' -f ./try-agent
+          ssh-keygen -q -t ecdsa -b 384 -N '' -f ./try-admin
           { printf 'restrict,command="/usr/local/bin/labgate-ssh agent" %s\n' "$(cut -d' ' -f1,2 try-agent.pub)"
             printf 'restrict,pty,command="/usr/local/bin/labgate-ssh admin" %s\n' "$(cut -d' ' -f1,2 try-admin.pub)"; } > try-keys
           sed 's|https://unifi.home.arpa|https://127.0.0.1:9|' packaging/config/labgate.yaml.example > try.yaml

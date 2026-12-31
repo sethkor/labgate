@@ -143,8 +143,8 @@ refused "no public key"      "options, no key"    "restrict,from=\"192.0.2.10\",
 ex=$here/../packaging/config/authorized_keys.example
 refused "no public key" "the example, its keys not filled in" "$(cat "$ex")"
 ssh-keygen -q -t ed25519 -N "" -C test -f "$t/k2" </dev/null
-filled=$(sed -e "s|ssh-ed25519 <the agent's public key>|$pub|" \
-  -e "s|ssh-ed25519 <your admin public key>|$(cut -d' ' -f1,2 "$t/k2.pub")|" "$ex")
+filled=$(sed -e "s|ecdsa-sha2-nistp384 <the agent's public key>|$pub|" \
+  -e "s|ecdsa-sha2-nistp384 <your admin public key>|$(cut -d' ' -f1,2 "$t/k2.pub")|" "$ex")
 ok "the example, its keys filled in" "$filled"
 if grep -qF ": 2 key(s) checked" "$t/out"; then
   echo "ok: the example has two keys"

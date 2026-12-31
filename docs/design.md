@@ -134,8 +134,8 @@ sequenceDiagram
 - **Every key line** has `restrict`, a `from=` list and `command="… <role>"`:
 
   ```
-  restrict,from="192.0.2.20",command="/usr/local/bin/labgate-ssh agent" ssh-ed25519 AAAA… agent@workstation
-  restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 AAAA… admin@laptop
+  restrict,from="192.0.2.20",command="/usr/local/bin/labgate-ssh agent" ecdsa-sha2-nistp384 AAAA… agent@workstation
+  restrict,pty,from="192.0.2.30",command="/usr/local/bin/labgate-ssh admin" ecdsa-sha2-nistp384 AAAA… admin@laptop
   ```
 
   Only the admin line gets `pty`, because only `setkey` and `delkey` need a terminal. `install.sh` checks every line:

@@ -1,0 +1,79 @@
+# Post-quantum status
+
+A large enough quantum computer could break most of the public-key cryptography in use today. Nobody is known to have
+one. But the US standards body, NIST, [now asks everyone to move](https://csrc.nist.gov/projects/crypto-transitions) to
+new, "post-quantum" algorithms, and to drop the shorter elliptic-curve keys first, which include Ed25519 and P-256.
+This page says where labgate stands, as of 31 December 2026.
+
+**In short:** nothing needs doing today. Keep your computers and the gateway up to date, and make any new SSH key with
+`ssh-keygen -t ecdsa -b 384`.
+
+There are two different dangers:
+
+- **Someone records your traffic now and reads it years later.** This is about how a connection agrees on its secret key
+  (the *key exchange*), and it's why that part comes first.
+- **Someone pretends to be you, your gateway or labgate's maintainer.** This is about keys and signatures. It needs a
+  quantum computer at the time of the attack, so an old recording is no use.
+
+## What's covered
+
+| Part | Post-quantum? | What decides it |
+|---|---|---|
+| SSH to the gateway: key exchange | **Yes,** between OpenSSH 9.0 or later at both ends | Your OpenSSH and the gateway's. labgate leaves OpenSSH's defaults alone |
+| SSH keys: the agent's, yours, the gateway's own | **Not with the usual kinds of key** | The kind of key ([below](#ssh-keys)) |
+| The gateway to your devices (HTTPS): key exchange | **Depends on the device** | The device, and the gateway's OpenSSL: 3.5 or later can do it (Debian 13), earlier can't (Debian 12, Ubuntu 24.04) |
+| Your devices' certificates | **No,** as a rule | The device's maker, or your own certificate authority |
+| The [AWS plugin](aws.md)'s certificates | **No** | labgate |
+| Release tags | **No:** signed with an Ed25519 key | labgate. Moving off it is planned |
+| Release files | **No** | [Sigstore](https://www.sigstore.dev/), which signs their build record ([how to check it](verify-release.md)) |
+
+The first row is what protects a recorded connection. Between the gateway and a device that can't do it, someone who can
+record your home network's traffic could one day read the device's API key from it. If that worries you, replace those
+keys now and then: a key you've replaced is worthless.
+
+## Check your own connection
+
+On the agent's computer, or yours (`labgate` is the name in your `~/.ssh/config`; `labgate@` and the gateway's DNS name
+or IP address works too):
+
+```sh
+ssh -v labgate help 2>&1 | grep 'kex: algorithm'
+```
+
+| It says | Meaning |
+|---|---|
+| `mlkem768x25519-sha256` | Post-quantum, with the algorithm NIST standardised (ML-KEM). OpenSSH's first choice since 10.0 |
+| `sntrup761x25519-sha512`, with or without `@openssh.com` | Post-quantum too, with an algorithm that isn't a NIST standard. OpenSSH's first choice from 9.0 to 9.9, such as Debian 12's and Ubuntu 24.04's |
+| Anything else, such as `curve25519-sha256` | Not post-quantum: one end is too old. Update it |
+
+## SSH keys
+
+NIST's dates, from [its page](https://csrc.nist.gov/projects/crypto-transitions). They're made for US government systems,
+not your home, but they're a good guide to how long to rely on each kind:
+
+| Kind of key | Now | Later |
+|---|---|---|
+| Ed25519, P-256 | Deprecated: move off them | Not allowed after 2027 |
+| P-384, RSA | Fine | Deprecated after 2028. NIST plans to stop allowing them after 2032 |
+
+So, for a new key:
+
+- **P-384 (`ssh-keygen -t ecdsa -b 384`) is what these pages recommend.** It works with every OpenSSH that labgate runs
+  on.
+- **RSA with 4096 bits (`ssh-keygen -t rsa -b 4096`),** if the program that holds the key can't do P-384. Some
+  [password managers](admin-keys.md#keep-it-in-a-password-manager) hold only Ed25519 and RSA keys.
+- **OpenSSH's post-quantum hybrids** join a post-quantum key to an ordinary one. They're the strongest choice, but
+  **both** ends need a new enough OpenSSH (`ssh -V` says which you have). Debian 13 came with 10.0, so most gateways
+  can't use one yet:
+
+  | Make it with | Needs |
+  |---|---|
+  | `ssh-keygen -t mldsa87-p384` | OpenSSH 10.7 or later |
+  | `ssh-keygen -t mldsa44-ed25519` | OpenSSH 10.6 or later |
+
+  Keep a P-384 key on the gateway as well until you've seen the new one work.
+
+**Already have Ed25519 keys?** They keep working, and labgate has no plan to refuse them. Replace them when it suits
+you, [one at a time](admin-keys.md#rotation).
+
+**P-384 and RSA are stopgaps.** A quantum computer would break them too.

@@ -65,9 +65,9 @@ Its SSH keys (`install.sh --keys`): the agent's, as on any labgate; your admin k
 the machine that renews the certificate (step 4), which can only ask for a CSR and install a certificate:
 
 ```text
-restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" ssh-ed25519 AAAA... agent
-restrict,pty,from="192.0.2.20",command="/usr/local/bin/labgate-ssh admin" ssh-ed25519 AAAA... admin
-restrict,from="192.0.2.30",command="/usr/local/bin/labgate-ssh aws-renew" ssh-ed25519 AAAA... renew
+restrict,from="192.0.2.10",command="/usr/local/bin/labgate-ssh agent" ecdsa-sha2-nistp384 AAAA... agent
+restrict,pty,from="192.0.2.20",command="/usr/local/bin/labgate-ssh admin" ecdsa-sha2-nistp384 AAAA... admin
+restrict,from="192.0.2.30",command="/usr/local/bin/labgate-ssh aws-renew" ecdsa-sha2-nistp384 AAAA... renew
 ```
 
 Three more settings, under `plugins.aws` too, that you can leave out:

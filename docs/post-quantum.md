@@ -81,4 +81,7 @@ So, for a new key:
 **Already have Ed25519 keys?** They keep working, and labgate has no plan to refuse them. Replace them when it suits
 you, [one at a time](admin-keys.md#rotation).
 
+**The gateway's own key** changes in steps, so no computer gets a changed-key warning: [how](host-keys.md). That page
+also has the setting that allows only post-quantum connections.
+
 **P-384 and RSA are stopgaps.** A quantum computer would break them too.

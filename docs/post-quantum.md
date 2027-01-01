@@ -24,7 +24,7 @@ There are two different dangers:
 | The gateway to your devices (HTTPS): key exchange | **Depends on the device** | The device, and the gateway's OpenSSL: 3.5 or later can do it (Debian 13), earlier can't (Debian 12, Ubuntu 24.04) |
 | Your devices' certificates | **No,** as a rule | The device's maker, or your own certificate authority |
 | The [AWS plugin](aws.md)'s certificates | **No** | labgate |
-| Release tags | **No:** signed with an Ed25519 key up to 0.16.0, and an RSA-4096 key after it ([the change](verify-release.md#the-release-key-changes-after-0160)) | labgate |
+| Release tags | **No:** signed with an RSA-4096 key, and up to 0.16.0 an Ed25519 one ([both keys](verify-release.md#the-signed-tag)) | labgate |
 | Release files | **No** | [Sigstore](https://www.sigstore.dev/), which signs their build record ([how to check it](verify-release.md)) |
 
 So a recording of your SSH connections to the gateway stays unreadable. A recording of the gateway's HTTPS connections

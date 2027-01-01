@@ -142,8 +142,8 @@ class VerifyReleaseTag(unittest.TestCase):
 
 
 def may_sign(kind, blob):
-    """Whether a public key (its type and base64, as in a .pub file) may sign releases: Ed25519, P-384, or RSA
-    from MIN_RSA_BITS bits. The type and the size are read from the key itself."""
+    """Whether a public key (its type and base64, as in a .pub file) may sign releases: P-384, or RSA from
+    MIN_RSA_BITS bits. Not Ed25519, as the key up to 0.16.0 was. The type and the size are read from the key itself."""
     try:
         data, fields = base64.b64decode(blob, validate=True), []
         while data:
@@ -158,7 +158,7 @@ def may_sign(kind, blob):
         return False
     if kind == "ssh-rsa":   # its type, exponent and modulus
         return len(fields) == 3 and int.from_bytes(fields[2], "big").bit_length() >= MIN_RSA_BITS
-    return kind in ("ssh-ed25519", "sk-ssh-ed25519@openssh.com", "ecdsa-sha2-nistp384")
+    return kind == "ecdsa-sha2-nistp384"
 
 
 class AllowedSigners(unittest.TestCase):
@@ -172,11 +172,11 @@ class AllowedSigners(unittest.TestCase):
             with self.subTest(principal=k[0]):
                 self.assertEqual(len(k), 4, k)
                 self.assertEqual(k[1], 'namespaces="git"')
-                self.assertTrue(may_sign(k[2], k[3]), f"{k[2]}: not Ed25519, P-384, or RSA from {MIN_RSA_BITS} bits")
+                self.assertTrue(may_sign(k[2], k[3]), f"{k[2]}: not P-384, or RSA from {MIN_RSA_BITS} bits")
 
     @unittest.skipUnless(shutil.which("ssh-keygen"), "needs ssh-keygen (openssh-client)")
     def test_which_keys_may_sign(self):
-        for args, want in ((["ed25519"], True), (["rsa", "-b", "2048"], False), (["rsa", "-b", "3072"], True),
+        for args, want in ((["ed25519"], False), (["rsa", "-b", "2048"], False), (["rsa", "-b", "3072"], True),
                            (["rsa", "-b", "4096"], True), (["ecdsa", "-b", "384"], True),
                            (["ecdsa", "-b", "256"], False)):
             with self.subTest(key=args), tempfile.TemporaryDirectory() as t:

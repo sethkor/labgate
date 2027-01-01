@@ -120,7 +120,7 @@ rest. A tag push on its own releases nothing.
 0. Once, before the first release: a PR adding your signing key's public half to `.github/allowed_signers`
    (below). Until there's one, every tag is refused. For a new key, use P-384
    (`ssh-keygen -t ecdsa -b 384`), or RSA with 4096 bits if the password manager that holds it can't do P-384
-   ([why not Ed25519](docs/post-quantum.md#ssh-keys)). The tests take Ed25519, P-384, and RSA from 3072 bits.
+   ([why not Ed25519](docs/post-quantum.md#ssh-keys)). The tests take P-384, and RSA from 3072 bits.
 1. Merge a PR that sets `VERSION` to the new `X.Y.Z`, and the same version in `lib/labgate/__init__.py`
    (`__version__`), `mcp/labgate_mcp.py` and `plugin/server/labgate_mcp.py` (`SERVER_VERSION`) and
    `plugin/.claude-plugin/plugin.json` (`version`), and `vX.Y.Z` in `.claude-plugin/marketplace.json` (`ref`, the tag
@@ -209,8 +209,10 @@ Adding or replacing a key is a PR to `.github/allowed_signers` (`ssh-keygen`'s f
 `tools/site-data-allow` (the site-data scan reports key material, and reads `main`'s allowlist, never a branch's),
 each `+` written `\+` and any `=` at the end left off, as the scan's match stops before it.
 Consumers that check the signature keep their own copy of the key, so tell them too: publish the new key in a release
-that the old one still signs, then take the old line out. **After 0.16.0 is released,** the RSA-4096 key in
-[docs/verify-release.md](docs/verify-release.md#the-release-key-changes-after-0160) replaces the Ed25519 one that way.
+that the old one still signs, then take the old line out before anything is signed with the new one. The Ed25519 key
+that signed the releases up to 0.16.0 was replaced that way, by an RSA-4096 one:
+[docs/verify-release.md](docs/verify-release.md#the-signed-tag) has both, and the object IDs of the tags the old one
+signed.
 
 ## Licence of contributions
 

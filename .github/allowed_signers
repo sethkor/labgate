@@ -1,5 +1,7 @@
 # Who may sign a labgate release tag (git tag -s with an SSH key; CONTRIBUTING.md, "Releasing"). ssh-keygen's
 # allowed-signers format: <principal> namespaces="git" <public key>, one key per line. release.yml reads main's copy and
 # refuses a tag no key here signed (tools/verify-release-tag.sh). Consumers check the signature against a copy of the
-# key they keep themselves, not this file. Key fingerprint: SHA256:g3h1Npq9PHDH3sNmC6BG6YpNWYrIDVQVAZlWHiWKQyg
-labgate-release namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILa6xBpg1/xyymQVt/FSCKfxk4ajOtKzuptJrqa6NJ+c
+# key they keep themselves, not this file. Key fingerprint: SHA256:RODf/tuslHLuv+njfk8QoHbvD4Z/CB5n6KYbOytbIzY
+# Releases up to 0.16.0 are signed with an older key, no longer accepted here: docs/verify-release.md, "The signed
+# tag", has it, and those tags' object IDs.
+labgate-release namespaces="git" ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDno4INC7ID3ohBfWb1mG2cszxOwO0yFWgNJuSWlW+Wy+wkC2wto3YYSrLtrM4XhMmTuQ5Op4S0p1IBWPtBfI7xWnAXbqWB7ZszzmAhswNcUTSZnTdjUzMqqh3gQTOi1HLR7gvMkp113Sfwa2MjWEWLEBHwsTa47w0Q98wQyNSLFtD7pCPLn40JqGtITBqoPVFlVGZnLq1YOMaaFULyZ1AqDRZlxHeNtgpiHfMppVvhnucJgj5DhdyJn9ChUJ7GswUbvyqI4EZd8Jo1xZKMtZtIPsCXpsXAJtSFz4E9OZSoqcQVWwikRYqCXgbafXsAmZ7z/6M7HVDwuyCyJXagWMbF1OltHGx95xj2XcRHMGJZrlEka8+9ljBjHhCz3sz3coL1+lFkvPN3I7ZT9OHCtiFRLlQRP+FdzSRJMA3qf+L8CDTiJnQZ+By36MEPCgBWArKylWZi32df2YIKyy1rtlsQ7ONAdUoET575N2mw5V/EL5nVs2hZp9ZmiFp66HJCDAKKrXgIseOnf0XgCrFPYqBTR9AqSbMmKVjF7/XIHPFcJHn1rCsfLQRpcjWSLL8FTellfN7iGEt98nyImCknkls7KU/9YgvmcdazBhDx4Z8Iv3JxexZ0oq3DVPbxHej2ygajAYYSLoPjxx0I6FVE7h88+YLW1+N8bKAiZ7Mv7hERFQ==

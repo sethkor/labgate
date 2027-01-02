@@ -524,6 +524,8 @@ If your trail has a key prefix of its own, put it in front: `my-prefix/AWSLogs/`
 ssh labgate@aws-gw.example.com "aws trail-find dev 2026-01-31T23:41Z 2026-02-01T01:00Z --event-name GetObject --bucket my-bucket"
 ```
 
+- **It covers every account under `prefix`,** not only those in `accounts`: for an organization's trail, all of its accounts.
+  If that's too much, use a trail that only records the accounts you'd show.
 - **The words:** an account (a name from `accounts`, or any 12-digit account ID), then the start and the end in UTC, at
   most 24 hours apart. The end can be `now`.
 - **The filters,** each an exact match: `--event-name`, `--event-source` (`s3.amazonaws.com`), `--event-category`

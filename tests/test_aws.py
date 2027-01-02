@@ -739,7 +739,7 @@ class AwsPlugin(unittest.TestCase):
         for service, names in (("codebuild", ("*", '"a*"', '"sh*op"', '"shop-**"', '"a b"', "/aws/x", "[]")),
                                ("logs", ('"*"', '"/*"', '"/aws/*/x"', '"/aws/a:b"', "[]"))):
             for name in names:
-                value = name if name.startswith("[") or name.startswith('"') else f"'{name}'"
+                value = name if name.startswith(("[", '"')) else f"'{name}'"
                 with self.subTest(service=service, name=name):
                     self.stopped(f"    {service}:\n      dev: {value}\n", f"plugins.aws.{service}.dev")
             self.stopped(f"    {service}: {{}}\n", "at least one account")
@@ -765,12 +765,12 @@ class AwsPlugin(unittest.TestCase):
         rc, out, err, _ = gw.run("check", role="admin")
         self.assertEqual(rc, 0, err)
         self.assertIn("aws ok, arn:aws:sts::", " ".join(out.split()))
-        self.assertNotIn("certificate", [x for x in out.splitlines() if x.strip().startswith("aws")][0])
+        self.assertNotIn("certificate", next(x for x in out.splitlines() if x.strip().startswith("aws")))
         rc, out, err, _ = gw.run("--actions", env={"SSH_CONNECTION": ""})
         self.assertEqual(rc, 0, err)
         self.assertIn("credential_process signs in", json.loads(out)["aws cert-check"]["certificate"])
         for word in ("csr", "install"):
-            rc, _, err, audit = gw.run("aws-cert", word, role="aws-renew")
+            rc, _, err, _ = gw.run("aws-cert", word, role="aws-renew")
             self.assertEqual(rc, 3, err)
             self.assertIn("takes no certificate here", err)
         self.assertFalse(os.path.exists(os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki")))

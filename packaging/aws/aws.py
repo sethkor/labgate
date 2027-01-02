@@ -314,7 +314,7 @@ def _scope(service):
                 raise config._err(path, knode, f"{key}: {account[:40]!r} isn't an account name (one from accounts)")
             names = []
             for n, v in _items(path, vnode, f"{key}.{account}"):
-                if not SCOPED_NAME[service].fullmatch(v[:-1] if v.endswith("*") else v):
+                if not SCOPED_NAME[service].fullmatch(v.removesuffix("*")):
                     raise config._err(path, n, f"{key}.{account}: {v[:60]!r} isn't a name of {SCOPED_WHAT[service]} "
                                                "here, or the start of some (2 characters or more) and one *")
                 names.append(v)

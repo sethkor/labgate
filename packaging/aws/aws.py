@@ -151,6 +151,10 @@ SCOPED = {
 SCOPED_LISTS = ("--names", "--ids")   # these take several values, and the call then takes no other option
 SCOPED_NAME = {"codebuild": re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{1,254}"),   # a project's name
                "logs": re.compile(r"[A-Za-z0-9_./#][A-Za-z0-9_./#-]{1,511}")}   # a log group's
+# The least that a start of names (the setting's <start>*) may say: 4 characters, and for AWS's own log groups
+# (/aws/<service>/<name>), some of the name after the service.
+SCOPED_START = {"codebuild": re.compile(r".{4,}"),
+                "logs": re.compile(r"(?!/aws(/|$)).{4,}|/aws/[^/]+/.+")}
 SCOPED_WHAT = {"codebuild": "projects", "logs": "log groups"}
 BUILD = re.compile(r"[A-Za-z0-9-]{1,64}")   # a build's id is <project>:<this>
 # The deny-listed actions those reads, state and trail-find need. A reads_file may list these, by their exact names,
@@ -364,9 +368,12 @@ def _scope(service):
                 raise config._err(path, knode, f"{key}: {account[:40]!r} isn't an account name (one from accounts)")
             names = []
             for n, v in _items(path, vnode, f"{key}.{account}"):
-                if not SCOPED_NAME[service].fullmatch(v.removesuffix("*")):
+                start = v.removesuffix("*")
+                if not SCOPED_NAME[service].fullmatch(start) or (
+                        start != v and not SCOPED_START[service].fullmatch(start)):
                     raise config._err(path, n, f"{key}.{account}: {v[:60]!r} isn't a name of {SCOPED_WHAT[service]} "
-                                               "here, or the start of some (2 characters or more) and one *")
+                                               "here, or the start of some and one * (4 characters or more, and after "
+                                               "/aws/<service>/ something of the name)")
                 names.append(v)
             out[account] = tuple(dict.fromkeys(names))
         if not out:

@@ -476,8 +476,8 @@ ssh labgate@aws-gw.example.com "aws state live live/network --jq '.resources[].t
 
 Only the roots you list can be read, at exactly that place in the bucket, up to 8 MiB.
 
-**The role has to allow it too.** In that account, take `s3:GetObject*` out of the deny list in step 3, and
-add these two statements to the role's policy. The second keeps every other file closed:
+**The role has to allow it too.** In that account, give the role the policy below. Only then take
+`s3:GetObject*` out of the deny list in step 3. The policy's second statement keeps every other file closed:
 
 ```hcl
 locals { open_files = ["arn:aws:s3:::example-tfstate/live/network/terraform.tfstate",
@@ -493,7 +493,7 @@ resource "aws_iam_role_policy" "open_files" {
 ```
 
 With the [hardened option](#hardened-option-one-allowlist-file), list `s3:GetObject` in `aws-reads.json` too, or the gateway
-and the role both refuse it. **Add the policy above first:** the file alone lets the role read every file in the account's
+and the role both refuse it. **Add it to the file only after the policy above is applied,** and change the deny list last: the file alone lets the role read every file in the account's
 buckets, and that policy holds it to these. In your other accounts, keep `s3:GetObject*` in the deny list.
 
 **Is the bucket encrypted with a KMS key of your own?** Then the role also needs `kms:Decrypt` on that one key. Take
@@ -533,6 +533,8 @@ ssh labgate@aws-gw.example.com "aws trail-find dev 2026-01-31T23:41Z 2026-02-01T
 - **It says what it may have missed.** `truncated` means that more events matched. `incomplete` means that the end is less
   than 20 minutes ago, so CloudTrail may still be writing. `skipped` counts files it couldn't read.
 - **It's refused, asking for a narrower window,** when there are over 300 files or 16 MiB of them.
+- **It's refused as "not searched"** when a day has over 2,000 files for that account and region, counted from your start time.
+  Only a later start helps then, so on a very busy trail you can't search the early part of a day.
 - **Each search is announced** (with Slack set up), as well as logged.
 
 While it searches, the files are in the folder that `home` names, or in the gateway's state directory. It removes them when

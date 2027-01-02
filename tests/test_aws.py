@@ -1150,15 +1150,21 @@ class AwsPlugin(unittest.TestCase):
         self.patched(gw, TRAIL_MAX_RECORDS=1)
         doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL)
         self.assertEqual((doc["matched"], len(doc["records"]), doc["truncated"]), (3, 1, True))
-        for limit, why in (("TRAIL_MAX_FILES", "narrow it"), ("TRAIL_MAX_BYTES", "narrow it"),
-                           ("TRAIL_LIST_MAX", "not searched")):
+        gw, _ = self.trail()   # 2 files in the second day's folder, and the listing got past the window's end: searched
+        self.patched(gw, TRAIL_LIST_MAX=1)
+        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL)
+        self.assertEqual((doc["files"], doc["matched"]), (2, 3))
+        for limit, until, why in (("TRAIL_MAX_FILES", self.UNTIL, "files (200 bytes) in that window"),
+                                  ("TRAIL_MAX_BYTES", self.UNTIL, "files (200 bytes) in that window"),
+                                  ("TRAIL_LIST_MAX", "2026-02-01T04:10Z", "over 1 files in 2026-02-01's part")):
             with self.subTest(limit=limit):
                 gw, _ = self.trail()
                 self.patched(gw, **{limit: 1})
                 if os.path.exists(self.log):
                     os.unlink(self.log)
-                rc, _, err, _ = gw.run("aws", "trail-find", ID, self.SINCE, self.UNTIL)
+                rc, _, err, _ = gw.run("aws", "trail-find", ID, self.SINCE, until)
                 self.assertEqual(rc, 2, err)
+                self.assertIn("narrow it", err)
                 self.assertIn(why, err)
                 self.assertNotIn(["s3", "cp"], [r["argv"][:2] for r in self.runs()])   # nothing downloaded
 

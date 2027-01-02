@@ -537,8 +537,6 @@ ssh labgate@aws-gw.example.com "aws trail-find dev 2026-01-31T23:41Z 2026-02-01T
 - **It says what it may have missed.** `truncated` means that more events matched. `incomplete` means that the end is less
   than 20 minutes ago, so CloudTrail may still be writing. `skipped` counts files it couldn't read.
 - **It's refused, asking for a narrower window,** when there are over 300 files or 16 MiB of them.
-- **It's refused as "not searched"** when a day has over 2,000 files for that account and region, counted from your start time.
-  Only a later start helps then, so on a very busy trail you can't search the early part of a day.
 - **Each search is announced** (with Slack set up), as well as logged.
 
 While it searches, the files are in the folder that `home` names, or in the gateway's state directory. It removes them when

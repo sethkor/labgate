@@ -283,7 +283,7 @@ TRAIL_MAX_FILES = 300          # log files a call reads
 TRAIL_MAX_BYTES = 16 * 1024 * 1024   # their gzip bytes in all (they're in the CLI's home meanwhile)
 TRAIL_FILE_MAX = 16 * 1024 * 1024    # one file unzipped, else it's skipped and counted (parsed, several times that in
                                      # memory; the gateway has 512 MB and 2 slots)
-TRAIL_LIST_MAX = 2000          # keys listed in one day's folder, else refused
+TRAIL_LIST_MAX = 2000          # keys listed for one day's part of the window, else refused
 TRAIL_MAX_RECORDS = 100        # matching records returned; past it, counted and truncated: true
 TRAIL_TIMEOUT = 120            # s for each CLI run (a day's listing or download; 3 days at most, so 6 runs)
 TRAIL_VALUE_MAX = 512          # characters of each returned string
@@ -1193,7 +1193,7 @@ def _stamp(t):
 def trail_files(run, s, t, account, region, since, until):
     """[(day folder, file name, size)]: the files under the account's Region folder written from since's minute to
     TRAIL_LATE after until, from a listing of each day's folder (start-after since on its first). Past
-    TRAIL_LIST_MAX keys in a folder, TRAIL_MAX_FILES files or TRAIL_MAX_BYTES: refused, nothing downloaded."""
+    TRAIL_LIST_MAX keys in a day's part of it, TRAIL_MAX_FILES files or TRAIL_MAX_BYTES: refused, nothing downloaded."""
     first, last = since.replace(second=0, microsecond=0), until + datetime.timedelta(seconds=TRAIL_LATE)
     out, day = [], first.date()
     while day <= last.date():
@@ -1201,16 +1201,20 @@ def trail_files(run, s, t, account, region, since, until):
         argv = [s["cli"], "s3api", "list-objects-v2", "--bucket", t["bucket"], "--prefix", folder,
                 "--query", "Contents[].[Key,Size]", "--output", "json", "--max-items", str(TRAIL_LIST_MAX + 1),
                 "--region", s["regions"][0]]
+        names = f"{folder}{account}_CloudTrail_{region}_"   # then the time it was written, so S3 lists them in order
         if day == first.date():
-            argv[-2:-2] = ["--start-after", f"{folder}{account}_CloudTrail_{region}_{_stamp(first)}"]
+            argv[-2:-2] = ["--start-after", names + _stamp(first)]
         try:
             keys = json.loads(run(argv) or b"null") or []
         except ValueError:
             keys = None
         if not isinstance(keys, list):
             raise TrailError("the listing wasn't a JSON list")
-        if len(keys) > TRAIL_LIST_MAX:
-            trail_usage(f"over {TRAIL_LIST_MAX} files in {day:%Y-%m-%d}'s folder: not searched")
+        if len(keys) > TRAIL_LIST_MAX:   # cut short: whole for this window only if it got past the window's end
+            end = names + _stamp(last)
+            key = keys[-1][0] if isinstance(keys[-1], list) and keys[-1] else None
+            if not (isinstance(key, str) and key.startswith(names) and key[:len(end)] > end):
+                trail_usage(f"over {TRAIL_LIST_MAX} files in {day:%Y-%m-%d}'s part of that window: narrow it")
         for k in keys:
             if not (isinstance(k, list) and len(k) == 2 and isinstance(k[0], str) and isinstance(k[1], int)
                     and k[0].startswith(folder)):

@@ -41,6 +41,7 @@ import re
 import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -103,7 +104,8 @@ DENY_IAM = (
     "ec2:GetPasswordData", "ec2:GetConsoleOutput", "ec2:GetConsoleScreenshot", "ec2:DescribeInstanceAttribute",
     "ec2:DescribeLaunchTemplateVersions", "ec2:DescribeSpotInstanceRequests", "ec2:DescribeSpotFleetRequests",
     "ec2:DescribeVpnConnections",
-    "ecs:DescribeTaskDefinition", "codebuild:BatchGetProjects", "codepipeline:GetJobDetails",
+    "ecs:DescribeTaskDefinition", "codebuild:BatchGetProjects", "codebuild:BatchGetBuilds",
+    "codepipeline:GetJobDetails",
     "apigateway:GET", "appsync:ListApiKeys", "cognito-idp:DescribeUserPoolClient",
     "cloudformation:GetTemplate", "glue:GetConnection*", "glue:GetJobs", "glue:GetDevEndpoints",
     "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
@@ -151,6 +153,10 @@ SCOPED_NAME = {"codebuild": re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{1,254}"),   # 
                "logs": re.compile(r"[A-Za-z0-9_./#][A-Za-z0-9_./#-]{1,511}")}   # a log group's
 SCOPED_WHAT = {"codebuild": "projects", "logs": "log groups"}
 BUILD = re.compile(r"[A-Za-z0-9-]{1,64}")   # a build's id is <project>:<this>
+# The deny-listed actions those reads, state and trail-find need. A reads_file may list these, by their exact names,
+# and must before a call goes. The setting still says where: listed without it, they open nothing.
+OPENED_IAM = ("codebuild:BatchGetProjects", "codebuild:BatchGetBuilds", "logs:GetLogEvents", "logs:FilterLogEvents",
+              "s3:GetObject")   # state's and trail-find's files
 OTHER_NAMES = ("--log-group-identifier",)   # names a log group by its ARN, another account's too: never taken
 
 # The hardened option (docs/aws.md, "Hardened option"): plugins.aws.reads_file names one allowlist file, which also
@@ -159,7 +165,7 @@ OTHER_NAMES = ("--log-group-identifier",)   # names a log group by its ARN, anot
 # file, checked when labgate.yaml loads (a bad one refuses every call): a JSON object {"Statement": [{"Sid": …, "Why":
 # …, "Action": [IAM actions]}, …]}. Each action a read (Describe*, Get*, List*, cloudtrail:LookupEvents), at most one
 # trailing *, never a whole service (s3:*), and none that matches DENY_IAM, globs included (ec2:Describe* matches
-# ec2:DescribeInstanceAttribute, so it's refused: list the describes you want instead).
+# ec2:DescribeInstanceAttribute, so it's refused: list the describes you want instead), but for OPENED_IAM's.
 READS_ACTION = re.compile(r"([a-z][a-z0-9-]{1,39}):((?:Describe|Get|List)[A-Za-z0-9]{0,120}\*?|LookupEvents)")
 READS_SID = re.compile(r"[A-Za-z0-9]{1,64}")
 READS_STATEMENTS = 100         # statements at most
@@ -480,11 +486,11 @@ def parse_reads(text):
             raise ValueError(f"{where}: Action is a list of one or more IAM actions")
         for a in actions:
             m = READS_ACTION.fullmatch(a)
-            if not m or (m.group(2) == "LookupEvents" and m.group(1) != "cloudtrail"):
+            if a not in OPENED_IAM and (not m or (m.group(2) == "LookupEvents" and m.group(1) != "cloudtrail")):
                 raise ValueError(f"{where}: {policy._clean(a)[:60]} isn't a read this file may list (service:Name, "
                                  "Name starting Describe, Get or List, at most one trailing *, never a whole "
                                  "service; or cloudtrail:LookupEvents)")
-            denied = deny_match(a)
+            denied = a not in OPENED_IAM and deny_match(a)
             if denied:
                 raise ValueError(f"{where}: {a} matches {denied}, on the deny list (a secret or data read): list "
                                  "the actions you want by name instead")
@@ -520,11 +526,16 @@ def iam_actions(service, op):
 def reads_problem(service, op, reads):
     """Why the allowlist file refuses <service> <op>, or None: each IAM action it needs must match one it lists
     (IAM's names ignore case; a listed trailing * matches as IAM's does)."""
+    return unlisted(f"{service} {op}", iam_actions(service, op), reads)
+
+
+def unlisted(what, actions, reads):
+    """Why the allowlist file refuses what, which needs these IAM actions, or None."""
     allowed = [a.lower().split(":", 1) for a in reads["actions"]]
-    for action in iam_actions(service, op):
+    for action in actions:
         svc, name = action.lower().split(":", 1)
         if not any(s == svc and fnmatch.fnmatchcase(name, p) for s, p in allowed):
-            return f"{service} {op} needs {action}, which {reads['path']} doesn't list"
+            return f"{what} needs {action}, which {reads['path']} doesn't list"
     return None
 
 
@@ -787,9 +798,9 @@ def parse_call(words, s):
     if account not in s["accounts"]:
         usage(f"{policy._clean(account)[:40]} isn't an account here")
     why = operation_problem(service, op, services(s))
-    if not why and service in SCOPED:   # the setting is its list, whatever reads_file says
+    if not why and service in SCOPED:
         why = scope_problem(account, service, op, own, s)
-    elif not why and s["reads_file"]:
+    if not why and s["reads_file"]:   # and a SCOPED read too: the file is the one list of every read
         why = reads_problem(service, op, s["reads_file"])
     if why:
         refused(why)
@@ -824,6 +835,25 @@ def one_page(service, op, own, ctl):
 
 
 # --- running the CLI ---------------------------------------------------------------------------------------------
+
+def parents_ok(path):
+    """Whether nobody but root and the gateway's user can swap path: every folder above it is one of theirs, and not
+    writable by others unless it's sticky (as /tmp is). Along the path as written and along the real one, so a link
+    on the way is checked at both ends."""
+    above = os.path.dirname(path)
+    for p in {above, os.path.realpath(above)}:
+        while True:
+            try:
+                st = os.stat(p)
+            except OSError:
+                return False
+            if st.st_uid not in (0, os.geteuid()) or (st.st_mode & 0o022 and not st.st_mode & stat.S_ISVTX):
+                return False
+            if p == os.path.dirname(p):
+                break
+            p = os.path.dirname(p)
+    return True
+
 
 def _own_dir(path, parents=True):
     """path, a directory of the gateway user's, 0700, never a link (made if it isn't there, and with parents the
@@ -1009,6 +1039,9 @@ def ready(s):
         if pair is None:
             not_configured("no certificate yet (packaging/aws/labgate-aws-ca.sh renew)")
     path = s["home"] or aws_dir("cli-home")
+    if s["home"] and not parents_ok(path):
+        not_configured(f"another user could replace {path}: each folder above it must be there, be root's or the "
+                       "gateway user's, and not be writable by others")
     home = _own_dir(path, parents=not s["home"])
     if home is None:
         not_configured(f"{path} can't be made, or isn't the gateway user's own and 0700")
@@ -1261,10 +1294,14 @@ def trail_find(words, s):
     Logged as a start line and a result line, and posted (grouped) before anything is read. Every check runs first."""
     now = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
     account, since, until, region, f = trail_args(words, s, now)
+    why = s["reads_file"] and unlisted("trail-find", ("s3:ListBucket", "s3:GetObject"), s["reads_file"])
+    if why:
+        refused(why)
     t = s["trail"]
     pair, home = ready(s)
     window = f"{since:%Y-%m-%dT%H:%M:%SZ}..{until:%Y-%m-%dT%H:%M:%SZ}"
     logged = f"{account}/{region}/{_stamp(since)}-{_stamp(until)}"
+    logged += logged_options([w for k, v in sorted(f.items()) for w in (k, v)], {})
     shown = " ".join([account, region, window] + [f"{k} {v}" for k, v in sorted(f.items())])
     line_id = policy.audit("call", target=NAME, method="TRAIL", path=logged, status="start")
     if gateway.restricted() and policy.grouped(
@@ -1336,6 +1373,9 @@ def read_state(words, s):
     env, root = s["state"][words[1]], words[2]
     if root not in env["roots"]:
         usage(f"{policy._clean(root)[:60]} isn't one of {words[1]}'s roots here")
+    why = s["reads_file"] and unlisted("state", ("s3:GetObject",), s["reads_file"])
+    if why:
+        refused(why)
     return call("STATE", f"{words[1]}/{root}", f"acct-{env['account']}",
                 [s["cli"], "s3", "cp", f"s3://{env['bucket']}/{STATE_KEY.format(root=root)}", "-",
                  "--only-show-errors", "--region", s["regions"][0]], timeout=STATE_TIMEOUT, out_max=STATE_OUT_MAX)

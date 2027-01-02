@@ -913,6 +913,17 @@ class AwsPlugin(unittest.TestCase):
             with self.subTest(command=command):
                 log_in("agent", extra=f'restrict,COMMAND="{command}" ssh-ed25519 AAAA odd\n')
                 self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
+        log_in("agent")
+        for name in ("authorized_keys", "authorized_keys2"):   # where sshd looks unless it's told another place
+            own = os.path.join(gw.home, ".ssh", name)
+            os.makedirs(os.path.dirname(own), 0o700, exist_ok=True)
+            with open(own, "w") as f:
+                f.write(ssh.format("vault", "x"))
+            self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
+            os.unlink(own)
+            os.mkdir(own)   # there, but can't be read
+            self.refused(gw, "prod", "iam", "list-roles", why=f"role vault ({own} can't be read")
+            os.rmdir(own)
         os.unlink(keys)
         self.refused(gw, "prod", "iam", "list-roles", why=f"role vault ({keys} can't be read, so a key may have it)")
         log_in("agent")

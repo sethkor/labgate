@@ -403,8 +403,9 @@ ssh labgate@aws-gw.example.com "aws dev logs filter-log-events --log-group-name 
 `--unmask`, which shows what a log group's data protection hides, is always refused. `aws accounts` lists what you've
 opened, under `scoped`.
 
-**The role has to allow them too.** In that account, take `codebuild:BatchGetProjects`,
-`codebuild:BatchGetBuilds`, `logs:GetLogEvents` and `logs:FilterLogEvents` out of the deny list in step 3, and give the role this policy. It allows the reads on what you
+**The role has to allow them too.** In that account, give the role the policy below. Only then take
+`codebuild:BatchGetProjects`, `codebuild:BatchGetBuilds`, `logs:GetLogEvents` and `logs:FilterLogEvents` out of the deny
+list in step 3. The policy allows the reads on what you
 named, and denies them on everything else, whatever other policies the role has. Write a log group you named in full as
 `log-group:<name>:*`: without the `:*`, AWS refuses `get-log-events`, because it checks that one against the log stream:
 
@@ -445,8 +446,13 @@ gateway and the role both refuse them:
     }
 ```
 
-**Add the policy above first.** The file alone lets the role read every project and log group, and that policy holds it to
-the ones you named. In your other accounts, keep the whole deny list from step 3, with `codebuild:BatchGetBuilds` in it:
+**The order matters,** because the file alone lets the role read every project and log group:
+
+1. Apply the policy above, while the four actions are still in the account's deny list.
+2. Add the actions to `aws-reads.json` and apply that.
+3. Take the four out of this account's deny list, last.
+
+In your other accounts, keep the whole deny list from step 3, with `codebuild:BatchGetBuilds` in it:
 labgate 0.16.0's list didn't have that one.
 
 ### A Terraform root's state
@@ -594,11 +600,14 @@ plugins:
 - A target you name here still stops every call if it's turned on.
 - Something you add later and don't name stops every call too, until you name it.
 - A role you name here still stops every call if one of this gateway's SSH keys has it. labgate looks in the keys file that
-  `install.sh` writes (`/etc/ssh/authorized_keys/<the gateway's user>`), and stops every call if it can't read that.
+  `install.sh` writes (`/etc/ssh/authorized_keys/<the gateway's user>`), which has to be there, and in that user's
+  `~/.ssh`. It doesn't look anywhere else, so don't keep this gateway's keys in another place.
 - **Never put another target's key on the AWS gateway,** nor another plugin's, nor a secrets manager's token. While
   `unused_here` is set, each of these stops every call too, if its name is in the secrets file or in `secret-refs`: a key
   of a device in `labgate.yaml`, one that a plugin says is its own, and the token of a [secret source](design.md#secret-sources).
   So don't share the `secret-refs` file with this gateway.
+- **labgate only knows those names.** It can't see a credential that a plugin keeps in a file of its own or doesn't declare,
+  and a plugin that adds a command of its own, with no target or role, isn't counted. Check the plugins you didn't write.
 
 `install-aws.sh` still refuses a `labgate.yaml` with devices in it, so this is for gateways you install your own way.
 

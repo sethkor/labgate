@@ -757,8 +757,9 @@ class AwsPlugin(unittest.TestCase):
         self.refused(gw, "prod", *events, *group, why="only in dev")
 
     def test_bad_scopes_stop_every_call(self):
-        for service, names in (("codebuild", ("*", '"a*"', '"sh*op"', '"shop-**"', '"a b"', "/aws/x", "[]")),
-                               ("logs", ('"*"', '"/*"', '"/aws/*/x"', '"/aws/a:b"', "[]"))):
+        for service, names in (("codebuild", ("*", '"a*"', '"sho*"', '"sh*op"', '"shop-**"', '"a b"', "/aws/x", "[]")),
+                               ("logs", ('"*"', '"/*"', '"/aw*"', '"/aws*"', '"/aws/*"', '"/aws/lambda*"',
+                                        '"/aws/lambda/*"', '"/aws/*/x"', '"/aws/a:b"', "[]"))):
             for name in names:
                 value = name if name.startswith(("[", '"')) else f"'{name}'"
                 with self.subTest(service=service, name=name):

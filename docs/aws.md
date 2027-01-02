@@ -383,8 +383,9 @@ plugins:
     # … the rest as in step 1
 ```
 
-A `*` at the end means "starts with"; it can't stand alone. Keep what's before it long: `/aws/*` is allowed, and opens
-nearly every log group that AWS's own services make.
+A `*` at the end means "starts with"; it can't stand alone. It needs at least 4 characters before it, and in a name that starts
+with `/aws/`, some of the name after the service: `/aws/codebuild/shop-*` is fine, and `/aws/*` and `/aws/codebuild/*` are
+refused. Keep what's before it as long as you can: everything that starts that way is open.
 
 The agent can then run only these:
 
@@ -489,8 +490,9 @@ plugins:
   without `credential_process` too. Leave it out for a folder in the gateway's state directory, or name one in memory
   (on a tmpfs), so that they're gone after a restart. It must belong to the gateway's user with mode 0700, or not be there
   yet, in a folder where that user can make it. Every folder above it must be root's or that user's, and not
-  writable by anyone else, unless it's sticky as `/tmp` is. Use a folder for this alone: the gateway replaces the file `config` in it. In `/run` only root can, and a restart empties it, so for the example
-  above have systemd make it at each start (`labgate` is the gateway's user):
+  writable by anyone else, unless it's sticky as `/tmp` is. Use a folder for this alone: the gateway replaces the file `config` in it. Don't let root's first `check` make it: the
+  folder would be root's, and every later call refused. In `/run` only root can make one, and a restart empties it, so for
+  the example above have systemd make it at each start (`labgate` is the gateway's user):
 
   ```sh
   echo 'd /run/labgate-aws 0700 labgate labgate' | sudo tee /etc/tmpfiles.d/labgate-aws.conf

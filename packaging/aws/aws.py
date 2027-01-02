@@ -47,7 +47,7 @@ import sys
 import tempfile
 import time
 
-from labgate import config, gateway, http, policy, secrets
+from labgate import config, gateway, http, policy, secrets, sshkeys
 from labgate.plugins import Role
 from labgate.targets import Target
 
@@ -604,16 +604,42 @@ def stray_keys(env):
                   or any(k == p or (p.endswith("_") and k.startswith(p)) for p in plugins))
 
 
+KEYS_FILE = None   # the SSH keys that may log in here; None: labgate's own place for them (sshkeys.keys_file)
+KEY_COMMAND = re.compile(r'command="((?:[^"\\]|\\.)*)"', re.IGNORECASE)
+
+
+def role_words():
+    """(every word of the commands the gateway user's SSH keys run, a key's role among them, and None), or (None, why
+    that can't be told)."""
+    try:
+        path = KEYS_FILE or sshkeys.keys_file()
+    except KeyError:   # this user has no name
+        return None, "the gateway's user has no name"
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = [x for x in f.read().split("\n") if not x.lstrip().startswith("#")]
+    except OSError:
+        return None, f"{path} can't be read"
+    return {w for x in lines for c in KEY_COMMAND.findall(x) for w in c.split()}, None
+
+
 def others(enabled, env):
     """What else this gateway has: labgate.yaml's device targets with a url, other plugins' targets, and other
     plugins' roles (their commands could hold their own credentials). But not what unused_here names, for a
     labgate.yaml and plugins that several gateways share: a target named there still counts while it's enabled here
-    (enabled: this gateway's targets), one it doesn't name always counts, and so does a key of any of them in env
-    (stray_keys). Whether an SSH key has a role named there can't be seen from here, so that's the owner's word
-    (docs/aws.md)."""
-    unused = settings()["unused_here"]
-    return [n for n in policy.other_targets(NAME, (RENEW_ROLE,)) if n not in unused or n in enabled] + [
-        f"key {k}" for k in stray_keys(env)]
+    (enabled: this gateway's targets), and a role while an SSH key here has it, or while that can't be told. One it
+    doesn't name always counts, and so does a key of any of them in env (stray_keys)."""
+    unused, out = settings()["unused_here"], []
+    for n in policy.other_targets(NAME, (RENEW_ROLE,)):
+        if n not in unused or n in enabled:
+            out.append(n)
+        elif n.startswith("role "):
+            words, why = role_words()
+            if words is None:
+                out.append(f"{n} ({why}, so a key may have it)")
+            elif n.removeprefix("role ") in words:
+                out.append(f"{n} (an SSH key here has it)")
+    return out + [f"key {k}" for k in stray_keys(env)]
 
 
 def mixed_ok(ts):

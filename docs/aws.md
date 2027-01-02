@@ -381,7 +381,13 @@ plugins:
     # … the rest as in step 1
 ```
 
-A `*` at the end means "starts with"; it can't stand alone. The agent can then run only these:
+A `*` at the end means "starts with"; it can't stand alone. Keep what's before it long: `/aws/*` is allowed, and opens
+nearly every log group that AWS's own services make.
+
+**This setting is the only list for these two services.** With [`reads_file`](#hardened-option-one-allowlist-file) set, its
+file still decides every other read, but it isn't asked about these.
+
+The agent can then run only these:
 
 | Service | Calls | It must name |
 |---|---|---|
@@ -399,7 +405,8 @@ opened, under `scoped`.
 
 **The role has to allow them too.** In that account, take `codebuild:BatchGetProjects`, `logs:GetLogEvents` and
 `logs:FilterLogEvents` out of the deny list in step 3, and give the role this policy. It allows the reads on what you
-named, and denies them on everything else, whatever other policies the role has:
+named, and denies them on everything else, whatever other policies the role has. Write a log group you named in full as
+`log-group:<name>:*`: without the `:*`, AWS refuses `get-log-events`, because it checks that one against the log stream:
 
 ```hcl
 locals {

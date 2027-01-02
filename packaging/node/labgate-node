@@ -415,11 +415,14 @@ SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 signalled = []   # the signals that came. run() looks at it, so one can't get between a program and its end
 
 
-def run(argv, out, err, seconds, most=MAX_READ, memory=None, held=None):
+def run(argv, out, err, seconds, most=None, memory=None, held=None):
     """Run argv (no shell, nothing on stdin) and feed what it prints to out and err as it comes. Returns its exit code,
-    or "time" or "size" when it went over seconds or most bytes. On every way out its whole process group is killed.
-    What it started inside a guest may be out of reach: that gets a closed pipe. held is this call's slot, which the
-    program then holds too, so one that's stuck in the kernel still counts. Never give it to what enters a container."""
+    or "time" or "size" when it went over seconds or most bytes (MAX_READ unless given). On every way out its whole
+    process group is killed. What it started inside a guest may be out of reach: that gets a closed pipe. held is this
+    call's slot, which the program then holds too, so one that's stuck in the kernel still counts. Never give it to
+    what enters a container."""
+    most = most or MAX_READ
+
     def limit():
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         if memory:

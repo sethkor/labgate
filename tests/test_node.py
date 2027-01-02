@@ -362,7 +362,9 @@ class HostileOutput(NodeCase):
         code, out, err = self.call("ct-log 104 nginx")
         self.assertEqual(code, 4)
         self.assertIn("printed too much", err)
-        self.assertLessEqual(len(out.splitlines()), 2000)
+        self.assertEqual(len(out.splitlines()), 2000)
+        # Each line of yes is 2 bytes, so this is how far it was read: to the limit and no further
+        self.assertEqual(int(re.search(r"(\d+) earlier lines left out", err)[1]), (1 << 19) - 2000)
         self.assertFalse(alive(int(self.read("pid"))))
         self.assertIn("status=size-limit", self.log()[-1])
 

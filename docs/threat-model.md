@@ -413,7 +413,8 @@ credentials. The second is up to the agent platform, not the gateway.
 - **On an AWS gateway, `codebuild:` and `logs:` open data, not only configuration.** Build settings and logs often hold
   secrets, and a log can hold text that strangers wrote ([prompt injection](#prompt-injection)). Both are off until you name
   the accounts and the projects or log groups. `credential_process:` runs a program of yours with the gateway's AWS
-  access, and `unused_here:` takes your word that a role isn't used there ([aws.md](aws.md#more-settings)).
+  access. `unused_here:` lets other plugins be installed there, as long as they're off and have no key there
+  ([aws.md](aws.md#more-settings)).
 - **`install.sh --shared-host` leaves the machine's other logins as they are.** It's for a machine people also log in to,
   and a machine of its own is safer. The gateway's user is still held to its keys, with no forwarding and
   `MaxAuthTries 3`. What the installer leaves out is what would reach everyone else: `AllowUsers`,

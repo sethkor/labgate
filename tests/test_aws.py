@@ -844,6 +844,14 @@ class AwsPlugin(unittest.TestCase):
                   "secret_sources:\n  vault:\n    command: [/bin/echo, '{ref}']\n    token: VAULT_GW_TOKEN\n")
         named = "    unused_here: [unifi-network, role vault, not-installed]\n"
 
+        keys = os.path.join(self.tmp, "authorized_keys")
+        ssh = 'restrict,from="192.0.2.1",command="/usr/local/bin/labgate-ssh {}" ssh-ed25519 AAAA {}\n'
+
+        def log_in(*roles, extra=""):
+            with open(keys, "w") as f:
+                f.write("# role vault\n#" + ssh.format("vault", "old") + extra
+                        + "".join(ssh.format(r, "vault") for r in roles))   # the comment isn't the role
+
         def gateway(extra, hl_targets="aws", key=""):
             gw = self.gateway(extra=extra, targets=device)
             self.pair(gw)
@@ -855,7 +863,13 @@ class AwsPlugin(unittest.TestCase):
             os.chmod(other, 0o644)
             with open(gw.secrets_file, "w") as f:
                 f.write(f"HL_TARGETS={hl_targets}\n{key}")
+            plugin = os.path.join(gw.dir, "lib", "plugins", "aws.py")
+            text = read(plugin)
+            self.assertIn("\nKEYS_FILE = None ", text)
+            with open(plugin, "w") as f:
+                f.write(text.replace("\nKEYS_FILE = None ", f"\nKEYS_FILE = {keys!r} "))
             return gw
+        log_in("agent", "admin")
         gw = gateway(named)
         rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
         self.assertEqual(rc, 0, err)
@@ -871,6 +885,14 @@ class AwsPlugin(unittest.TestCase):
                 gw = gateway(extra, on)
                 _, audit = self.refused(gw, "prod", "iam", "list-roles", why=why)
                 self.assertIn("aws-mixed", audit)
+        gw = gateway(named)   # a role that's named, but an SSH key has it, or that can't be told
+        log_in("agent", "vault")
+        self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
+        log_in("agent", extra='restrict,COMMAND="/opt/wrap --x  vault" ssh-ed25519 AAAA odd\n')
+        self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
+        os.unlink(keys)
+        self.refused(gw, "prod", "iam", "list-roles", why=f"role vault ({keys} can't be read, so a key may have it)")
+        log_in("agent")
         for key in ("UNIFI_NETWORK_API_KEY", "VAULT_PIN", "GITHUB_TOKEN", "MAIL_PASSWORD",   # off, but its key is here
                     "VAULT_GW_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN"):                            # or what could fetch it
             with self.subTest(key=key):

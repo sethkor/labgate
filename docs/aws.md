@@ -30,7 +30,7 @@ labgate enforces it: `install-aws.sh` refuses a `labgate.yaml` with device targe
 services, other operations, a deny list of secret and data reads, and CLI options that would change the profile,
 endpoint, TLS checks or read a local file. Your read-only role's policy (step 3) is the real limit; the plugin's
 list is the second layer. A few more reads are off until you [turn them on](#more-settings). For a tighter fit, the [hardened option](#hardened-option-one-allowlist-file) gives both
-the role and the plugin one list of reads, written by you. Every call is logged on the gateway, with its options, and a refused call that could be an attack (a
+the role and the plugin one list of reads, written by you, for all but [CodeBuild and log reads](#codebuild-and-log-reads). Every call is logged on the gateway, with its options, and a refused call that could be an attack (a
 refused service, option or role) is announced (with Slack set up).
 
 ## 1. Make the gateway
@@ -274,8 +274,8 @@ plugins:
 
 From then on the plugin refuses, before AWS is called, any call whose IAM action the file doesn't list, on top of
 everything it already refuses (the file can only narrow it: a service or operation the plugin doesn't allow stays
-refused whatever the file says). The one exception is [CodeBuild and log reads](#codebuild-and-log-reads): the file can't
-list them, so what you write in their own settings is their list. `aws accounts` lists the reads, and `check` says how many there are. A file the
+refused whatever the file says). The one exception is [CodeBuild and log reads](#codebuild-and-log-reads): the plugin
+doesn't ask the file about them, so what you write in their own settings is their list. `aws accounts` lists the reads, and `check` says how many there are. A file the
 gateway can't use (bad JSON, a write, a wildcard over the deny list, writable by group or other) is a mistake in
 `labgate.yaml`: every call is refused, naming the file and what's wrong, until it's fixed.
 
@@ -434,8 +434,8 @@ resource "aws_iam_role_policy" "opened" {
 ```
 
 With the [hardened option](#hardened-option-one-allowlist-file), its last statement denies these as well, so add the
-actions above, and `codebuild:ListProjects`, to its `not_actions`. Don't put them in `aws-reads.json`: the gateway refuses
-a file that lists a deny-listed read.
+actions above, and `codebuild:ListProjects`, to its `not_actions`. Leave them out of `aws-reads.json`. The plugin
+doesn't ask the file about these two services, and it refuses a file that lists one of the three from the deny list.
 
 ### A Terraform root's state
 
@@ -544,7 +544,13 @@ plugins:
 - **`home`** is where the AWS CLI keeps its settings and the sessions it's using, which last up to an hour. You can set it
   without `credential_process` too. Leave it out for a folder in the gateway's state directory, or name one in memory
   (on a tmpfs), so that they're gone after a restart. It must belong to the gateway's user with mode 0700, or not be there
-  yet, in a folder where that user can make it.
+  yet, in a folder where that user can make it. In `/run` only root can, and a restart empties it, so for the example
+  above have systemd make it at each start (`labgate` is the gateway's user):
+
+  ```sh
+  echo 'd /run/labgate-aws 0700 labgate labgate' | sudo tee /etc/tmpfiles.d/labgate-aws.conf
+  sudo systemd-tmpfiles --create /etc/tmpfiles.d/labgate-aws.conf
+  ```
 
 ### One set of files for several gateways
 

@@ -773,7 +773,7 @@ def parse_call(words, s):
     if account not in s["accounts"]:
         usage(f"{policy._clean(account)[:40]} isn't an account here")
     why = operation_problem(service, op, services(s))
-    if not why and service in SCOPED:   # the setting is its list: reads_file can't hold a deny-listed read
+    if not why and service in SCOPED:   # the setting is its list, whatever reads_file says
         why = scope_problem(account, service, op, own, s)
     elif not why and s["reads_file"]:
         why = reads_problem(service, op, s["reads_file"])

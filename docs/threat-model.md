@@ -410,6 +410,14 @@ credentials. The second is up to the agent platform, not the gateway.
   A key you type into the chat has been seen by the agent and its model provider: revoke it. And if the agent's machine
   can log in to the gateway's host, with a saved SSH key or a browser still signed in to it, the agent can read the
   device keys there, whatever the skill tells it.
+- **On an AWS gateway, `codebuild:` and `logs:` open data, not only configuration.** Build settings and logs often hold
+  secrets, and a log can hold text that strangers wrote ([prompt injection](#prompt-injection)). Name only the
+  projects and log groups you need. `state:` is the riskiest: it returns a listed Terraform state whole, and those often
+  hold passwords and keys. `trail:` shows who did what, with the names of the files they touched, in every account
+  under the trail's prefix: for an organization's trail, all of its accounts. Each search is announced. All four are off until you set them. `credential_process:` runs a program of yours with the
+  gateway's AWS access. `unused_here:` lets devices be in its `labgate.yaml`, and other plugins be
+  installed, as long as they're off and have no key there
+  ([aws.md](aws.md#more-settings)).
 - **`install.sh --shared-host` leaves the machine's other logins as they are.** It's for a machine people also log in to,
   and a machine of its own is safer. The gateway's user is still held to its keys, with no forwarding and
   `MaxAuthTries 3`. What the installer leaves out is what would reach everyone else: `AllowUsers`,

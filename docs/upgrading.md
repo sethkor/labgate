@@ -18,6 +18,20 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.16.0 to a later release
+
+**The AWS plugin has more settings, all off until you add them.** An AWS gateway works as before with the `labgate.yaml` you
+have, and your agent can't read anything new. Run `install-aws.sh` again to get them:
+
+- reads of your service quotas, and of the CodeBuild projects and logs you name;
+- two new commands: `state`, for the Terraform states you list, and `trail-find`, which searches a CloudTrail trail's files;
+- a sign-in program of your own, in place of the certificate;
+- one set of files for several gateways.
+
+[What each one opens](aws.md#more-settings). **Before you go back** to 0.16.0 or older, take these lines out of
+`labgate.yaml`, and the actions you added for them out of `aws-reads.json` on the gateway, if you use one. An older plugin
+takes neither, and refuses every call.
+
 ## From 0.15.2 to 0.16.0
 
 **If you check release tags yourself,** put labgate's new release key in a file of its own once you've checked this

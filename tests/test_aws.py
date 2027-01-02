@@ -831,17 +831,17 @@ class AwsPlugin(unittest.TestCase):
         device = "targets:\n  unifi-network:\n    url: https://unifi.example.com\n"
         named = "    unused_here: [unifi-network, role vault, not-installed]\n"
 
-        def gateway(extra, hl_targets="aws"):
+        def gateway(extra, hl_targets="aws", key=""):
             gw = self.gateway(extra=extra, targets=device)
             self.pair(gw)
             other = os.path.join(gw.dir, "lib", "plugins", "other.py")
             with open(other, "w") as f:
-                f.write("from labgate.plugins import Role\nPLUGIN_API = 1\n\n\ndef register(api):\n"
-                        "    api.role('vault', Role(('vault-only', 'vault runs hello only'), "
+                f.write("from labgate.plugins import Role\nPLUGIN_API = 1\nSECRET_KEYS = ('VAULT_PIN',)\n\n\n"
+                        "def register(api):\n    api.role('vault', Role(('vault-only', 'vault runs hello only'), "
                         "commands={'hello': lambda a, v: (200, {})}))\n")
             os.chmod(other, 0o644)
             with open(gw.secrets_file, "w") as f:
-                f.write(f"HL_TARGETS={hl_targets}\n")
+                f.write(f"HL_TARGETS={hl_targets}\n{key}")
             return gw
         gw = gateway(named)
         rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
@@ -858,6 +858,21 @@ class AwsPlugin(unittest.TestCase):
                 gw = gateway(extra, on)
                 _, audit = self.refused(gw, "prod", "iam", "list-roles", why=why)
                 self.assertIn("aws-mixed", audit)
+        for key in ("UNIFI_NETWORK_API_KEY", "VAULT_PIN", "GITHUB_TOKEN", "MAIL_PASSWORD"):   # off, but its key is here
+            with self.subTest(key=key):
+                gw = gateway(named, key=f"{key}=the-value\n")
+                err, audit = self.refused(gw, "prod", "iam", "list-roles", why=f"also has key {key}:")
+                self.assertIn("aws-mixed", audit)
+                _, out, _, _ = gw.run("check", role="admin")
+                self.assertIn(f"this gateway also has key {key}:", out)
+                self.assertNotIn("the-value", err + audit + out)
+        gw = self.gateway()   # without the setting: as before it
+        self.pair(gw)
+        with open(gw.secrets_file, "w") as f:
+            f.write("HL_TARGETS=aws\nGITHUB_TOKEN=the-value\n")
+        rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
+        self.assertEqual(rc, 0, err)
+        os.unlink(self.log)
         for value in ("'*'", "['role  vault']", "[A]", "[]"):
             self.stopped(f"    unused_here: {value}\n", "plugins.aws.unused_here")
 

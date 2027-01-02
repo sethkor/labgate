@@ -53,6 +53,15 @@ install -o root -g root -m 755 packaging/node/labgate-node /usr/local/sbin/labga
 install -o root -g root -m 644 packaging/node/labgate-node.toml.example /etc/labgate-node.toml
 ```
 
+On a node first installed years ago and upgraded since, the group `staff` may still be able to write to `/usr/local`.
+`labgate-node` then refuses every call, because anyone in that group could replace it, and says
+`/usr/local can be written by its group or by everyone`. Look, and if the group has a `w` (`drwxrwsr-x`), take it away:
+
+```sh
+ls -ld /usr/local /usr/local/sbin
+chmod go-w /usr/local /usr/local/sbin
+```
+
 **2. List the guests it may read.** Edit `/etc/labgate-node.toml`:
 
 ```toml

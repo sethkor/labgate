@@ -26,7 +26,8 @@ labgate enforces it: `install-aws.sh` refuses a `labgate.yaml` with device targe
 [name it as unused](#one-set-of-files-for-several-gateways).
 
 **What the agent can read:** configuration (describe-, get- and list- calls of a fixed set of services, CloudTrail's
-`lookup-events`, `s3 ls`), never a secret or your data. The plugin refuses everything else before AWS is called: other
+`lookup-events`, `s3 ls`), never a secret or your data, unless you turn on [CodeBuild or log reads](#codebuild-and-log-reads), which can
+return both. The plugin refuses everything else before AWS is called: other
 services, other operations, a deny list of secret and data reads, and CLI options that would change the profile,
 endpoint, TLS checks or read a local file. Your read-only role's policy (step 3) is the real limit; the plugin's
 list is the second layer. A few more reads are off until you [turn them on](#more-settings). For a tighter fit, the [hardened option](#hardened-option-one-allowlist-file) gives both
@@ -451,6 +452,13 @@ plugins:
 
 - **`credential_process`** is a list of words, starting with a full path. No shell runs, so a word can't have a space or
   a quote in it. It replaces `trust_anchor_arn`, `profile_arn` and `role_arn`: with both, every call is refused.
+- **If it starts with `sudo`,** as here, the gateway's user needs a sudo rule for that one program and no other. With
+  `sudo visudo -f /etc/sudoers.d/labgate-aws`, give it this line (the `""` means that it takes no options):
+
+  ```text
+  labgate ALL=(aws-signer) NOPASSWD: /usr/local/libexec/aws-credentials ""
+  ```
+
 - **Its credentials must be for the entry role** in step 3, or another role that can only take on the read-only ones.
 - **Only root may be able to change the program,** and every program it runs. labgate doesn't check that.
 - **Give it a time limit of its own.** When a call runs too long, the gateway stops the AWS CLI, but it can't stop a

@@ -230,16 +230,18 @@ everything else, so nothing attached to the role later can widen it:
 
 ```hcl
 locals {
+  # reads of data: never allowed here, even when the file lists them, but only by a policy that names what they may read
+  named  = ["codebuild:BatchGetProjects", "codebuild:BatchGetBuilds", "logs:GetLogEvents", "logs:FilterLogEvents"]
   reads  = jsondecode(file("${path.module}/aws-reads.json")).Statement
   listed = flatten([for s in local.reads : s.Action])
 }
 
 data "aws_iam_policy_document" "reads" {
   dynamic "statement" {                 # one Allow per statement in the file (Why is for people, not IAM)
-    for_each = local.reads
+    for_each = [for s in local.reads : s if length(setsubtract(s.Action, local.named)) > 0]
     content {
       sid       = statement.value.Sid
-      actions   = statement.value.Action
+      actions   = setsubtract(statement.value.Action, local.named)
       resources = ["*"]
     }
   }
@@ -443,11 +445,10 @@ gateway and the role both refuse them:
     }
 ```
 
-**The order matters,** because the file alone lets the role read every project and log group:
-
-1. Apply the policy above, while the four actions are still in the account's deny list.
-2. Add the actions to `aws-reads.json` and apply that.
-3. Take the four out of this account's deny list, last.
+The hardened option's Terraform has the four that return data in `named`, so listing them never allows them on everything:
+the role gets them only from the policy above, on what you named. **Is your Terraform from labgate 0.16.0's guide, or older?** It
+has no `named`, and would let the role read every project and log group. So put that in, with the two `setsubtract` lines, and
+apply it before you list these.
 
 In your other accounts, keep the whole deny list from step 3, with `codebuild:BatchGetBuilds` in it:
 labgate 0.16.0's list didn't have that one.

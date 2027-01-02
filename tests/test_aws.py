@@ -1304,6 +1304,12 @@ class Pins(unittest.TestCase):
         text = read(os.path.join(ROOT, "docs", "aws.md"))
         self.assertIn('jsondecode(file("${path.module}/aws-reads.json"))', text)
         self.assertIn("not_actions", text)
+        # the deny-listed actions the file may list are never in its Allow on everything
+        opened = re.search(r"\nOPENED_IAM = \((.*?)\)\n", read(PLUGIN), re.DOTALL).group(1)
+        named = re.search(r"\n  named += \[(.*?)\]", text, re.DOTALL).group(1)
+        quoted = re.compile(r'"([a-z0-9]+:[A-Za-z]+)"')
+        self.assertEqual(quoted.findall(named), quoted.findall(opened))
+        self.assertIn("setsubtract(statement.value.Action, local.named)", text)
         self.assertIn("reads_file: /etc/labgate/aws-reads.json", text)
 
 

@@ -326,8 +326,8 @@ A guest can also lie. Its checks run its own programs, so a guest that's been br
 - **What was started inside a guest may keep running** after the limit. On the node the program is killed, but a
   hostile guest can keep a process of its own alive, inside its own limits. **Those in a container don't count towards
   the four calls at once,** because counting them would let a hostile container keep all four places for good. So if a
-  container's programs get stuck, each new call can leave one more there, up to the container's own limits. This hasn't been checked on a real node yet
-  ([how to](proxmox-node.md#try-it-on-a-spare-node-first)).
+  container's programs get stuck, each new call can leave one more there, up to the container's own limits.
+  This hasn't been checked on a real node yet ([how to](proxmox-node.md#try-it-on-a-spare-node-first)).
 - **`qm` reads a virtual machine's answer before `labgate-node` does.** `qm` gets at most 1 GiB of memory for it.
 - **Checks you add are your own risk.** They run as root, and nothing can tell whether one only looks.
 - **In a cluster, the key works on every node,** because Proxmox shares root's `authorized_keys`. One stolen key reads

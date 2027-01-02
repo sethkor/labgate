@@ -123,7 +123,7 @@ If `id` prints `uid=0(root)`, the line in step 4 is wrong, or another key was us
 
 | Command | What it shows |
 |---|---|
-| `klog [boot] [text]` | The node's kernel log. `boot` is `0` for this start (the default), `-1` for the one before. With `text`, only the lines that have it |
+| `klog [boot] [text]` | The node's kernel log. `boot` is `0` for this start (the default), `-1` for the one before. With `text`, only the lines that have it. To look for a number, give `boot` too: `klog 0 404` |
 | `ct-log <id> <unit> [lines]` | A service's log in a container. 100 lines, or as many as you ask for, up to 2,000 |
 | `vm-log <id> <unit> [lines]` | The same in a virtual machine |
 | `ct-check <id> <check> [unit]` | One check in a container |
@@ -166,8 +166,9 @@ refused, 4 couldn't be run or was stopped, 75 the guest is on another node.
 
 ### Limits
 
-- **Time:** 120 seconds in a container, 30 seconds in a virtual machine, 60 seconds on the node. Then the caller has a
-  minute to take the answer.
+- **Time:** 120 seconds in a container and 60 seconds on the node. In a virtual machine, 30 seconds for the command, and
+  45 seconds for the whole call, in case its agent doesn't answer. Then the caller has a minute to take the
+  answer.
 - **Size:** the newest 2,000 lines, and about 1 million characters at most. A line is cut at 4,096 bytes. A program that
   prints more than 16 MiB (64 MiB for `klog`) is stopped, and you get the newest of what came. A virtual machine whose
   answer is over 4 MiB shows nothing: ask for fewer lines.

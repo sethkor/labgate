@@ -164,7 +164,8 @@ class Words(NodeCase):
                       "ct-check 104 zpool", "ct-check 104 nope", "ct-log 104 nginx 0", "ct-log 104 nginx 2001",
                       "ct-log 104 nginx 9999", "ct-log 104 nginx -5",
                       "ct-log 104 nginx 1e3", "ct-log 104 nginx ²", "klog -1000",
-                      "klog -b", "klog --since=x", "klog 0 a b", "klog 0 -x", "klog 'a b'", "klog $(id)",
+                      "klog 1", "klog 00", "klog +1", "klog 2 usb", "klog -b", "klog --since=x",
+                      "klog 0 a b", "klog 0 -x", "klog 'a b'", "klog $(id)",
                       "klog 0 " + "a" * 65, "ct-log 'a", "by=Nobody! klog", "by=", "ct-log 104 " + "a" * 1000):
             with self.subTest(words):
                 self.refused(words, 2)
@@ -199,6 +200,7 @@ class Words(NodeCase):
                                            "pid,user,%cpu,%mem,etime,comm", "--sort=-%cpu"]),
                 ("klog", "journalctl", ["-k", "-b", "0", "-o", "short-iso", "--no-pager", "-q"]),
                 ("klog -2 usb", "journalctl", ["-k", "-b", "-2", "-o", "short-iso", "--no-pager", "-q"]),
+                ("klog 0 404", "journalctl", ["-k", "-b", "0", "-o", "short-iso", "--no-pager", "-q"]),
                 ("host-check df", "df", ["-h", "-l"]),
                 ("host-check failed", "systemctl", ["--failed", "--no-pager"])):
             with self.subTest(words):
@@ -744,7 +746,7 @@ class Docs(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn(f"`{name}`", page)
         for text in (f"{node.MAX_LINES:,} lines", f"{node.CT_SECONDS} seconds", f"{node.VM_SECONDS} seconds",
-                     f"{node.HOST_SECONDS} seconds", node.CONFIG):
+                     f"{node.VM_SECONDS + node.VM_GRACE} seconds", f"{node.HOST_SECONDS} seconds", node.CONFIG):
             with self.subTest(text):
                 self.assertIn(text, page)
 

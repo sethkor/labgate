@@ -615,6 +615,8 @@ def call(words, config, audit, held):
         out.feed(help_text(config).encode())
         return out, Lines(), 0
     if verb == "klog":
+        if rest and re.fullmatch(r"[+]?[0-9]+", rest[0]) and rest[0] != "0":   # a boot with its minus left out?
+            raise usage("an earlier boot has a minus: klog -1. To look for a number, give the boot first: klog 0 404")
         boot = rest.pop(0) if rest and BOOT.fullmatch(rest[0]) else "0"
         if len(rest) > 1 or rest and not TEXT.fullmatch(rest[0]):
             raise usage("klog [boot: 0, or -1 to -999] [text: up to 64 letters, digits and _ . : @ / = + , -]")

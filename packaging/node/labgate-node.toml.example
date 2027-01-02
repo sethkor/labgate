@@ -1,0 +1,25 @@
+# /etc/labgate-node.toml: what labgate-node may show on this Proxmox VE node (docs/proxmox-node.md).
+#
+# It must be owned by root and not writable by anyone else. It's read at every call. A mistake in it, or a setting
+# labgate-node doesn't know, refuses every call until it's fixed. Nothing secret goes here.
+# After a change, run `labgate-node help` as root on the node: it shows what's open, or what's wrong.
+
+# The guests (containers and VMs) whose logs and checks may be read, by ID. None until you list them: logs can hold
+# passwords and personal details. "all" opens every guest, later ones too.
+guests = []
+# guests = [104, 210]
+# guests = "all"
+
+# Checks of your own, besides the built-in ones: a name, then the program's full path and its arguments. They run as
+# root, exactly as written, so list only programs that just look. No shell, pipe or variable works here: for more than
+# one step, write a script and name that. UNIT, as a word of its own, becomes the systemd unit the caller names.
+
+[checks.host]
+# disk-health = ["/usr/sbin/smartctl", "-H", "/dev/nvme0"]
+# timers = ["/usr/bin/systemctl", "list-timers", "--no-pager"]
+
+[checks.ct]
+# nginx-config = ["/usr/sbin/nginx", "-t"]
+
+[checks.vm]
+# enabled = ["/usr/bin/systemctl", "is-enabled", "--", "UNIT"]

@@ -76,7 +76,7 @@ things decide what works for you:
 | UniFi Protect | Cameras, sensors and lights: names, settings, whether they're connected | Change their settings, move cameras that can turn, arm and disarm the alarm |
 | UniFi Access | Doors, readers, who opened which door and when; users and visitors if the token allows | Unlock doors, manage users, visitors and who may open what. [Read this first](docs/devices.md#6-writes-unlocking-a-door) |
 | Home Assistant | Every entity's state, areas, devices, automations | Turn things on and off, run scripts, create and edit automations |
-| Proxmox VE | Nodes, virtual machines, containers, storage, tasks, backup jobs | Start, stop, move and change guests |
+| Proxmox VE | Nodes, virtual machines, containers, storage, tasks, backup jobs. A node's log too, [if its key may](docs/devices.md#9-the-nodes-log) | Start, stop, move and change guests |
 | Proxmox Backup Server | Datastores, backups, how full they are, whether jobs worked | Start verify, prune and other jobs |
 | Frigate | Events, reviews, recordings and camera health ([a fixed list](docs/devices.md#4-first-reads-6)) | Mark items as reviewed; more with an administrator's account |
 
@@ -321,6 +321,7 @@ No setting turns these on today. Those with a link are planned: the aim is for l
 |---|---|---|
 | *"Message me whenever the washing machine stops, from now on"* | Not possible: labgate makes one call and returns one answer, and nothing runs between calls. The agent can [listen for a few minutes](docs/design.md#listen-a-devices-events-for-a-while), and Home Assistant can send such alerts itself | None yet |
 | *"Open a console on this virtual machine"* (Proxmox VE or Backup Server) | Not possible: a console is a live connection | None yet |
+| *"Show me the nginx log in container 104"* (Proxmox VE) | Not through labgate: Proxmox VE's API has no logs from inside guests. A separate program for the node, [`labgate-node`](docs/proxmox-node.md), shows them over SSH with a key of its own | [A second gateway](docs/design.md#components) that holds that key |
 
 Four limits that are easy to trip over:
 
@@ -793,6 +794,8 @@ flowchart LR
   L --> D[Router, NVR, Home Assistant,<br/>Proxmox VE, Backup Server,<br/>Frigate]
   P[You, with your<br/>authenticator app] -- "6-digit code" --> B[pvebreakglass<br/>on the Proxmox nodes]
   B -- "root SSH certificate,<br/>one hour, one address" --> N[Proxmox VE nodes]
+  K[Whoever holds<br/>its own SSH key] -- "ssh: read-only<br/>logs and checks" --> LN[labgate-node<br/>on the Proxmox nodes]
+  LN --> N
   A -- "ssh: issues, comments,<br/>labels, its own PRs" --> GG[labgate with the gh plugin<br/>holds the bot's GitHub token]
   GG --> GH[GitHub]
   A -. "ssh: fixed verbs" .-> G[A gateway of your own<br/>holds another account's token]
@@ -804,8 +807,12 @@ flowchart LR
   summary when the window ends ([threat model](docs/threat-model.md)).
 - **[pvebreakglass](https://github.com/sethkor/pvebreakglass)** is the path to root on your Proxmox VE nodes, for when
   a person needs it: a 6-digit code gets a root SSH certificate that works for one hour, only from the address that
-  asked, and every use is announced. No standing root key sits on any machine. It is the short-lived root part of
-  labgate's planned ops gateway, published on its own.
+  asked, and every use is announced. No standing root key sits on any machine.
+- **[`labgate-node`](docs/proxmox-node.md)** is a small program for your Proxmox VE nodes: read-only logs and checks, on
+  the node and in its guests, over SSH with a key that can do nothing else. It's in releases after 0.16.0.
+- **An ops gateway** is the plan for the Proxmox nodes, apart from the API gateway (this repository) that
+  holds your devices' keys, so that taking over one never gives the other's power. **It isn't built yet**, so your agent
+  can't use `labgate-node` through labgate or its MCP tools ([where it stands](docs/design.md#components)).
 - **An AWS gateway** is labgate again, on a guest of its own with the `aws` plugin: read-only AWS for the agent,
   with a short-lived certificate in place of a stored key ([docs/aws.md](docs/aws.md)).
 - **A GitHub gateway** is labgate again, on a guest of its own with the `gh` plugin: the agent's own GitHub account
@@ -831,6 +838,8 @@ You reach each gateway by its DNS name (`ssh labgate@gw.example.com …`); an IP
 - [Design](docs/design.md): roles, the forced command, audit and Slack, secrets backends, plugins
 - [Setting up each device](docs/devices.md): a least-privilege key, the settings and the first calls for UniFi
   Network, UniFi Protect, UniFi Access, Home Assistant, Proxmox VE, Proxmox Backup Server and Frigate
+- [Logs and checks on a Proxmox VE node](docs/proxmox-node.md): `labgate-node`, for what Proxmox VE's API doesn't show,
+  with an SSH key of its own
 - [MCP server, Claude Code plugin and Claude Desktop extension](mcp/README.md): labgate's
   tools in Claude Desktop, Claude Code and other MCP clients, with reads and writes as separate tools
 - [Placement](docs/placement.md): where the gateway should live, and where it shouldn't

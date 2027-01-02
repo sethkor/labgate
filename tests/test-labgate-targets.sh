@@ -341,7 +341,10 @@ with stubhttp.Stub() as o:
                                                  "/hassio/core/logs/follow")]
     cases += [("hass", "GET", "/camera_proxy/camera.a", True), ("hass", "GET", "/states/sensor.stream", True),
               ("udm", "GET", "/stream", True), ("pve", "GET", "/a/b?x=1;2", True),
-              ("pve", "GET", "/a/..b/.c/", True), ("pve", "GET", "/a?x=//b/../c", True)]
+              ("pve", "GET", "/a/..b/.c/", True), ("pve", "GET", "/a?x=//b/../c", True),
+              # docs/devices.md's calls for a node's log
+              ("pve", "GET", "/nodes/pve-a/journal?lastentries=100", True),
+              ("pve", "GET", "/nodes/pve-a/syslog?service=pveproxy&since=2026-12-31&limit=200", True)]
     o.answer("POST", r"/proxy/network/api/s/default/stat/report/.*", body={"data": []})
     cases += [("udm", "POST", "/proxy/network/api/s/default/stat/report/" + p, read) for p, read in (
         ("daily.site", True), ("./daily.site", False), ("a/../b", False), ("a//b", False))]

@@ -22,6 +22,7 @@ seconds() {
     test-labgate-targets-unifi.sh) echo 32 ;;
     test-labgate-writes.sh) echo 28 ;;
     test_aws.py) echo 26 ;;
+    test_node.py) echo 25 ;;
     test-labgate-listen.sh) echo 24 ;;
     test-labgate-jq.sh) echo 22 ;;
     test_gh.py | test_try_prompts.py) echo 21 ;;

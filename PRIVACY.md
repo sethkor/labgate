@@ -48,6 +48,9 @@ On the gateway:
 - **Short-lived state:** which role and address made recent writes, to limit how many it can make. With Slack, also the
   recent events waiting for a summary, and up to 200 posts that Slack didn't take, until they're sent or dropped.
 
+On a Proxmox node, if you put [`labgate-node`](docs/proxmox-node.md) there: lines in that node's journal for each call,
+with its time, source address, who it says it's for, guest, unit and result, never what was shown.
+
 Elsewhere:
 
 - **On the machine that runs the MCP server:** files the agent downloads through it, readable only by you. A small

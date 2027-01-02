@@ -959,6 +959,49 @@ rule allows every file in every backup there**, and a guest's files can hold its
 permissions are the way to narrow it to some guests: its refusal names the permission the token is missing. How
 `downloads:` works: [design](design.md#downloads-which-files-may-be-returned).
 
+### 9. The node's log
+
+Your agent can read a node's system log, for a question like *"Why did pve-a restart last night?"*. labgate counts it as
+a read, so there's nothing to change in `labgate.yaml`. But `PVEAuditor` doesn't include the permission for it,
+`Sys.Syslog`, so Proxmox VE refuses until you add that.
+
+**Think first: logs can hold secrets.** A node's log has who logged in and from where, sometimes a password typed as a
+user name, and whatever else its programs wrote. labgate passes it on as it is: nothing is masked. The same permission
+opens a node's firewall log, web access log, package update log and Ceph log.
+
+To allow it, as root on one node:
+
+```sh
+pveum role add LabgateLogs --privs Sys.Syslog
+pveum acl modify /nodes --users labgate@pve --roles PVEAuditor,LabgateLogs
+pveum acl modify /nodes --tokens 'labgate@pve!agent' --roles PVEAuditor,LabgateLogs
+```
+
+Both roles are there because a role on `/nodes` replaces the one that came from `/`. For one node only, write
+`/nodes/pve-a` instead. Then:
+
+```sh
+ssh labgate "proxmox-ve GET '/nodes/pve-a/journal?lastentries=100'"
+ssh labgate "proxmox-ve GET '/nodes/pve-a/syslog?service=pveproxy&since=2026-12-31&limit=200' --jq '.[].t'"
+```
+
+- `journal` with `lastentries` gives the newest lines. `since` and `until` there are Unix times, in seconds.
+- `syslog` takes dates. Give `since`, and use `start` and `limit` to page through what fits.
+
+To take it away again, as root on one node. The role on `/` counts again after that:
+
+```sh
+pveum acl delete /nodes --users labgate@pve --roles PVEAuditor,LabgateLogs
+pveum acl delete /nodes --tokens 'labgate@pve!agent' --roles PVEAuditor,LabgateLogs
+pveum role delete LabgateLogs
+```
+
+The calls and the permission are from Proxmox's [API viewer](https://pve.proxmox.com/pve-docs/api-viewer/), read on
+2 January 2027. They haven't been tried through labgate on a real node.
+
+**Logs inside a guest aren't in Proxmox VE's API.** For those there's [`labgate-node`](proxmox-node.md), a small program
+for the node with an SSH key of its own. It isn't part of this target, and your agent can't use it through labgate yet.
+
 ## Proxmox Backup Server
 
 ### 1. Make a read-only user and token

@@ -23,7 +23,8 @@ When they do open:
 - **One integration or change per pull request**, with tests and docs in the same PR.
 - **Standard library and PyYAML only.** The gateway is Python 3 (Debian 12's 3.11 and up) and the system's
   `python3-yaml` for `labgate.yaml`, nothing else and nothing from pip, so it installs with `apt` and is easy to
-  audit.
+  audit. `packaging/node/labgate-node` runs as root on people's Proxmox nodes, so it's stricter: one file, the standard
+  library only, and every built-in command only reads.
 - **No site data:** run `tools/scan-site-data.sh --history --allow tools/site-data-allow .` (and with `--denylist`
   your own site's patterns, kept outside the repo; see `tools/denylist.example`). CI runs `main`'s copy of the scanner
   with `main`'s allowlist, so a branch can't weaken or allow its own check. `tools/site-data-allow` lists what

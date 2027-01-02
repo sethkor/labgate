@@ -255,3 +255,6 @@ keys. A key comes from one place: the import refuses a name the `secret-refs` fi
 
 The same rules, with less at stake: one key per agent host, `from=` that host's address, no `pty`. Rotate the same
 way. To cut an agent off, remove its line; its next call is refused by sshd.
+
+[`labgate-node`](proxmox-node.md), which shows logs from a Proxmox node, needs a key too, on the node instead of the
+gateway. Make a new one for it: its line goes in root's own `authorized_keys` there.

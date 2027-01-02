@@ -1,6 +1,8 @@
 # ruff (CI's linter, pinned in requirements-dev.txt). The gateway runs on Debian 12's Python 3.11 and up.
 target-version = "py311"
 line-length = 120
+# Python without a .py suffix, which ruff would leave out
+extend-include = ["packaging/node/labgate-node"]
 
 [lint]
 # Ruff's defaults plus bugbear, bandit (security), pyupgrade and simplify (OpenSSF warnings_strict, issue #5). A

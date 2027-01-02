@@ -18,6 +18,17 @@ can only use them within what your file already allows: a target without a `writ
 `writes: open`, it can use new kinds of writes too, and `install.sh` names those targets. The notes say what's new and
 how to turn it off.
 
+## From 0.16.0 to a later release
+
+**Nothing to change.** What's new is for people who want it:
+
+- **`labgate-node`** shows logs and runs read-only checks on a Proxmox VE node and in its guests. It isn't part of the
+  gateway: `install.sh` doesn't install it, and your agent can't reach it through labgate or its MCP tools. You put it
+  on a node yourself, with an SSH key of its own, and no guest is open until you list it. To do without it, do nothing
+  ([guide](proxmox-node.md), [what it can leak](threat-model.md#labgate-node-logs-and-checks-on-a-proxmox-node)).
+- **A guide to reading a node's own log** through Proxmox VE's API, which labgate could already do if the token may:
+  [how](devices.md#9-the-nodes-log).
+
 ## From 0.15.2 to 0.16.0
 
 **If you check release tags yourself,** put labgate's new release key in a file of its own once you've checked this

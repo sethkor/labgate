@@ -474,7 +474,7 @@ plugins:
 - **`home`** is where the AWS CLI keeps its settings and the sessions it's using, which last up to an hour. You can set it
   without `credential_process` too. Leave it out for a folder in the gateway's state directory, or name one in memory
   (on a tmpfs), so that they're gone after a restart. It must belong to the gateway's user with mode 0700, or not be there
-  yet, in a folder where that user can make it. In `/run` only root can, and a restart empties it, so for the example
+  yet, in a folder where that user can make it. Use a folder for this alone: the gateway replaces the file `config` in it. In `/run` only root can, and a restart empties it, so for the example
   above have systemd make it at each start (`labgate` is the gateway's user):
 
   ```sh
@@ -499,8 +499,10 @@ plugins:
 - Something you add later and don't name stops every call too, until you name it.
 - **For a role, labgate takes your word.** It can't see whether a key uses one, so check that no line in this gateway's
   `authorized_keys` has it.
-- **Never put another target's key on the AWS gateway,** nor another plugin's. While `unused_here` is set, a key of a device in
-  `labgate.yaml`, or one that a plugin says is its own, stops every call too.
+- **Never put another target's key on the AWS gateway,** nor another plugin's, nor a secrets manager's token. While
+  `unused_here` is set, each of these stops every call too, if its name is in the secrets file or in `secret-refs`: a key
+  of a device in `labgate.yaml`, one that a plugin says is its own, and the token of a [secret source](design.md#secret-sources).
+  So don't share the `secret-refs` file with this gateway.
 
 `install-aws.sh` still refuses a `labgate.yaml` with devices in it, so this is for gateways you install your own way.
 

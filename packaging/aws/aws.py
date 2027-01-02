@@ -42,7 +42,7 @@ import sys
 import tempfile
 import time
 
-from labgate import config, gateway, http, policy
+from labgate import config, gateway, http, policy, secrets
 from labgate.plugins import Role
 from labgate.targets import Target
 
@@ -491,13 +491,14 @@ def usage(what):
 
 
 def stray_keys(env):
-    """The names of the keys here that are another target's or plugin's, for a gateway whose unused_here says they're
-    unused: naming one doesn't let its credential sit beside the AWS session. Names only: no value is read."""
+    """The names of the keys here that are another target's or plugin's, or a secret source's token (it could fetch
+    them), for a gateway whose unused_here says they're unused: naming one doesn't let its credential sit beside the
+    AWS session. env has secrets.env's names and the secret-refs file's (secrets.load_env). No value is read."""
     if not settings()["unused_here"]:
         return []
     devices = {t.key(slot) for t in gateway.CFG.targets.values() for slot in config.TYPES[t.type]["slots"]}
     plugins = (*gateway.PLUGIN_SECRET_KEYS, *policy.PLUGINS.secret_keys)
-    return sorted(k for k in env if k in devices
+    return sorted(k for k in env if k in devices or k in secrets.token_keys()
                   or any(k == p or (p.endswith("_") and k.startswith(p)) for p in plugins))
 
 
@@ -506,7 +507,7 @@ def others(enabled, env):
     plugins' roles (their commands could hold their own credentials). But not what unused_here names, for a
     labgate.yaml and plugins that several gateways share: a target named there still counts while it's enabled here
     (enabled: this gateway's targets), one it doesn't name always counts, and so does a key of any of them in env
-    (secrets.env). Whether an SSH key has a role named there can't be seen from here, so that's the owner's word
+    (stray_keys). Whether an SSH key has a role named there can't be seen from here, so that's the owner's word
     (docs/aws.md)."""
     unused = settings()["unused_here"]
     return [n for n in policy.other_targets(NAME, (RENEW_ROLE,)) if n not in unused or n in enabled] + [

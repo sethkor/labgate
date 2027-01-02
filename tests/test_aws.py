@@ -808,7 +808,8 @@ class AwsPlugin(unittest.TestCase):
 
     def test_unused_here(self):
         """What a shared labgate.yaml and plugins bring along: let by only when named, and only while it's off."""
-        device = "targets:\n  unifi-network:\n    url: https://unifi.example.com\n"
+        device = ("targets:\n  unifi-network:\n    url: https://unifi.example.com\n"
+                  "secret_sources:\n  vault:\n    command: [/bin/echo, '{ref}']\n    token: VAULT_GW_TOKEN\n")
         named = "    unused_here: [unifi-network, role vault, not-installed]\n"
 
         def gateway(extra, hl_targets="aws", key=""):
@@ -838,7 +839,8 @@ class AwsPlugin(unittest.TestCase):
                 gw = gateway(extra, on)
                 _, audit = self.refused(gw, "prod", "iam", "list-roles", why=why)
                 self.assertIn("aws-mixed", audit)
-        for key in ("UNIFI_NETWORK_API_KEY", "VAULT_PIN", "GITHUB_TOKEN", "MAIL_PASSWORD"):   # off, but its key is here
+        for key in ("UNIFI_NETWORK_API_KEY", "VAULT_PIN", "GITHUB_TOKEN", "MAIL_PASSWORD",   # off, but its key is here
+                    "VAULT_GW_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN"):                            # or what could fetch it
             with self.subTest(key=key):
                 gw = gateway(named, key=f"{key}=the-value\n")
                 err, audit = self.refused(gw, "prod", "iam", "list-roles", why=f"also has key {key}:")
@@ -846,6 +848,12 @@ class AwsPlugin(unittest.TestCase):
                 _, out, _, _ = gw.run("check", role="admin")
                 self.assertIn(f"this gateway also has key {key}:", out)
                 self.assertNotIn("the-value", err + audit + out)
+        gw = gateway(named)   # a key that the secret-refs file names, whether or not it was fetched
+        refs = os.path.join(gw.dir, "secret-refs")
+        with open(refs, "w") as f:
+            f.write("UNIFI_NETWORK_API_KEY=vault:unifi\n")
+        os.chmod(refs, 0o644)
+        self.refused(gw, "prod", "iam", "list-roles", why="also has key UNIFI_NETWORK_API_KEY:")
         gw = self.gateway()   # without the setting: as before it
         self.pair(gw)
         with open(gw.secrets_file, "w") as f:

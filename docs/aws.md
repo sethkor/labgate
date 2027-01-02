@@ -391,7 +391,7 @@ The agent can then run only these:
 
 | Service | Calls | It must name |
 |---|---|---|
-| `codebuild` | `batch-get-projects`, `batch-get-builds` | `--names` or `--ids`, with no other option |
+| `codebuild` | `batch-get-projects`, `batch-get-builds` | `--names` or `--ids`, with no other option of the call's own (`--region`, `--output`, `--max-items` and `--query` are fine) |
 | | `list-builds-for-project` | `--project-name`, once |
 | | `list-projects` | Nothing: it lists the name of every project in that account |
 | `logs` | `describe-log-streams`, `get-log-events`, `filter-log-events` | `--log-group-name`, once |

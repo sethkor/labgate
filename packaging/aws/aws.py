@@ -490,19 +490,32 @@ def usage(what):
     policy.refuse("usage", f"{gateway.PROG}: aws: {what}; {gateway.PROG} aws accounts lists the accounts", NAME)
 
 
-def others(enabled):
+def stray_keys(env):
+    """The names of the keys here that are another target's or plugin's, for a gateway whose unused_here says they're
+    unused: naming one doesn't let its credential sit beside the AWS session. Names only: no value is read."""
+    if not settings()["unused_here"]:
+        return []
+    devices = {t.key(slot) for t in gateway.CFG.targets.values() for slot in config.TYPES[t.type]["slots"]}
+    plugins = (*gateway.PLUGIN_SECRET_KEYS, *policy.PLUGINS.secret_keys)
+    return sorted(k for k in env if k in devices
+                  or any(k == p or (p.endswith("_") and k.startswith(p)) for p in plugins))
+
+
+def others(enabled, env):
     """What else this gateway has: labgate.yaml's device targets with a url, other plugins' targets, and other
     plugins' roles (their commands could hold their own credentials). But not what unused_here names, for a
     labgate.yaml and plugins that several gateways share: a target named there still counts while it's enabled here
-    (enabled: this gateway's targets), and one it doesn't name always counts. Whether a key has a role named there
-    can't be seen from here, so that's the owner's word (docs/aws.md)."""
+    (enabled: this gateway's targets), one it doesn't name always counts, and so does a key of any of them in env
+    (secrets.env). Whether an SSH key has a role named there can't be seen from here, so that's the owner's word
+    (docs/aws.md)."""
     unused = settings()["unused_here"]
-    return [n for n in policy.other_targets(NAME, (RENEW_ROLE,)) if n not in unused or n in enabled]
+    return [n for n in policy.other_targets(NAME, (RENEW_ROLE,)) if n not in unused or n in enabled] + [
+        f"key {k}" for k in stray_keys(env)]
 
 
-def mixed_ok(enabled):
+def mixed_ok(ts):
     """aws calls only on a gateway of their own: refused, posted, while it has any other target."""
-    o = others(enabled)
+    o = others(ts, ts.env)
     if o:
         policy.refuse("aws-mixed", f"{gateway.PROG}: aws: this gateway also has {', '.join(o[:5])}: an AWS gateway "
                                    "is its own instance, with no device targets (docs/aws.md; refused, nothing sent)",
@@ -1173,7 +1186,7 @@ def aws_check(env):
     """check's lines: whether the gateway is AWS's alone, the certificate's time left, then the gateway's own session
     (sts get-caller-identity through Roles Anywhere or the credential_process), its ARN or why not. A call to AWS, as
     every target's check is. With a credential_process there's no certificate here to look at."""
-    o = others(policy.enabled_targets(env))
+    o = others(policy.enabled_targets(env), env)
     if o:
         return [(f"WARNING: this gateway also has {', '.join(o[:5])}: every aws call is refused until it's AWS's "
                  "alone (docs/aws.md)")]

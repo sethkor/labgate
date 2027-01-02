@@ -433,7 +433,13 @@ resource "aws_iam_role_policy" "opened" {
 ```
 
 With the [hardened option](#hardened-option-one-allowlist-file), its last statement denies these as well, so add the
-actions above, and `codebuild:ListProjects`, to its `not_actions`. Leave them out of `aws-reads.json`. The plugin
+actions above, and `codebuild:ListProjects`, to its `not_actions`:
+
+```hcl
+    not_actions = concat(local.listed, ["codebuild:ListProjects"], local.opened.codebuild.actions, local.opened.logs.actions)
+```
+
+Leave them out of `aws-reads.json`. The plugin
 doesn't ask the file about these two services, and it refuses a file that lists one of the three from the deny list.
 
 ### Sign in with a program of your own
@@ -493,7 +499,8 @@ plugins:
 - Something you add later and don't name stops every call too, until you name it.
 - **For a role, labgate takes your word.** It can't see whether a key uses one, so check that no line in this gateway's
   `authorized_keys` has it.
-- Never put device keys on the AWS gateway. labgate doesn't look for them there.
+- **Never put another target's key on the AWS gateway,** nor another plugin's. While `unused_here` is set, a key of a device in
+  `labgate.yaml`, or one that a plugin says is its own, stops every call too.
 
 `install-aws.sh` still refuses a `labgate.yaml` with devices in it, so this is for gateways you install your own way.
 

@@ -24,6 +24,7 @@ how to turn it off.
 have, and your agent can't read anything new. Run `install-aws.sh` again to get them:
 
 - reads of your service quotas, and of the CodeBuild projects and logs you name;
+- two new commands: `state`, for the Terraform states you list, and `trail-find`, which searches a CloudTrail trail's files;
 - a sign-in program of your own, in place of the certificate;
 - one set of files for several gateways.
 

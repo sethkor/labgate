@@ -360,6 +360,8 @@ All of these go under `plugins.aws`, and all are off until you add them. A mista
 |---|---|
 | `extra_services` | `[service-quotas]` lets the agent read your service quotas: their values, their defaults and your past requests to raise them |
 | `codebuild`, `logs` | [Reads of some CodeBuild projects and some logs](#codebuild-and-log-reads) |
+| `state` | [Reading a Terraform root's state](#a-terraform-roots-state) |
+| `trail` | [Searching a CloudTrail trail's log files](#search-a-cloudtrail-trail) |
 | `credential_process`, `home` | [Your own way to sign in](#sign-in-with-a-program-of-your-own), in place of the certificate in step 4 |
 | `unused_here` | [One set of files for several gateways](#one-set-of-files-for-several-gateways) |
 
@@ -427,6 +429,87 @@ resource "aws_iam_role_policy" "opened" {
 With the [hardened option](#hardened-option-one-allowlist-file), its last statement denies these as well, so add the
 actions above, and `codebuild:ListProjects`, to its `not_actions`. Don't put them in `aws-reads.json`: the gateway refuses
 a file that lists a deny-listed read.
+
+### A Terraform root's state
+
+**A Terraform state often holds secrets:** a password Terraform made, a private key, a token. Whoever can ask the gateway
+gets the whole file, so only list roots whose state holds none. Don't set this if you aren't sure.
+
+```yaml
+plugins:
+  aws:
+    state:
+      live:                               # a name for these roots, for the agent to use
+        account: prod                     # from accounts: its role reads the bucket
+        bucket: example-tfstate
+        roots: [live/network, live/dns]   # each one's state is at <root>/terraform.tfstate in the bucket
+```
+
+```sh
+ssh labgate@aws-gw.example.com "aws state live live/network --jq '.resources[].type'"
+```
+
+Only the roots you list can be read, at exactly that place in the bucket, up to 8 MiB.
+
+**The role has to allow it too.** In that account, take `s3:GetObject*` out of the deny list in step 3, and
+add these two statements to the role's policy. The second keeps every other file closed:
+
+```hcl
+locals { open_files = ["arn:aws:s3:::example-tfstate/live/network/terraform.tfstate",
+                       "arn:aws:s3:::example-tfstate/live/dns/terraform.tfstate"] }
+
+resource "aws_iam_role_policy" "open_files" {
+  name = "labgate-open-files"
+  role = aws_iam_role.read.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Action = "s3:GetObject", Resource = local.open_files },
+    { Effect = "Deny", Action = "s3:GetObject*", NotResource = local.open_files }] })
+}
+```
+
+With the [hardened option](#hardened-option-one-allowlist-file), add `s3:GetObject` to its `not_actions` as well. If the
+bucket is encrypted with a KMS key of your own, the role also needs `kms:Decrypt` on that key, so open that in the same way.
+
+### Search a CloudTrail trail
+
+`cloudtrail lookup-events` finds only management events, such as a role being made. Who read or wrote a file in S3 is a
+data event, and those are only in the log files that a trail writes to a bucket, if you set it to record them.
+`trail-find` searches those files on the gateway:
+
+```yaml
+plugins:
+  aws:
+    trail:
+      account: prod                       # from accounts: its role reads the trail's bucket
+      bucket: example-trail
+      prefix: AWSLogs/o-exampleorgid/     # an organization's trail; for one account's, AWSLogs/
+```
+
+If your trail has a key prefix of its own, put it in front: `my-prefix/AWSLogs/`.
+
+```sh
+ssh labgate@aws-gw.example.com "aws trail-find dev 2026-01-31T23:41Z 2026-02-01T01:00Z --event-name GetObject --bucket my-bucket"
+```
+
+- **The words:** an account (a name from `accounts`, or any 12-digit account ID), then the start and the end in UTC, at
+  most 24 hours apart. The end can be `now`.
+- **The filters,** each an exact match: `--event-name`, `--event-source` (`s3.amazonaws.com`), `--event-category`
+  (`Management`, `Data` or `NetworkActivity`), `--bucket`, and `--region`, one of the gateway's regions. IAM and the other
+  global services log in `us-east-1`.
+- **The answer** has up to 100 events. For each: its time, source, name, category, region, account and error code, who did
+  it (an ARN), and which resources it touched. An S3 data event also has its bucket and the file's name. **Never** an IP
+  address, a program's name, an access key ID or the rest of the request.
+- **It says what it may have missed.** `truncated` means that more events matched. `incomplete` means that the end is less
+  than 20 minutes ago, so CloudTrail may still be writing. `skipped` counts files it couldn't read.
+- **It's refused, asking for a narrower window,** when there are over 300 files or 16 MiB of them.
+- **Each search is announced** (with Slack set up), as well as logged.
+
+While it searches, the files are in the folder that `home` names, or in the gateway's state directory. It removes them when
+it's done. If it was killed, a later search removes what it left.
+
+**The role has to allow it too:** `s3:ListBucket` on the trail's bucket, and `s3:GetObject` on
+`arn:aws:s3:::example-trail/AWSLogs/*`, opened as for a [state](#a-terraform-roots-state): one policy with both, if they're in the same
+account.
 
 ### Sign in with a program of your own
 

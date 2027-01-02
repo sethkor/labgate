@@ -6,6 +6,7 @@ pair. Needs python3-yaml and openssl (OpenSSL 3), as the other suites."""
 
 import fcntl
 import fnmatch
+import gzip
 import json
 import os
 import re
@@ -33,13 +34,30 @@ PROFILE = f"arn:aws:rolesanywhere:us-east-1:{ID}:profile/{UUID}"
 
 # The stand-in CLI: logs its words and its config file, answers by its words
 FAKE_AWS = r'''#!/usr/bin/env python3
-import json, os, sys
+import gzip, json, os, sys
 args = sys.argv[1:]
 with open(LOG, "a") as f:
     f.write(json.dumps({"argv": args, "profile": os.environ.get("AWS_PROFILE"),
                         "config": open(os.environ["AWS_CONFIG_FILE"]).read(),
                         "env": sorted(os.environ)}) + "\n")
-if args[:2] == ["sts", "get-caller-identity"]:
+S3 = json.load(open(LOG + ".s3")) if os.path.exists(LOG + ".s3") else {}   # {key: text, or a trail file's records}
+if args[:2] == ["s3api", "list-objects-v2"] and S3.get("deny"):
+    print("AccessDenied", file=sys.stderr)
+    sys.exit(254)
+elif args[:2] == ["s3api", "list-objects-v2"] and "AWSLogs/" in args[args.index("--prefix") + 1]:
+    after = args[args.index("--start-after") + 1] if "--start-after" in args else ""
+    print(json.dumps([[k, 100] for k in sorted(S3) if k.startswith(args[args.index("--prefix") + 1]) and k > after]
+                     or None))
+elif args[:2] == ["s3", "cp"] and "--recursive" in args:
+    folder, dest = args[2].split("/", 3)[3], args[3]
+    os.makedirs(dest)
+    for name in [args[i + 1] for i, w in enumerate(args) if w == "--include"]:
+        with gzip.open(os.path.join(dest, name), "wt") as f:
+            f.write(S3[folder + name] if isinstance(S3[folder + name], str) else
+                    json.dumps({"Records": S3[folder + name]}))
+elif args[:2] == ["s3", "cp"]:
+    sys.stdout.write(S3[args[2].split("/", 3)[3]])
+elif args[:2] == ["sts", "get-caller-identity"]:
     print(json.dumps({"Account": "111111111111", "Arn": "arn:aws:sts::111111111111:assumed-role/reader/labgate"}))
 elif (args[:2] in (["ec2", "describe-regions"], ["codebuild", "batch-get-projects"], ["logs", "get-log-events"])
       and "--max-items" in args):
@@ -78,7 +96,7 @@ class AwsPlugin(unittest.TestCase):
         self.log = os.path.join(self.tmp, "aws.log")
         self.cli = os.path.join(self.bin, "aws")
         with open(self.cli, "w") as f:
-            f.write(FAKE_AWS.replace("LOG", repr(self.log), 1))
+            f.write(FAKE_AWS.replace("LOG", repr(self.log)))
         os.chmod(self.cli, 0o755)
 
     def gateway(self, extra="", targets=""):
@@ -611,6 +629,9 @@ class AwsPlugin(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         doc = json.loads(out)
         self.assertEqual(sorted(doc), ["accounts", "regions", "services"])
+        for verb, key in (("state", "state"), ("trail-find", "trail")):
+            _, audit = self.refused(gw, verb, "a", "b", "c", why=f"no plugins.aws.{key} in ")
+            self.assertIn("reason=aws-not-configured", audit)
         self.assertFalse({"service-quotas", "codebuild", "logs"} & set(doc["services"]))
         self.assertFalse({"service-quotas", "codebuild", "logs"} & set(self.help_services(gw)[0]))
 
@@ -840,6 +861,253 @@ class AwsPlugin(unittest.TestCase):
                 self.assertIn("aws-mixed", audit)
         for value in ("'*'", "['role  vault']", "[A]", "[]"):
             self.stopped(f"    unused_here: {value}\n", "plugins.aws.unused_here")
+
+    # --- a Terraform root's state ------------------------------------------------------------------------------
+
+    STATE = ("    state:\n      live:\n        account: dev\n        bucket: example-tfstate\n"
+             "        roots: [live/network, live/dns]\n")
+
+    def s3(self, objects):
+        with open(self.log + ".s3", "w") as f:
+            json.dump(objects, f)
+
+    def patched(self, gw, **numbers):
+        """The gateway's plugin with these limits in place of its own."""
+        plugin = os.path.join(gw.dir, "lib", "plugins", "aws.py")
+        text = read(plugin)
+        for name, value in numbers.items():
+            text, n = re.subn(rf"(?m)^{name} = [0-9 *]+", f"{name} = {value}  ", text)
+            self.assertEqual(n, 1, name)
+        with open(plugin, "w") as f:
+            f.write(text)
+
+    def test_state(self):
+        self.s3({"live/network/terraform.tfstate": '{"version": 4}',
+                 "live/dns/terraform.tfstate": '"' + "x" * 200 + '"'})
+        gw = self.gateway(extra=self.STATE)
+        self.pair(gw)
+        rc, out, err, audit = gw.run("aws", "state", "live", "live/network", "--jq", ".version")
+        self.assertEqual((rc, out.strip()), (0, "4"), err)
+        (run,) = self.runs()
+        self.assertEqual(run["argv"], ["s3", "cp", "s3://example-tfstate/live/network/terraform.tfstate", "-",
+                                       "--only-show-errors", "--region", "us-east-1"])
+        self.assertEqual(run["profile"], "acct-dev")
+        self.assertIn("method=STATE path=live/live/network", audit)
+        rc, out, err, _ = gw.run("aws", "accounts")
+        self.assertEqual(json.loads(out)["state"], {"live": ["live/network", "live/dns"]})
+        os.unlink(self.log)
+        for words in (("state",), ("state", "live"), ("state", "nope", "live/network"), ("state", "live", "live/other"),
+                      ("state", "live", "live/network", "x"), ("state", "live", "live/network/../dns"),
+                      ("state", "live", "live/network", "--debug")):
+            self.refused(gw, *words, code=2, why="aws: ")
+        self.refused(gw, "state", "live", "file://x", why="file://")
+        self.refused(gw, "state", "live", "live/network", role="admin", why="may run check and help")
+        self.patched(gw, STATE_OUT_MAX=100)
+        rc, _, err, audit = gw.run("aws", "state", "live", "live/dns")
+        self.assertEqual(rc, 3, err)
+        self.assertIn("a state can't be narrowed", err)
+        self.assertIn("status=cut:output", audit)
+
+    def test_bad_state_stops_every_call(self):
+        good = {"account": "dev", "bucket": "example-tfstate", "roots": "[live/network]"}
+        for field, value in (("account", "A"), ("bucket", "Not_A_Bucket"), ("bucket", "'*'"), ("roots", "[]"),
+                             ("roots", "[../x]"), ("roots", "[live/../x]"), ("roots", "['live/*']"), ("roots", "[/x]"),
+                             ("account", None), ("bucket", None), ("roots", None), ("key", "x")):
+            lines = "".join(f"        {k}: {v}\n" for k, v in {**good, field: value}.items() if v is not None)
+            with self.subTest(field=field, value=value):
+                self.stopped(f"    state:\n      live:\n{lines}", "plugins.aws.state.live")
+        self.stopped("    state: {}\n", "at least one environment")
+        self.stopped(self.STATE.replace("account: dev", "account: stage"), "plugins.aws.state names stage")
+
+    def test_an_account_may_keep_a_new_verbs_name(self):
+        """state and trail-find are commands only with their settings: a file with such an account works as before."""
+        for name, setting in (("state", self.STATE), ("trail-find", self.TRAIL)):
+            for given in (False, True):
+                gw = self.gateway(extra=setting if given else "")
+                self.pair(gw)
+                with open(gw.config) as f:
+                    text = f.read().replace("      prod: arn", f"      {name}: arn")
+                with open(gw.config, "w") as f:
+                    f.write(text)
+                if given:
+                    self.refused(gw, name, "iam", "list-roles", why="no account may have that name")
+                else:
+                    rc, _, err, _ = gw.run("aws", name, "iam", "list-roles")
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(self.runs()[0]["profile"], f"acct-{name}")
+                    os.unlink(self.log)
+
+    # --- trail-find --------------------------------------------------------------------------------------------
+
+    ORG = "AWSLogs/o-exampleorgid/"
+    TRAIL = f"    trail:\n      account: dev\n      bucket: example-trail\n      prefix: {ORG}\n"
+    SINCE, UNTIL = "2026-01-31T23:41Z", "2026-02-01T01:00Z"
+
+    def log_file(self, day, stamp, region="us-east-1", account=ID, prefix=ORG):
+        return f"{prefix}{account}/CloudTrail/{region}/{day}/{account}_CloudTrail_{region}_{stamp}_Ab12.json.gz"
+
+    def event(self, **fields):
+        return dict({"eventTime": "2026-01-31T23:50:01Z", "eventSource": "s3.amazonaws.com", "eventName": "GetObject",
+                     "eventCategory": "Data", "awsRegion": "us-east-1", "recipientAccountId": ID,
+                     "userIdentity": {"arn": f"arn:aws:sts::{ID}:assumed-role/plan/x", "accessKeyId": "KEYID"},
+                     "sourceIPAddress": "203.0.113.9", "userAgent": "agent-text",
+                     "requestParameters": {"bucketName": "a-bucket", "key": "a/key", "Host": "host-text"},
+                     "resources": [{"type": "AWS::S3::Object", "ARN": "arn:aws:s3:::a-bucket/a/key"}],
+                     "additionalEventData": {"x": "extra-text"}}, **fields)
+
+    def trail(self):
+        """A gateway with a trail, and the trail's files: two in the window, and four that aren't to be read."""
+        manage = self.event(eventName="ListBuckets", eventCategory="Management", eventTime="2026-01-31T23:55:00Z",
+                            requestParameters=None, resources=[])
+        self.s3({self.log_file("2026/01/31", "20260131T2355Z"):
+                 [self.event(eventTime="2026-01-31T23:30:00Z"), self.event(), manage],
+                 self.log_file("2026/02/01", "20260201T0015Z"):
+                 [self.event(eventTime="2026-02-01T00:10:00Z", requestParameters={"bucketName": "b2", "key": "k"},
+                             resources=[{"ARN": "arn:aws:s3:::b2/k"}])],
+                 self.log_file("2026/01/31", "20260131T2340Z"): [self.event()],      # written before since
+                 self.log_file("2026/02/01", "20260201T0400Z"): [self.event()],      # over 20 minutes after until
+                 self.log_file("2026/01/31", "20260131T2350Z", region="eu-west-1"): [self.event()],
+                 self.log_file("2026/01/31", "20260131T2350Z", account="222222222222"): [self.event()]})
+        gw = self.gateway(extra=self.TRAIL)
+        self.pair(gw)
+        return gw, os.path.join(gw.home, ".local", "state", "labgate", "aws", "cli-home")
+
+    def find(self, gw, *words):
+        rc, out, err, audit = gw.run("aws", "trail-find", *words)
+        self.assertEqual(rc, 0, err)
+        return json.loads(out), audit
+
+    def test_trail_find(self):
+        gw, home = self.trail()
+        for name, age in ((".trail.killed", 3600), (".trail.running", 60)):   # what earlier calls left
+            os.makedirs(os.path.join(home, name), 0o700)
+            os.utime(os.path.join(home, name), (time.time() - age,) * 2)
+        os.chmod(home, 0o700)
+        doc, audit = self.find(gw, ID, self.SINCE, self.UNTIL, "--event-category", "Data", "--bucket", "a-bucket")
+        self.assertEqual({k: doc[k] for k in ("files", "scanned", "matched", "skipped", "truncated", "incomplete")},
+                         {"files": 2, "scanned": 4, "matched": 1, "skipped": 0, "truncated": False,
+                          "incomplete": False})
+        self.assertEqual(doc["records"], [{   # these fields, and nothing else of the event
+            "eventTime": "2026-01-31T23:50:01Z", "eventSource": "s3.amazonaws.com", "eventName": "GetObject",
+            "eventCategory": "Data", "awsRegion": "us-east-1", "recipientAccountId": ID,
+            "userArn": f"arn:aws:sts::{ID}:assumed-role/plan/x", "resources": ["arn:aws:s3:::a-bucket/a/key"],
+            "bucketName": "a-bucket", "key": "a/key"}])
+        runs = self.runs()
+        self.assertEqual([r["argv"][:2] for r in runs], [["s3api", "list-objects-v2"]] * 2 + [["s3", "cp"]] * 2)
+        self.assertEqual({r["profile"] for r in runs}, {"acct-dev"})
+        first = runs[0]["argv"]
+        self.assertEqual(first[first.index("--prefix") + 1], f"{self.ORG}{ID}/CloudTrail/us-east-1/2026/01/31/")
+        self.assertTrue(first[first.index("--start-after") + 1].endswith("_us-east-1_20260131T2341Z"))
+        self.assertNotIn("--start-after", runs[1]["argv"])
+        cp = runs[2]["argv"]
+        self.assertEqual(cp[cp.index("--exclude") + 1], "*")
+        self.assertEqual([cp[i + 1] for i, w in enumerate(cp) if w == "--include"],
+                         [f"{ID}_CloudTrail_us-east-1_20260131T2355Z_Ab12.json.gz"])
+        self.assertTrue(cp[3].startswith(home + "/.trail."))
+        # the downloads are gone, a killed call's too, and a running one's is left alone
+        self.assertEqual([n for n in os.listdir(home) if n.startswith(".trail.")], [".trail.running"])
+        self.assertRegex(audit, r"method=TRAIL path=\S+ status=start")
+        self.assertRegex(audit, r"method=TRAIL path=\S+ status=0:2:1")
+        self.assertNotIn("a/key", audit)
+
+    def test_trail_find_other_ways_to_ask(self):
+        gw, _ = self.trail()
+        doc, _ = self.find(gw, "prod", self.SINCE, self.UNTIL, "--event-name=ListBuckets")   # an account by its name
+        self.assertEqual((doc["account"], [r["eventName"] for r in doc["records"]]), (ID, ["ListBuckets"]))
+        self.assertNotIn("key", doc["records"][0])
+        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--region", "eu-west-1")
+        self.assertEqual((doc["region"], doc["files"]), ("eu-west-1", 1))
+        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--bucket", "b")   # exact: not the start of b2
+        self.assertEqual(doc["matched"], 0)
+        doc, _ = self.find(gw, "333333333333", self.SINCE, self.UNTIL)
+        self.assertEqual((doc["files"], doc["records"]), (0, []))
+        rc, out, err, _ = gw.run("aws", "accounts")
+        self.assertEqual(json.loads(out)["trail"], "dev", err)
+        # a trail of one account, under a key prefix of its own
+        self.s3({self.log_file("2026/01/31", "20260131T2355Z", prefix="logs/AWSLogs/"): [self.event()]})
+        gw = self.gateway(extra=self.TRAIL.replace(self.ORG, "logs/AWSLogs/"))
+        self.pair(gw)
+        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL)
+        self.assertEqual(doc["matched"], 1)
+
+    def test_trail_find_limits(self):
+        gw, _ = self.trail()
+        self.patched(gw, TRAIL_MAX_RECORDS=1)
+        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL)
+        self.assertEqual((doc["matched"], len(doc["records"]), doc["truncated"]), (3, 1, True))
+        for limit, why in (("TRAIL_MAX_FILES", "narrow it"), ("TRAIL_MAX_BYTES", "narrow it"),
+                           ("TRAIL_LIST_MAX", "not searched")):
+            with self.subTest(limit=limit):
+                gw, _ = self.trail()
+                self.patched(gw, **{limit: 1})
+                if os.path.exists(self.log):
+                    os.unlink(self.log)
+                rc, _, err, _ = gw.run("aws", "trail-find", ID, self.SINCE, self.UNTIL)
+                self.assertEqual(rc, 2, err)
+                self.assertIn(why, err)
+                self.assertNotIn(["s3", "cp"], [r["argv"][:2] for r in self.runs()])   # nothing downloaded
+
+    def test_trail_find_bad_data(self):
+        gw, _ = self.trail()
+        odd = self.event(resources=5, requestParameters={"bucketName": "a-bucket", "key": "\ud800x"})
+        self.s3({self.log_file("2026/01/31", "20260131T2355Z"): "not json",
+                 self.log_file("2026/01/31", "20260131T2356Z"): '{"Records": ' + "[" * 100000 + "]" * 100000 + "}",
+                 self.log_file("2026/01/31", "20260131T2357Z"): [odd, 5, self.event(eventTime=5)],
+                 self.log_file("2026/01/31", "20261399T2599Z"): [self.event()]})   # a name that isn't a real time
+        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--bucket", "a-bucket")
+        self.assertEqual((doc["files"], doc["skipped"], doc["matched"]), (3, 2, 1))
+        self.assertTrue(doc["records"][0]["key"].endswith("x"))
+        self.s3({"deny": True})
+        rc, out, err, audit = gw.run("aws", "trail-find", ID, self.SINCE, self.UNTIL)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("AccessDenied", out)
+        self.assertIn("status=error:cli", audit)
+
+    def test_trail_find_refused_words(self):
+        gw, _ = self.trail()
+        window = (self.SINCE, self.UNTIL)
+        cases = [
+            ((ID, self.SINCE, "2026-02-01T23:42Z"), "at most 24 h"),
+            ((ID, self.UNTIL, self.SINCE), "since must be before"),
+            ((ID, "2026-01-31 23:41", "now"), "isn't a UTC time"),
+            ((ID, "2026-13-31T23:41Z", "now"), "isn't a real time"),
+            ((ID, self.SINCE), "three words"),
+            (("11111111111", *window), "12-digit"),
+            (("nope", *window), "12-digit"),
+            (("../x", *window), "12-digit"),
+            ((ID, *window, "--query", "x"), "isn't one of its options"),
+            ((ID, *window, "--profile", "x"), "isn't one of its options"),
+            ((ID, *window, "--event-category", "Data|Management"), "isn't a value"),
+            ((ID, *window, "--event-category", "Insight"), "isn't a value"),
+            ((ID, *window, "--event-name", ".Records[]"), "isn't a value"),
+            ((ID, *window, "--event-name", "A", "--event-name", "B"), "given twice"),
+            ((ID, *window, "--event-name"), "needs a value"),
+            ((ID, *window, "--region", "ap-south-1"), "isn't one of us-east-1"),
+        ]
+        for words, why in cases:
+            with self.subTest(words=words):
+                self.refused(gw, "trail-find", *words, code=2, why=why)
+        self.refused(gw, "trail-find", ID, *window, "--event-source", "file://x", why="file://")
+        self.refused(gw, "trail-find", ID, *window, role="admin", why="may run check and help")
+
+    def test_bad_trail_stops_every_call(self):
+        for a, b in ((self.ORG, "AWSLogs"), (self.ORG, "other/"), (self.ORG, "'AWSLogs/*/'"), (self.ORG, "../AWSLogs/"),
+                     (self.ORG, "AWSLogs/x/"), ("example-trail", "Not_A_Bucket"), ("account: dev", "account: A"),
+                     ("      bucket: example-trail\n", ""), ("account: dev", "account: dev\n      region: us-east-1")):
+            with self.subTest(b=b):
+                self.assertIn(a, self.TRAIL)
+                self.stopped(self.TRAIL.replace(a, b), "plugins.aws.trail")
+        self.stopped(self.TRAIL.replace("account: dev", "account: stage"), "plugins.aws.trail names stage")
+
+    def test_help_lists_state_and_trail_find_once_set(self):
+        gw = self.gateway(extra=self.STATE + self.TRAIL)
+        rc, out, err, _ = gw.run("help", "--json")
+        self.assertEqual(rc, 0, err)
+        (t,) = [t for t in json.loads(out)["targets"] if t["name"] == "aws"]
+        self.assertEqual([v["name"] for v in t["verbs"]], ["read", "whoami", "accounts", "state", "trail-find"])
+        self.assertTrue(all(v["effect"] == "read" for v in t["verbs"]))
+        for text in ("example-tfstate", "example-trail", self.ORG, "arn:aws"):   # no bucket, ARN or organization id
+            self.assertNotIn(text, out)
 
     # --- the key pair: role aws-renew ---------------------------------------------------------------------------
 

@@ -4,8 +4,9 @@ A plugin shipped with labgate: packaging/aws/install-aws.sh installs it at /etc/
 0644), with the AWS CLI v2 and IAM Roles Anywhere's aws_signing_helper, pinned. It adds:
 
 - target aws (opt-in: name it in the instance's targets file): `aws accounts`, `aws whoami [<account>]` and
-  `aws <account> <service> <operation> [--option value]…`, one AWS CLI read in one account. The caller role only;
-  admin may run check and help.
+  `aws <account> <service> <operation> [--option value]…`, one AWS CLI read in one account. With their settings, also
+  `aws state <env> <root>` (a listed Terraform root's state) and `aws trail-find <account> <since> <until> […]` (a
+  CloudTrail trail's files, searched here). The caller role only; admin may run check and help.
 - role aws-renew (prefix aws-cert): `csr` makes a new private key on the gateway and prints its certificate signing
   request (P-256, for a CA from 0.15.2 or older; `csr p384`: P-384, for a newer one); `install` takes the signed
   certificate on stdin and switches to the new pair. The key never leaves the gateway.
@@ -16,7 +17,8 @@ A plugin shipped with labgate: packaging/aws/install-aws.sh installs it at /etc/
 Policy in code, identifiers in config. Here, and reviewed with every release: the services and operations a call may
 name, the deny list, the argument rules, the refused flags and the limits. A labgate.yaml edit can't widen any of
 them, but for the reads this file offers and leaves off: a service in OPTIONAL_SERVICES (extra_services), and
-CodeBuild's and CloudWatch Logs' (SCOPED), each only in the accounts and for the projects or log groups it's given. In
+CodeBuild's and CloudWatch Logs' (SCOPED), each only in the accounts and for the projects or log groups it's given,
+and the state and trail verbs, each only for the buckets it's given. In
 labgate.yaml (plugins.aws): the account map (name -> read-only role ARN), the regions, the three Roles Anywhere ARNs or
 a credential_process of your own, the CLI's and helper's paths, those optional reads, and optionally reads_file, an
 allowlist of IAM actions that narrows the calls further (the hardened option, docs/aws.md). Every check runs before a
@@ -29,8 +31,10 @@ Standard library and labgate's own modules only; the AWS CLI and openssl run as 
 """
 import calendar
 import contextlib
+import datetime
 import fcntl
 import fnmatch
+import gzip
 import json
 import os
 import re
@@ -211,6 +215,7 @@ JSON_PARAMS_MAX = 64           # keys in a JSON object of the operation's option
 
 ACCOUNT = re.compile(r"[a-z][a-z0-9-]{0,39}")
 CERT_CHECK = "cert-check"      # the actions timer's command (aws cert-check)
+STATE, TRAIL_FIND = "state", "trail-find"   # verbs only with their settings: until then an account may be named one
 VERBS = ("accounts", "whoami", CERT_CHECK)   # no account may be named one
 PARTITION = r"arn:aws(?:-[a-z]+)*"
 ROLE_ARN = re.compile(PARTITION + r":iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,128}")
@@ -238,6 +243,45 @@ OPENSSL = "/usr/bin/openssl"
 # What csr makes: the words after it, the key's curve and the CSR's hash. A bare csr stays P-256: a CA script from
 # 0.15.2 or earlier sends that and signs nothing else. A newer one asks for its own CA's kind (labgate-aws-ca.sh)
 CSR_KINDS = {(): ("P-256", "sha256"), ("p384",): ("P-384", "sha384")}
+
+
+# state: a listed Terraform root's state, from its S3 backend's bucket. It can hold secrets (docs/aws.md)
+BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+ROOT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}){0,5}")
+STATE_KEY = "{root}/terraform.tfstate"
+STATE_OUT_MAX = 8 * 1024 * 1024
+STATE_TIMEOUT = 120
+
+# trail-find: a CloudTrail trail's log files, searched on the gateway, only matching records returned, each cut to
+# TRAIL_FIELDS. Never a whole file, never sourceIPAddress, userAgent or the rest of requestParameters.
+# The folder the trail's accounts are in: AWSLogs/, or an organization trail's AWSLogs/<org id>/, after the trail's own
+# S3 key prefix if it has one
+TRAIL_PREFIX = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}/){0,5}AWSLogs/(?:o-[a-z0-9]{10,32}/)?")
+ACCOUNT_ID = re.compile(r"[0-9]{12}")
+TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?Z")
+# A log file's name: <account>_CloudTrail_<region>_<YYYYMMDDTHHmmZ, when it was written>_<random>.json.gz
+TRAIL_FILE = re.compile(r"([0-9]{12})_CloudTrail_([a-z0-9-]{1,32})_([0-9]{8}T[0-9]{4}Z)_[A-Za-z0-9]{1,64}\.json\.gz")
+TRAIL_FILTERS = {   # the only filters: exact matches, each value checked; never an expression from the caller
+    "--event-name": re.compile(r"[A-Za-z][A-Za-z0-9]{0,127}"),
+    "--event-source": re.compile(r"[a-z0-9][a-z0-9.-]{0,100}\.amazonaws\.com"),
+    "--event-category": re.compile(r"Management|Data|NetworkActivity"),   # Insights files are in another folder
+    "--bucket": BUCKET,
+    "--region": REGION,   # the trail's Region folder, one of plugins.aws.regions; the first by default (IAM and the
+                          # other global services log in us-east-1's)
+}
+TRAIL_FIELDS = ("eventTime", "eventSource", "eventName", "eventCategory", "awsRegion", "recipientAccountId",
+                "errorCode")   # + userIdentity.arn, resources' ARNs, and an S3 data event's bucketName and key
+TRAIL_WINDOW_MAX = 24 * 3600   # s between since and until
+TRAIL_LATE = 20 * 60           # s after until that a file may still be written holding its events
+TRAIL_MAX_FILES = 300          # log files a call reads
+TRAIL_MAX_BYTES = 16 * 1024 * 1024   # their gzip bytes in all (they're in the CLI's home meanwhile)
+TRAIL_FILE_MAX = 16 * 1024 * 1024    # one file unzipped, else it's skipped and counted (parsed, several times that in
+                                     # memory; the gateway has 512 MB and 2 slots)
+TRAIL_LIST_MAX = 2000          # keys listed in one day's folder, else refused
+TRAIL_MAX_RECORDS = 100        # matching records returned; past it, counted and truncated: true
+TRAIL_TIMEOUT = 120            # s for each CLI run (a day's listing or download; 3 days at most, so 6 runs)
+TRAIL_VALUE_MAX = 512          # characters of each returned string
+TRAIL_STALE = 1800             # s: a .trail.* directory this old is a killed call's (one lasts 750 s at most), removed
 
 
 # --- labgate.yaml's plugins.aws: identifiers only ------------------------------------------------------------------
@@ -323,6 +367,47 @@ def _scope(service):
             raise config._err(path, node, f"{key}: at least one account")
         return out
     return check
+
+
+def _fields(path, node, key, fields, others=()):
+    """(values, nodes) of a mapping that has each of fields and others, and nothing else. fields: {name: (what it is,
+    its regex)}, checked here, {name: value}. others: names whose values the caller checks, {name: node}."""
+    e = config._mapping(path, node, key)
+    config._check_keys(path, e, {*fields, *others}, key)
+    missing = [k for k in (*fields, *others) if k not in e]
+    if missing:
+        raise config._err(path, node, f"{key}: needs {', '.join(missing)} too")
+    return ({k: config._matching(rule, what)(path, e[k][1], f"{key}.{k}") for k, (what, rule) in fields.items()},
+            {k: e[k][1] for k in others})
+
+
+_STORE = {"account": ("an account name from accounts", ACCOUNT), "bucket": ("an S3 bucket's name", BUCKET)}
+
+
+def _state(path, node, key):
+    """{env: {"account", "bucket", "roots"}}: for `aws state <env> <root>`, the bucket that holds each listed root's
+    state, and the account whose role may read it."""
+    out = {}
+    for env, (knode, vnode) in config._mapping(path, node, key).items():
+        if not ACCOUNT.fullmatch(env):
+            raise config._err(path, knode, f"{key}: {env[:40]!r} isn't a name (a-z, 0-9 and -, starting with a letter)")
+        out[env], nodes = _fields(path, vnode, f"{key}.{env}", _STORE, ("roots",))
+        roots = []
+        for n, v in _items(path, nodes["roots"], f"{key}.{env}.roots"):
+            if not ROOT.fullmatch(v):
+                raise config._err(path, n, f"{key}.{env}.roots: {v[:60]!r} isn't a root's path (live/prod/network)")
+            roots.append(v)
+        out[env]["roots"] = tuple(dict.fromkeys(roots))
+    if not out:
+        raise config._err(path, node, f"{key}: at least one environment")
+    return out
+
+
+def _trail(path, node, key):
+    """{"account", "bucket", "prefix"}: for `aws trail-find`, the trail's bucket, the account whose role may read its
+    files, and the folder the accounts are in there (TRAIL_PREFIX)."""
+    return _fields(path, node, key, {**_STORE, "prefix": (
+        "the folder with the trail's accounts: AWSLogs/, or AWSLogs/<organization id>/", TRAIL_PREFIX)})[0]
 
 
 def _unused_here(path, node, key):
@@ -454,7 +539,8 @@ def settings():
             "session_name": s.get("session_name", "labgate"),
             "credential_process": s.get("credential_process"), "home": s.get("home"),
             "extra_services": s.get("extra_services", ()), "unused_here": s.get("unused_here", ()),
-            "codebuild": s.get("codebuild", {}), "logs": s.get("logs", {})}
+            "codebuild": s.get("codebuild", {}), "logs": s.get("logs", {}),
+            "state": s.get("state", {}), "trail": s.get("trail")}
 
 
 def settings_problem(s):
@@ -463,10 +549,15 @@ def settings_problem(s):
     both = [k for k in ARNS if s[k]] if s["credential_process"] else []
     if both:
         return f"plugins.aws has both credential_process and {', '.join(both)}: keep one way to sign in"
-    for service in SCOPED:
-        unknown = [a for a in s[service] if a not in s["accounts"]]
+    named = {**{k: list(s[k]) for k in SCOPED}, "state": [e["account"] for e in s["state"].values()],
+             "trail": [s["trail"]["account"]] if s["trail"] else []}
+    for key, accounts in named.items():
+        unknown = sorted({a for a in accounts if a not in s["accounts"]})
         if unknown:
-            return f"plugins.aws.{service} names {', '.join(unknown)}, which isn't in plugins.aws.accounts"
+            return f"plugins.aws.{key} names {', '.join(unknown)}, which isn't in plugins.aws.accounts"
+    for key, verb in (("state", STATE), ("trail", TRAIL_FIND)):
+        if s[key] and verb in s["accounts"]:
+            return f"plugins.aws.{key} makes {verb} a command, so no account may have that name: rename it"
     return None
 
 
@@ -910,13 +1001,13 @@ def ready(s):
     return pair, home
 
 
-def call(verb, logged, profile, argv, text=False, retry_items=False, detail=""):
+def call(verb, logged, profile, argv, text=False, retry_items=False, detail="", timeout=None, out_max=None):
     """Run the CLI once (twice with retry_items: again without the --max-items the gateway added, when the CLI says
     the operation takes none) and answer (status, out) for the core's emit: 200 and its JSON (or text), else 502 and
     {"error": its stderr, "exit": its code}. One journal line (event=call target=aws method=<verb> path=<what and
     detail> status=<exit>:<bytes>), never the output; detail is the call's checked options (logged_options). Past a
     limit: that line with status=cut:<output|time>, then refused aws-limit, exit 3."""
-    timeout, out_max = TIMEOUT, OUT_MAX   # read at the call: the tests set them
+    timeout, out_max = timeout or TIMEOUT, out_max or OUT_MAX
     s = settings()
     pair, home = ready(s)
     lock = slot()
@@ -936,7 +1027,8 @@ def call(verb, logged, profile, argv, text=False, retry_items=False, detail=""):
         policy.audit("call", target=NAME, method=verb, path=logged + detail, status=f"cut:{over}")
         limit = (f"its output passed {out_max // (1024 * 1024)} MiB" if over == "output" else
                  f"it ran past {timeout} s")
-        narrow = ("give a narrower prefix" if logged.endswith("/s3/ls") else   # which takes neither option
+        narrow = ("a state can't be narrowed" if verb == "STATE" else
+                  "give a narrower prefix" if logged.endswith("/s3/ls") else   # which takes neither option
                   "narrow it with --query, --max-items or a prefix")
         policy.refuse("aws-limit", f"{gateway.PROG}: aws: {logged}: {limit}, so it was cut (killed; the call went "
                                    f"to AWS): {narrow}", NAME)
@@ -951,6 +1043,266 @@ def call(verb, logged, profile, argv, text=False, retry_items=False, detail=""):
         return 200, http.PlainText(clean_text(out))
 
 
+# --- trail-find: a CloudTrail trail's files, searched here ---------------------------------------------------------
+
+def trail_usage(what):
+    policy.refuse("usage", f"{gateway.PROG}: aws: trail-find: {what}; it takes <account id or name> <since> <until> "
+                           "[--event-name N] [--event-source S] [--event-category C] [--bucket B] [--region R], "
+                           "times as 2026-01-31T23:41Z (UTC), until also now", NAME)
+
+
+def _utc(word, now):
+    if word == "now":
+        return now
+    if not TIME.fullmatch(word):
+        trail_usage(f"{policy._clean(word)[:30]} isn't a UTC time (2026-01-31T23:41Z)")
+    try:
+        return datetime.datetime.strptime(word.rstrip("Z") + (":00" if len(word) == 17 else ""),
+                                          "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.UTC)
+    except ValueError:
+        trail_usage(f"{policy._clean(word)[:30]} isn't a real time")
+
+
+def trail_args(words, s, now):
+    """(account id, since, until, Region, {filter: value}) from `trail-find`'s words, or refused. The account a
+    12-digit ID or a name from accounts; the window at most TRAIL_WINDOW_MAX, until no later than now."""
+    check_text(words)
+    pos, opt, i = [], {}, 0
+    while i < len(words):
+        w = words[i]
+        if w.startswith("-"):
+            flag, eq, val = w.partition("=")
+            if flag not in TRAIL_FILTERS:
+                trail_usage(f"{policy._clean(flag)[:40]} isn't one of its options")
+            if not eq:
+                if i + 1 >= len(words):
+                    trail_usage(f"{flag} needs a value")
+                val, i = words[i + 1], i + 1
+            if flag in opt:
+                trail_usage(f"{flag} given twice")
+            if not TRAIL_FILTERS[flag].fullmatch(val):
+                trail_usage(f"{flag} {policy._clean(val)[:60]} isn't a value it takes")
+            opt[flag] = val
+        else:
+            pos.append(w)
+        i += 1
+    if len(pos) != 3:
+        trail_usage("it takes three words before its options")
+    ids = {name: arn.split(":")[4] for name, arn in s["accounts"].items()}
+    if pos[0] in ids:
+        account = ids[pos[0]]
+    elif ACCOUNT_ID.fullmatch(pos[0]):
+        account = pos[0]
+    else:
+        trail_usage(f"{policy._clean(pos[0])[:40]} isn't a 12-digit account ID or an account here")
+    since, until = _utc(pos[1], now), _utc(pos[2], now)   # the window as asked, then until no later than now
+    if not since < min(until, now) or (until - since).total_seconds() > TRAIL_WINDOW_MAX:
+        trail_usage(f"since must be before until (and before now), at most {TRAIL_WINDOW_MAX // 3600} h apart")
+    until = min(until, now)
+    region = opt.pop("--region", s["regions"][0])
+    if region not in s["regions"]:
+        trail_usage(f"region {region} isn't one of {', '.join(s['regions'])}")
+    return account, since, until, region, opt
+
+
+def _stamp(t):
+    return t.strftime("%Y%m%dT%H%MZ")
+
+
+def trail_files(run, s, t, account, region, since, until):
+    """[(day folder, file name, size)]: the files under the account's Region folder written from since's minute to
+    TRAIL_LATE after until, from a listing of each day's folder (start-after since on its first). Past
+    TRAIL_LIST_MAX keys in a folder, TRAIL_MAX_FILES files or TRAIL_MAX_BYTES: refused, nothing downloaded."""
+    first, last = since.replace(second=0, microsecond=0), until + datetime.timedelta(seconds=TRAIL_LATE)
+    out, day = [], first.date()
+    while day <= last.date():
+        folder = f"{t['prefix']}{account}/CloudTrail/{region}/{day:%Y/%m/%d}/"
+        argv = [s["cli"], "s3api", "list-objects-v2", "--bucket", t["bucket"], "--prefix", folder,
+                "--query", "Contents[].[Key,Size]", "--output", "json", "--max-items", str(TRAIL_LIST_MAX + 1),
+                "--region", s["regions"][0]]
+        if day == first.date():
+            argv[-2:-2] = ["--start-after", f"{folder}{account}_CloudTrail_{region}_{_stamp(first)}"]
+        try:
+            keys = json.loads(run(argv) or b"null") or []
+        except ValueError:
+            keys = None
+        if not isinstance(keys, list):
+            raise TrailError("the listing wasn't a JSON list")
+        if len(keys) > TRAIL_LIST_MAX:
+            trail_usage(f"over {TRAIL_LIST_MAX} files in {day:%Y-%m-%d}'s folder: not searched")
+        for k in keys:
+            if not (isinstance(k, list) and len(k) == 2 and isinstance(k[0], str) and isinstance(k[1], int)
+                    and k[0].startswith(folder)):
+                continue
+            m = TRAIL_FILE.fullmatch(k[0][len(folder):])
+            if not m or m.group(1) != account or m.group(2) != region:
+                continue
+            try:
+                at = datetime.datetime.strptime(m.group(3), "%Y%m%dT%H%MZ").replace(tzinfo=datetime.UTC)
+            except ValueError:   # a name that isn't a real time: not a trail file, never read
+                continue
+            if first <= at <= last:
+                out.append((folder, k[0][len(folder):], k[1]))
+        day += datetime.timedelta(days=1)
+    if len(out) > TRAIL_MAX_FILES or sum(f[2] for f in out) > TRAIL_MAX_BYTES:
+        trail_usage(f"{len(out)} files ({sum(f[2] for f in out)} bytes) in that window, at most {TRAIL_MAX_FILES} "
+                    f"and {TRAIL_MAX_BYTES // (1024 * 1024)} MiB: narrow it")
+    return out
+
+
+def _short(v):
+    return clean_text(v.encode("utf-8", "replace"))[:TRAIL_VALUE_MAX] if isinstance(v, str) else None
+
+
+def trail_record(r):
+    """A record cut to TRAIL_FIELDS, userArn (userIdentity.arn), resources (their ARNs), and for an S3 data event
+    bucketName and key from requestParameters: nothing else of it leaves the gateway."""
+    out = {k: _short(r.get(k)) for k in TRAIL_FIELDS}
+    ui = r.get("userIdentity")
+    out["userArn"] = _short(ui.get("arn")) if isinstance(ui, dict) else None
+    res = r.get("resources")
+    out["resources"] = [_short(x["ARN"]) for x in res if isinstance(x, dict) and isinstance(x.get("ARN"), str)][:20] \
+        if isinstance(res, list) else []
+    rp = r.get("requestParameters")
+    if r.get("eventSource") == "s3.amazonaws.com" and r.get("eventCategory") == "Data" and isinstance(rp, dict):
+        out["bucketName"], out["key"] = _short(rp.get("bucketName")), _short(rp.get("key"))
+    return {k: v for k, v in out.items() if v not in (None, [])}
+
+
+def trail_match(r, since, until, f):
+    """Whether record r is in the window and passes every filter given (exact matches)."""
+    try:
+        at = datetime.datetime.strptime(r.get("eventTime", ""), "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.UTC)
+    except (TypeError, ValueError):
+        return False
+    if not since <= at <= until:
+        return False
+    for flag, field in (("--event-name", "eventName"), ("--event-source", "eventSource"),
+                        ("--event-category", "eventCategory")):
+        if flag in f and r.get(field) != f[flag]:
+            return False
+    if "--bucket" in f:
+        b, rp = f["--bucket"], r.get("requestParameters")
+        res = r.get("resources")
+        arns = [x.get("ARN") for x in res if isinstance(x, dict)] if isinstance(res, list) else []
+        if not ((isinstance(rp, dict) and rp.get("bucketName") == b)
+                or any(isinstance(a, str) and re.match(rf"{PARTITION}:s3:::{re.escape(b)}(?:/|\Z)", a) for a in arns)):
+            return False
+    return True
+
+
+def trail_scan(paths, since, until, f):
+    """The answer's counts and records from the downloaded files, one at a time, each read to TRAIL_FILE_MAX."""
+    res = {"files": len(paths), "scanned": 0, "matched": 0, "skipped": 0, "truncated": False, "records": []}
+    for path in paths:
+        raw = records = r = None   # the last file's, freed before this one is read: one parsed file at a time
+        try:
+            with gzip.open(path, "rb") as g:
+                raw = g.read(TRAIL_FILE_MAX + 1)
+            records = None if len(raw) > TRAIL_FILE_MAX else json.loads(raw).get("Records")
+        except (OSError, EOFError, ValueError, AttributeError, RecursionError):
+            records = None
+        if not isinstance(records, list):
+            res["skipped"] += 1
+            continue
+        for r in records:
+            res["scanned"] += 1
+            if isinstance(r, dict) and trail_match(r, since, until, f):
+                res["matched"] += 1
+                if len(res["records"]) < TRAIL_MAX_RECORDS:
+                    res["records"].append(trail_record(r))
+                else:
+                    res["truncated"] = True
+    res["records"].sort(key=lambda x: x.get("eventTime", ""))
+    return res
+
+
+class TrailError(Exception):
+    pass
+
+
+def trail_sweep(home, now=None):
+    """Remove the .trail.* directories a killed call left in the CLI's home, older than TRAIL_STALE; a running
+    call's is younger, so it stays. Fails open: one it can't remove is left for the next call."""
+    now = now or time.time()
+    try:
+        names = [n for n in os.listdir(home) if n.startswith(".trail.")]
+    except OSError:
+        return
+    for n in names:
+        path = os.path.join(home, n)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if os.path.isdir(path) and not os.path.islink(path) and now - st.st_mtime > TRAIL_STALE:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def trail_find(words, s):
+    """`trail-find <account> <since> <until> [filters]`: lists the trail's files for the window as the trail
+    account's role (s3api list-objects-v2 under plugins.aws.trail's prefix), downloads them into a directory of the
+    CLI's home (s3 cp, the files named exactly), searches them here and answers only the matching records' fields.
+    Logged as a start line and a result line, and posted (grouped) before anything is read. Every check runs first."""
+    now = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
+    account, since, until, region, f = trail_args(words, s, now)
+    t = s["trail"]
+    pair, home = ready(s)
+    window = f"{since:%Y-%m-%dT%H:%M:%SZ}..{until:%Y-%m-%dT%H:%M:%SZ}"
+    logged = f"{account}/{region}/{_stamp(since)}-{_stamp(until)}"
+    shown = " ".join([account, region, window] + [f"{k} {v}" for k, v in sorted(f.items())])
+    line_id = policy.audit("call", target=NAME, method="TRAIL", path=logged, status="start")
+    if gateway.restricted() and policy.grouped(
+            "trail", f":mag: {gateway.GW}: {policy.slack_text(policy.who())}: trail-find "
+                     f"`{policy.slack_text(shown)}` ({line_id})", item=f"{policy.who()}: {shown}") == "lost":
+        policy.audit("unreported", target=NAME, reason="trail")
+
+    def run(argv):
+        rc, out, err, over = run_cli(argv, env, home, TRAIL_TIMEOUT, OUT_MAX)
+        if over:
+            policy.audit("call", target=NAME, method="TRAIL", path=logged, status=f"cut:{over}")
+            why = (f"its output passed {OUT_MAX // (1024 * 1024)} MiB" if over == "output" else
+                   f"it ran past {TRAIL_TIMEOUT} s")
+            policy.refuse("aws-limit", f"{gateway.PROG}: aws: trail-find {logged}: {why}, so it was cut (killed; the "
+                                       "call went to AWS): narrow the window", NAME)
+        if rc != 0:
+            raise TrailError(clean_text(err).strip()[-ERR_MAX:] or f"the AWS CLI exited {rc}")
+        return out
+
+    lock, tmp = slot(), None
+    try:
+        trail_sweep(home)
+        env = environment(home, write_config(home, cli_config(s, pair)), f"acct-{t['account']}")
+        files = trail_files(run, s, t, account, region, since, until)
+        tmp = tempfile.mkdtemp(prefix=".trail.", dir=home)
+        paths = []
+        for n, folder in enumerate(sorted({x[0] for x in files})):
+            names = [x[1] for x in files if x[0] == folder]
+            dest = os.path.join(tmp, str(n))
+            includes = [w for name in names for w in ("--include", name)]
+            run([s["cli"], "s3", "cp", f"s3://{t['bucket']}/{folder}", dest, "--recursive", "--exclude", "*"]
+                + includes + ["--only-show-errors", "--region", s["regions"][0]])
+            paths += [os.path.join(dest, name) for name in names]
+        res = trail_scan(paths, since, until, f)
+    except TrailError as e:
+        policy.audit("call", target=NAME, method="TRAIL", path=logged, status="error:cli")
+        return 502, {"error": str(e)}
+    except OSError as e:   # the CLI missing, or the home unwritable or full
+        policy.audit("call", target=NAME, method="TRAIL", path=logged, status=f"error:{type(e).__name__}")
+        return 502, {"error": f"the AWS CLI couldn't run, or the home couldn't be written ({type(e).__name__}: "
+                              f"{policy._clean(e.strerror or '')[:80]})"}
+    finally:
+        os.close(lock)
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    policy.audit("call", target=NAME, method="TRAIL", path=logged, status=f"0:{res['files']}:{res['matched']}")
+    return 200, dict({"account": account, "region": region, "since": f"{since:%Y-%m-%dT%H:%M:%SZ}",
+                      "until": f"{until:%Y-%m-%dT%H:%M:%SZ}", "filters": {k[2:]: v for k, v in f.items()},
+                      # CloudTrail may not have written the files for the window's last TRAIL_LATE yet
+                      "incomplete": (now - until).total_seconds() < TRAIL_LATE}, **res)
+
+
 OPTION_LOG_MAX = 60   # characters of each option word in the journal line (the line's path field stops at 2000)
 
 
@@ -962,9 +1314,23 @@ def logged_options(own, ctl):
     return "".join(" " + (w[:OPTION_LOG_MAX] + "…" if len(w) > OPTION_LOG_MAX else w) for w in words)
 
 
+def read_state(words, s):
+    """`state <env> <root>`: a listed root's state, whole, as the bucket's account's role."""
+    check_text(words)
+    if len(words) != 3 or words[1] not in s["state"]:
+        usage(f"state takes <env> <root>, env one of {', '.join(sorted(s['state']))}")
+    env, root = s["state"][words[1]], words[2]
+    if root not in env["roots"]:
+        usage(f"{policy._clean(root)[:60]} isn't one of {words[1]}'s roots here")
+    return call("STATE", f"{words[1]}/{root}", f"acct-{env['account']}",
+                [s["cli"], "s3", "cp", f"s3://{env['bucket']}/{STATE_KEY.format(root=root)}", "-",
+                 "--only-show-errors", "--region", s["regions"][0]], timeout=STATE_TIMEOUT, out_max=STATE_OUT_MAX)
+
+
 def aws_words(args, ts):
-    """Every `labgate-api aws …` call (Target words): accounts, whoami [<account>], or <account> <service>
-    <operation> […]. Each word checked before a credential is touched."""
+    """Every `labgate-api aws …` call (Target words): accounts, whoami [<account>], <account> <service> <operation>
+    […], and with their settings state <env> <root> and trail-find. Each word checked before a credential is
+    touched."""
     caller_ok()
     mixed_ok(ts)
     words, s = list(args[1:]), settings()
@@ -982,6 +1348,10 @@ def aws_words(args, ts):
         scoped = {k: {a: list(names) for a, names in s[k].items()} for k in SCOPED if s[k]}
         if scoped:   # the accounts, and the projects or log groups, these services' reads are held to
             out["scoped"] = scoped
+        if s["state"]:
+            out["state"] = {env: list(e["roots"]) for env, e in sorted(s["state"].items())}
+        if s["trail"]:   # the account whose role reads the trail's files
+            out["trail"] = s["trail"]["account"]
         if s["reads_file"]:   # the hardened option: only these IAM actions, within the services above
             out["reads"] = list(s["reads_file"]["actions"])
         return 200, out
@@ -992,6 +1362,13 @@ def aws_words(args, ts):
         profile = f"acct-{words[1]}" if len(words) == 2 else GATEWAY_PROFILE
         return call("WHOAMI", words[1] if len(words) == 2 else GATEWAY_PROFILE, profile,
                     [s["cli"], "sts", "get-caller-identity", "--output", "json", "--region", s["regions"][0]])
+    for key, verb in (("state", STATE), ("trail", TRAIL_FIND)):
+        if words[0] == verb and not s[key] and verb not in s["accounts"]:
+            not_configured(f"no plugins.aws.{key} in {gateway.CONFIG_FILE}, which {verb} needs")
+    if words[0] == TRAIL_FIND and s["trail"]:
+        return trail_find(words[1:], s)
+    if words[0] == STATE and s["state"]:
+        return read_state(words, s)
     account, service, op, own, ctl = parse_call(words, s)
     argv = [s["cli"], service, op] + own + ["--region", ctl.get("--region", s["regions"][0])]
     ls, paged = (service, op) == ("s3", "ls"), one_page(service, op, own, ctl)
@@ -1215,6 +1592,29 @@ def help_verbs():
     scoped = [k for k in SCOPED if s[k]]
     note = (f"; {' and '.join(scoped)} only in the accounts and for the names aws accounts lists under scoped"
             if scoped else "")
+    state = [
+        {"name": "state", "argv": [STATE], "effect": "read", "output": "json", "jq": True,
+         "timeout_s": STATE_TIMEOUT + BUSY_WAIT,
+         "description": "a Terraform root's state (aws accounts lists the roots; --max 0 for the whole of it). It can "
+                        "hold secrets: narrow it with jq",
+         "params": [{"name": "env", "type": "string", "position": 0, "required": True, "pattern": ACCOUNT.pattern},
+                    {"name": "root", "type": "string", "position": 1, "required": True, "pattern": ROOT.pattern,
+                     "description": "a root's path, e.g. live/prod/network"}]}]
+    trail = [
+        {"name": "trail-find", "argv": [TRAIL_FIND], "effect": "read", "output": "json", "jq": True,
+         "timeout_s": 6 * TRAIL_TIMEOUT + BUSY_WAIT,   # up to 3 days' listings and downloads, and a slot
+         "description": "a CloudTrail trail's records for one account and Region in a window of at most 24 h, searched "
+                        f"on the gateway: at most {TRAIL_MAX_FILES} files and {TRAIL_MAX_RECORDS} records, each cut to "
+                        "a fixed set of fields (IAM and the other global services: region us-east-1); posted",
+         "params": [{"name": "account", "type": "string", "position": 0, "required": True,
+                     "pattern": f"{ACCOUNT_ID.pattern}|{ACCOUNT.pattern}",
+                     "description": "a 12-digit account ID, or an account's name here"},
+                    {"name": "since", "type": "string", "position": 1, "required": True, "pattern": TIME.pattern,
+                     "description": "UTC, e.g. 2026-01-31T23:41Z"},
+                    {"name": "until", "type": "string", "position": 2, "required": True,
+                     "pattern": f"{TIME.pattern}|now", "description": "UTC or now, at most 24 h after since"}]
+                   + [{"name": k[2:].replace("-", "_"), "type": "string", "flag": k, "pattern": v.pattern}
+                      for k, v in TRAIL_FILTERS.items()]}]
     return [
         {"name": "read", "argv": [], "effect": "read", "output": "json", "jq": True,
          "timeout_s": 2 * TIMEOUT + BUSY_WAIT,   # a slot, then the CLI twice at most (the --max-items retry)
@@ -1241,7 +1641,8 @@ def help_verbs():
          "description": "sts get-caller-identity in an account, or as the gateway's own role",
          "params": [dict(_ACCOUNT, required=False)]},
         {"name": "accounts", "argv": ["accounts"], "effect": "read", "output": "json", "jq": True, "params": [],
-         "description": "the accounts, regions and services here; nothing sent"}]
+         "description": "the accounts, regions and services here; nothing sent"},
+        *(state if s["state"] else []), *(trail if s["trail"] else [])]
 
 
 class HelpVerbs:
@@ -1274,6 +1675,9 @@ def register(api):
     api.config_key("codebuild", _scope("codebuild"), {})
     api.config_key("logs", _scope("logs"), {})
     api.config_key("unused_here", _unused_here, ())
+    api.config_key("state", _state, {})
+    api.config_key("trail", _trail, None)
+    api.group_kind("trail", ":mag:")   # each trail-find
     # posted; aws-renew-role is the core's refusal of aws-cert from any other key
     api.refusals("aws-not-allowed", "aws-role", "aws-limit", "aws-mixed", "aws-cert", "aws-renew-only",
                  f"{RENEW_ROLE}-role")

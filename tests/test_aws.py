@@ -1057,7 +1057,7 @@ class AwsPlugin(unittest.TestCase):
         doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--bucket", "a-bucket")
         self.assertEqual((doc["files"], doc["skipped"], doc["matched"]), (2, 1, 1))
         self.assertTrue(doc["records"][0]["key"].endswith("x"))
-        # nested too deep: Python before 3.14 can't parse it (skipped), 3.14 can (no events in it); the rest is still read
+        # nested too deep: Python before 3.14 can't parse it (skipped), 3.14 can (no events in it)
         deep = '{"Records": ' + "[" * 100000 + "]" * 100000 + "}"
         self.s3({**files, self.log_file("2026/01/31", "20260131T2356Z"): deep})
         doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--bucket", "a-bucket")

@@ -908,8 +908,11 @@ class AwsPlugin(unittest.TestCase):
         gw = gateway(named)   # a role that's named, but an SSH key has it, or that can't be told
         log_in("agent", "vault")
         self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
-        log_in("agent", extra='restrict,COMMAND="/opt/wrap --x  vault" ssh-ed25519 AAAA odd\n')
-        self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
+        for command in ("/opt/wrap --x  vault", "/opt/wrap 'vault'", '/opt/wrap \\"vault\\"', "R=vault; /opt/wrap $R",
+                        "/opt/wrap va\\ult"):   # written by hand
+            with self.subTest(command=command):
+                log_in("agent", extra=f'restrict,COMMAND="{command}" ssh-ed25519 AAAA odd\n')
+                self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
         os.unlink(keys)
         self.refused(gw, "prod", "iam", "list-roles", why=f"role vault ({keys} can't be read, so a key may have it)")
         log_in("agent")

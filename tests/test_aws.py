@@ -544,6 +544,12 @@ class AwsPlugin(unittest.TestCase):
             (doc("apigateway:GetRestApis"), "matches apigateway:GET"),
             (doc("lambda:GetFunctionConfiguration"), "matches lambda:GetFunction*"),
             (doc("IAM:GetRole"), "isn't a read this file may list"),
+            # the scoped reads' own, by their exact names alone
+            (doc("logs:GetLog*"), "matches logs:GetLogEvents"),
+            (doc("logs:getLogEvents"), "isn't a read this file may list"),
+            (doc("logs:Filter*"), "isn't a read this file may list"),
+            (doc("codebuild:BatchGet*"), "isn't a read this file may list"),
+            (doc("codebuild:BatchDeleteBuilds"), "isn't a read this file may list"),
         ]
         for n, (d, why) in enumerate(cases):
             path = self.reads_file(d, name=f"reads-{n}.json")
@@ -662,8 +668,10 @@ class AwsPlugin(unittest.TestCase):
             ("logs", "filter-log-events", "--filter-pattern", "ERROR", "--log-group-name", group),
             ("logs", "filter-log-events", json.dumps({"log-group-name": group, "filter-pattern": "ERROR"})),
         ]
-        # with a reads_file too: it can't list these, and their own setting is their list
-        path = self.reads_file({"Statement": [{"Sid": "A", "Why": "a reason", "Action": ["iam:List*"]}]})
+        # with a reads_file too, when it lists them
+        listed = ["codebuild:BatchGetProjects", "codebuild:BatchGetBuilds", "codebuild:ListBuildsForProject",
+                  "logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents"]
+        path = self.reads_file({"Statement": [{"Sid": "A", "Why": "a reason", "Action": listed}]})
         for extra in ("", f"    reads_file: {path}\n"):
             gw = self.gateway(extra=self.SCOPES + extra)
             self.pair(gw)
@@ -680,6 +688,19 @@ class AwsPlugin(unittest.TestCase):
         services, text = self.help_services(gw)
         self.assertTrue({"codebuild", "logs"} <= set(services))
         self.assertIn("codebuild and logs only in the accounts", text)
+
+    def test_reads_file_and_scoped_reads(self):
+        """Both lists have to allow it: the file the action, the setting the account and the name."""
+        events = ("logs", "get-log-events", "--log-group-name")
+        for action, scopes, group, why in (
+                ("iam:List*", self.SCOPES, "/aws/codebuild/shop-web", "needs logs:GetLogEvents, which"),
+                ("logs:GetLogEvents", self.SCOPES, "/aws/other", "may only name log groups in"),
+                ("logs:GetLogEvents", "", "/aws/codebuild/shop-web", "service logs isn't one of")):
+            with self.subTest(action=action, scopes=scopes, group=group):
+                path = self.reads_file({"Statement": [{"Sid": "A", "Why": "a reason", "Action": [action]}]})
+                gw = self.gateway(extra=scopes + f"    reads_file: {path}\n")
+                self.pair(gw)
+                self.refused(gw, "dev", *events, group, why=why)
 
     def test_scoped_reads_refused(self):
         gw = self.gateway(extra=self.SCOPES)
@@ -802,8 +823,19 @@ class AwsPlugin(unittest.TestCase):
         self.refused(gw, "prod", "iam", "list-roles", why="isn't the gateway user's own")
         gw = self.gateway(extra=f"    home: {self.tmp}/none/cli-home\n")   # the folder above it isn't made
         self.pair(gw)
-        self.refused(gw, "prod", "iam", "list-roles", why="can't be made")
+        self.refused(gw, "prod", "iam", "list-roles", why="each folder above it must be there")
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "none")))
+        for mode, link in ((0o777, False), (0o777, True), (0o770, False)):   # a folder above it that others can change
+            above = os.path.join(self.tmp, f"open-{mode:o}-{link}")
+            os.mkdir(above)
+            os.chmod(above, mode)
+            os.mkdir(os.path.join(above, "cli"), 0o700)
+            if link:
+                os.symlink(above, above + "-link")
+                above += "-link"
+            gw = self.gateway(extra=f"    home: {above}/cli\n")
+            self.pair(gw)
+            self.refused(gw, "prod", "iam", "list-roles", why="another user could replace")
         self.stopped("    home: relative/path\n", "plugins.aws.home")
 
     def test_unused_here(self):

@@ -31,7 +31,7 @@ return both. The plugin refuses everything else before AWS is called: other
 services, other operations, a deny list of secret and data reads, and CLI options that would change the profile,
 endpoint, TLS checks or read a local file. Your read-only role's policy (step 3) is the real limit; the plugin's
 list is the second layer. A few more reads are off until you [turn them on](#more-settings). For a tighter fit, the [hardened option](#hardened-option-one-allowlist-file) gives both
-the role and the plugin one list of reads, written by you, for all but [CodeBuild and log reads](#codebuild-and-log-reads). Every call is logged on the gateway, with its options, and a refused call that could be an attack (a
+the role and the plugin one list of reads, written by you. Every call is logged on the gateway, with its options, and a refused call that could be an attack (a
 refused service, option or role) is announced (with Slack set up).
 
 ## 1. Make the gateway
@@ -171,7 +171,7 @@ resource "aws_iam_role_policy" "deny" {
       "ec2:GetPasswordData", "ec2:GetConsoleOutput", "ec2:GetConsoleScreenshot", "ec2:DescribeInstanceAttribute",
       "ec2:DescribeLaunchTemplateVersions", "ec2:DescribeSpotInstanceRequests",
       "ec2:DescribeSpotFleetRequests", "ec2:DescribeVpnConnections", "ecs:DescribeTaskDefinition", "codebuild:BatchGetProjects",
-      "codepipeline:GetJobDetails", "apigateway:GET", "appsync:ListApiKeys", "cognito-idp:DescribeUserPoolClient",
+      "codebuild:BatchGetBuilds", "codepipeline:GetJobDetails", "apigateway:GET", "appsync:ListApiKeys", "cognito-idp:DescribeUserPoolClient",
       "cloudformation:GetTemplate", "glue:GetConnection*", "glue:GetJobs", "glue:GetDevEndpoints",
       "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
       "codeartifact:GetAuthorizationToken", "acm:ExportCertificate", "logs:GetLogEvents", "logs:FilterLogEvents",
@@ -219,7 +219,8 @@ release, [`packaging/aws/aws-reads.json`](../packaging/aws/aws-reads.json):
 Each action must be a read (a name starting `Describe`, `Get` or `List`, or `cloudtrail:LookupEvents`), may end in
 one `*` (`iam:Get*`) but never be a whole service (`s3:*`), and may not match anything on the deny list, wildcards
 included: `ec2:Describe*` takes in `ec2:DescribeInstanceAttribute` (a server's start-up script), so list the
-describes you want by name instead. Write names as AWS's documentation does (`iam:GetRole`, not `iam:getrole`), and
+describes you want by name instead. (The four that [CodeBuild and log reads](#codebuild-and-log-reads) need are the
+exception. They may be listed by their full names, and open nothing until you also turn those reads on.) Write names as AWS's documentation does (`iam:GetRole`, not `iam:getrole`), and
 don't use the Sid `DenyEverythingNotListed`, which the Terraform below adds. The gateway checks all of this when it
 loads the file.
 
@@ -275,8 +276,8 @@ plugins:
 
 From then on the plugin refuses, before AWS is called, any call whose IAM action the file doesn't list, on top of
 everything it already refuses (the file can only narrow it: a service or operation the plugin doesn't allow stays
-refused whatever the file says). The one exception is [CodeBuild and log reads](#codebuild-and-log-reads): the plugin
-doesn't ask the file about them, so what you write in their own settings is their list. `aws accounts` lists the reads, and `check` says how many there are. A file the
+refused whatever the file says). [CodeBuild and log reads](#codebuild-and-log-reads) have to be
+in the file too, as well as in their own settings. `aws accounts` lists the reads, and `check` says how many there are. A file the
 gateway can't use (bad JSON, a write, a wildcard over the deny list, writable by group or other) is a mistake in
 `labgate.yaml`: every call is refused, naming the file and what's wrong, until it's fixed.
 
@@ -383,9 +384,6 @@ plugins:
 A `*` at the end means "starts with"; it can't stand alone. Keep what's before it long: `/aws/*` is allowed, and opens
 nearly every log group that AWS's own services make.
 
-**This setting is the only list for these two services.** With [`reads_file`](#hardened-option-one-allowlist-file) set, its
-file still decides every other read, but it isn't asked about these.
-
 The agent can then run only these:
 
 | Service | Calls | It must name |
@@ -402,8 +400,8 @@ ssh labgate@aws-gw.example.com "aws dev logs filter-log-events --log-group-name 
 `--unmask`, which shows what a log group's data protection hides, is always refused. `aws accounts` lists what you've
 opened, under `scoped`.
 
-**The role has to allow them too.** In that account, take `codebuild:BatchGetProjects`, `logs:GetLogEvents` and
-`logs:FilterLogEvents` out of the deny list in step 3, and give the role this policy. It allows the reads on what you
+**The role has to allow them too.** In that account, take `codebuild:BatchGetProjects`,
+`codebuild:BatchGetBuilds`, `logs:GetLogEvents` and `logs:FilterLogEvents` out of the deny list in step 3, and give the role this policy. It allows the reads on what you
 named, and denies them on everything else, whatever other policies the role has. Write a log group you named in full as
 `log-group:<name>:*`: without the `:*`, AWS refuses `get-log-events`, because it checks that one against the log stream:
 
@@ -432,15 +430,21 @@ resource "aws_iam_role_policy" "opened" {
 }
 ```
 
-With the [hardened option](#hardened-option-one-allowlist-file), its last statement denies these as well, so add the
-actions above, and `codebuild:ListProjects`, to its `not_actions`:
+With the [hardened option](#hardened-option-one-allowlist-file), list the actions you want in `aws-reads.json` too, or the
+gateway and the role both refuse them:
 
-```hcl
-    not_actions = concat(local.listed, ["codebuild:ListProjects"], local.opened.codebuild.actions, local.opened.logs.actions)
+```json
+    {
+      "Sid": "BuildsAndLogs",
+      "Why": "Builds and their logs: data, so only in the accounts and for the names in labgate.yaml",
+      "Action": ["codebuild:ListProjects", "codebuild:ListBuildsForProject", "codebuild:BatchGetProjects",
+                 "codebuild:BatchGetBuilds", "logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents"]
+    }
 ```
 
-Leave them out of `aws-reads.json`. The plugin
-doesn't ask the file about these two services, and it refuses a file that lists one of the three from the deny list.
+**Add the policy above first.** The file alone lets the role read every project and log group, and that policy holds it to
+the ones you named. In your other accounts, keep the whole deny list from step 3, with `codebuild:BatchGetBuilds` in it:
+labgate 0.16.0's list didn't have that one.
 
 ### Sign in with a program of your own
 
@@ -474,7 +478,8 @@ plugins:
 - **`home`** is where the AWS CLI keeps its settings and the sessions it's using, which last up to an hour. You can set it
   without `credential_process` too. Leave it out for a folder in the gateway's state directory, or name one in memory
   (on a tmpfs), so that they're gone after a restart. It must belong to the gateway's user with mode 0700, or not be there
-  yet, in a folder where that user can make it. Use a folder for this alone: the gateway replaces the file `config` in it. In `/run` only root can, and a restart empties it, so for the example
+  yet, in a folder where that user can make it. Every folder above it must be root's or that user's, and not
+  writable by anyone else. Use a folder for this alone: the gateway replaces the file `config` in it. In `/run` only root can, and a restart empties it, so for the example
   above have systemd make it at each start (`labgate` is the gateway's user):
 
   ```sh

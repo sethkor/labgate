@@ -41,7 +41,8 @@ with open(LOG, "a") as f:
                         "env": sorted(os.environ)}) + "\n")
 if args[:2] == ["sts", "get-caller-identity"]:
     print(json.dumps({"Account": "111111111111", "Arn": "arn:aws:sts::111111111111:assumed-role/reader/labgate"}))
-elif args[:2] == ["ec2", "describe-regions"] and "--max-items" in args:
+elif (args[:2] in (["ec2", "describe-regions"], ["codebuild", "batch-get-projects"], ["logs", "get-log-events"])
+      and "--max-items" in args):
     print("Unknown options: --max-items, 1000", file=sys.stderr)
     sys.exit(252)
 elif args[:2] == ["s3api", "list-buckets"] and "--query" in args and "BIG" in args:
@@ -543,6 +544,12 @@ class AwsPlugin(unittest.TestCase):
             (doc("apigateway:GetRestApis"), "matches apigateway:GET"),
             (doc("lambda:GetFunctionConfiguration"), "matches lambda:GetFunction*"),
             (doc("IAM:GetRole"), "isn't a read this file may list"),
+            # the scoped reads' own, by their exact names alone
+            (doc("logs:GetLog*"), "matches logs:GetLogEvents"),
+            (doc("logs:getLogEvents"), "isn't a read this file may list"),
+            (doc("logs:Filter*"), "isn't a read this file may list"),
+            (doc("codebuild:BatchGet*"), "isn't a read this file may list"),
+            (doc("codebuild:BatchDeleteBuilds"), "isn't a read this file may list"),
         ]
         for n, (d, why) in enumerate(cases):
             path = self.reads_file(d, name=f"reads-{n}.json")
@@ -573,6 +580,360 @@ class AwsPlugin(unittest.TestCase):
                       ("prod", "s3control", "get-public-access-block"), ("prod", "cloudtrail", "lookup-events")):
             rc, out, err, _ = gw.run("aws", *words)
             self.assertEqual(rc, 0, (words, err))
+
+    # --- the settings that are off until they're given ----------------------------------------------------------
+
+    SCOPES = '    codebuild:\n      dev: [website, "shop-*"]\n    logs:\n      dev: ["/aws/codebuild/shop-*"]\n'
+
+    def stopped(self, extra, why, drop=()):
+        """A gateway with extra settings (and without the lines for drop) refuses every call, naming why."""
+        gw = self.gateway(extra=extra)
+        self.pair(gw)
+        if drop:
+            self.drop(gw, *drop)
+        for words in (("accounts",), ("whoami",), ("prod", "iam", "list-roles")):
+            rc, _, err, _ = gw.run("aws", *words)
+            self.assertNotEqual(rc, 0, extra)
+            self.assertIn(why, err, extra)
+        self.assertEqual(self.runs(), [], extra)
+        return gw
+
+    def drop(self, gw, *keys):
+        text = read(gw.config)
+        for key in keys:
+            text, n = re.subn(rf"(?m)^    {key}: .*\n", "", text)
+            self.assertEqual(n, 1, key)
+        with open(gw.config, "w") as f:
+            f.write(text)
+
+    def test_off_until_given(self):
+        gw = self.gateway()
+        self.pair(gw)
+        for words in (("prod", "service-quotas", "list-services"), ("prod", "codebuild", "list-projects"),
+                      ("prod", "codebuild", "batch-get-projects", "--names", "website"),
+                      ("prod", "logs", "get-log-events", "--log-group-name", "/aws/x")):
+            self.refused(gw, *words, why=f"service {words[1]} isn't one of")
+        rc, out, err, _ = gw.run("aws", "accounts")
+        self.assertEqual(rc, 0, err)
+        doc = json.loads(out)
+        self.assertEqual(sorted(doc), ["accounts", "regions", "services"])
+        self.assertFalse({"service-quotas", "codebuild", "logs"} & set(doc["services"]))
+        self.assertFalse({"service-quotas", "codebuild", "logs"} & set(self.help_services(gw)[0]))
+
+    def help_services(self, gw):
+        """help --json's services for the read verb, and that verb's description."""
+        rc, out, err, _ = gw.run("help", "--json")
+        self.assertEqual(rc, 0, err)
+        (t,) = [t for t in json.loads(out)["targets"] if t["name"] == "aws"]
+        (verb,) = [v for v in t["verbs"] if v["name"] == "read"]
+        (service,) = [p for p in verb["params"] if p["name"] == "service"]
+        return service["enum"], verb["description"]
+
+    def test_extra_services(self):
+        gw = self.gateway(extra="    extra_services: [service-quotas]\n")
+        self.pair(gw)
+        rc, _, err, _ = gw.run("aws", "prod", "service-quotas", "get-service-quota", "--service-code", "ec2",
+                               "--quota-code", "L-1")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.runs()[0]["argv"][:2], ["service-quotas", "get-service-quota"])
+        os.unlink(self.log)
+        self.refused(gw, "prod", "service-quotas", "request-service-quota-increase", why="only describe-*")
+        self.refused(gw, "prod", "codebuild", "list-projects", why="isn't one of")
+        self.assertIn("service-quotas", self.help_services(gw)[0])
+        for value in ("[s3]", "[codebuild]", "[]", "{a: b}"):
+            self.stopped(f"    extra_services: {value}\n", "plugins.aws.extra_services")
+        # a reads_file narrows it, as any service
+        for action, ok in (("servicequotas:List*", True), ("iam:List*", False)):
+            path = self.reads_file({"Statement": [{"Sid": "A", "Why": "a reason", "Action": [action]}]})
+            gw = self.gateway(extra=f"    extra_services: [service-quotas]\n    reads_file: {path}\n")
+            self.pair(gw)
+            if ok:
+                rc, _, err, _ = gw.run("aws", "prod", "service-quotas", "list-services")
+                self.assertEqual(rc, 0, err)
+                os.unlink(self.log)
+            else:
+                self.refused(gw, "prod", "service-quotas", "list-services", why="needs servicequotas:ListServices")
+
+    def test_scoped_reads_go(self):
+        group = "/aws/codebuild/shop-web"
+        calls = [
+            ("codebuild", "list-projects"),
+            ("codebuild", "batch-get-projects", "--names", "website", "shop-a"),
+            ("codebuild", "batch-get-projects", "--names=shop-a"),
+            ("codebuild", "batch-get-projects", '{"names": ["website", "shop-a"]}'),
+            ("codebuild", "batch-get-builds", "--ids", "shop-a:0f0e0d0c-0b0a", "website:1"),
+            ("codebuild", "list-builds-for-project", "--project-name", "website", "--sort-order", "DESCENDING"),
+            ("logs", "describe-log-streams", "--log-group-name", group, "--limit", "5"),
+            ("logs", "get-log-events", f"--log-group-name={group}", "--log-stream-name", "a"),
+            ("logs", "filter-log-events", "--filter-pattern", "ERROR", "--log-group-name", group),
+            ("logs", "filter-log-events", json.dumps({"log-group-name": group, "filter-pattern": "ERROR"})),
+        ]
+        # with a reads_file too, when it lists them
+        listed = ["codebuild:BatchGetProjects", "codebuild:BatchGetBuilds", "codebuild:ListBuildsForProject",
+                  "codebuild:ListProjects", "logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents"]
+        path = self.reads_file({"Statement": [{"Sid": "A", "Why": "a reason", "Action": listed}]})
+        for extra in ("", f"    reads_file: {path}\n"):
+            gw = self.gateway(extra=self.SCOPES + extra)
+            self.pair(gw)
+            for words in calls:
+                with self.subTest(words=words, extra=extra):
+                    rc, _, err, _ = gw.run("aws", "dev", *words)
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(self.runs()[-1]["argv"][:2], list(words[:2]))
+                    self.assertEqual(self.runs()[-1]["profile"], "acct-dev")
+            rc, out, err, _ = gw.run("aws", "accounts")
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(json.loads(out)["scoped"], {"codebuild": {"dev": ["website", "shop-*"]},
+                                                         "logs": {"dev": ["/aws/codebuild/shop-*"]}})
+        services, text = self.help_services(gw)
+        self.assertTrue({"codebuild", "logs"} <= set(services))
+        self.assertIn("codebuild and logs only in the accounts", text)
+
+    def test_reads_file_and_scoped_reads(self):
+        """Both lists have to allow it: the file the action, the setting the account and the name."""
+        events = ("logs", "get-log-events", "--log-group-name")
+        for action, scopes, group, why in (
+                ("iam:List*", self.SCOPES, "/aws/codebuild/shop-web", "needs logs:GetLogEvents, which"),
+                ("logs:GetLogEvents", self.SCOPES, "/aws/other", "may only name log groups in"),
+                ("logs:GetLogEvents", "", "/aws/codebuild/shop-web", "service logs isn't one of")):
+            with self.subTest(action=action, scopes=scopes, group=group):
+                path = self.reads_file({"Statement": [{"Sid": "A", "Why": "a reason", "Action": [action]}]})
+                gw = self.gateway(extra=scopes + f"    reads_file: {path}\n")
+                self.pair(gw)
+                self.refused(gw, "dev", *events, group, why=why)
+
+    def test_scoped_reads_refused(self):
+        gw = self.gateway(extra=self.SCOPES)
+        self.pair(gw)
+        group = ("--log-group-name", "/aws/codebuild/shop-web")
+        projects, builds = ("codebuild", "batch-get-projects"), ("codebuild", "batch-get-builds")
+        history, events = ("codebuild", "list-builds-for-project"), ("logs", "get-log-events")
+        cases = [
+            ((*projects, "--names", "other"), "--names may only name projects in website, shop-*"),
+            ((*projects, "--names", "website", "other"), "may only name projects"),
+            ((*projects, "--names", "website2"), "may only name projects"),   # exact: no * in the setting
+            ((*projects, "--names", "shop"), "may only name projects"),
+            ((*projects, "--names", "shop-*"), "may only name projects"),
+            ((*projects, "--names", '["shop-a","other"]'), "may only name projects"),
+            ((*projects, "other", "--names", "website"), "may only name projects"),
+            (projects, "takes --names, once"),
+            ((*projects, "--names"), "takes --names, once"),
+            ((*projects, "--names", "website", "--names", "other"), "takes --names, once"),
+            ((*projects, "--name", "other"), "takes --names, once"),
+            ((*projects, "--names", "website", "--page-size", "5"), "no other option"),
+            ((*builds, "--ids", "other:1"), "--ids may only name projects"),
+            ((*builds, "--ids", "website"), "--ids may only name projects"),
+            ((*builds, "--ids", "website:"), "--ids may only name projects"),
+            ((*builds, "--ids", "website:1:2"), "--ids may only name projects"),
+            (history, "takes --project-name, once"),
+            ((*history, "--project-name", "other"), "may only name projects"),
+            ((*history, "--project-name", "website", "--project", "other"), "--project isn't allowed here"),
+            ((*history, "--project-name", "website", "--project-name=other"), "takes --project-name, once"),
+            (("codebuild", "batch-get-sandboxes", "--ids", "website:1"), "isn't one of batch-get-projects"),
+            (("codebuild", "list-source-credentials"), "isn't one of batch-get-projects"),
+            (("codebuild", "start-build", "--project-name", "website"), "isn't one of batch-get-projects"),
+            (events, "takes --log-group-name, once"),
+            ((*events, "--log-group-name"), "may only name log groups"),
+            ((*events, "--log-group-name="), "may only name log groups"),
+            ((*events, "--log-group-name", "--limit", "5"), "may only name log groups"),
+            ((*events, "--log-group-name", "/aws/lambda/x"), "may only name log groups"),
+            ((*events, "--log-group-name", "/aws/codebuild/shop-*"), "may only name log groups"),
+            ((*events, *group, *group), "takes --log-group-name, once"),
+            ((*events, *group, "--log-group-identifier", "x"), "--log-group-identifier isn't allowed"),
+            ((*events, "--log-group-identifier", "x"), "--log-group-identifier isn't allowed"),
+            ((*events, *group, "--log-group-i", "x"), "--log-group-i isn't allowed"),
+            ((*events, *group, "--log-group", "x"), "--log-group isn't allowed"),
+            ((*events, *group, "--unmask"), "--unmask isn't allowed here"),
+            ((*events, *group, "--unm"), "abbreviation"),
+            (("logs", "start-query", *group), "isn't one of describe-log-streams"),
+            (("logs", "describe-log-groups"), "isn't one of describe-log-streams"),
+        ]
+        for words, why in cases:
+            with self.subTest(words=words):
+                _, audit = self.refused(gw, "dev", *words, why=why)
+                self.assertIn("aws-not-allowed", audit)
+        # another account here: nothing of either
+        self.refused(gw, "prod", "codebuild", "list-projects", why="only in dev")
+        self.refused(gw, "prod", *events, *group, why="only in dev")
+
+    def test_bad_scopes_stop_every_call(self):
+        for service, names in (("codebuild", ("*", '"a*"', '"sho*"', '"sh*op"', '"shop-**"', '"a b"', "/aws/x", "[]")),
+                               ("logs", ('"*"', '"/*"', '"/aw*"', '"/aws*"', '"/aws/*"', '"/aws/lambda*"',
+                                        '"/aws/lambda/*"', '"/aws/*/x"', '"/aws/a:b"', "[]"))):
+            for name in names:
+                value = name if name.startswith(("[", '"')) else f"'{name}'"
+                with self.subTest(service=service, name=name):
+                    self.stopped(f"    {service}:\n      dev: {value}\n", f"plugins.aws.{service}.dev")
+            self.stopped(f"    {service}: {{}}\n", "at least one account")
+            self.stopped(f"    {service}: [dev]\n", f"plugins.aws.{service}")
+            gw = self.stopped(f"    {service}:\n      stage: [website]\n",
+                              f"plugins.aws.{service} names stage, which isn't in plugins.aws.accounts")
+            _, out, _, _ = gw.run("check", role="admin")
+            self.assertIn("names stage", " ".join(out.split()))
+            self.assertEqual(self.runs(), [])
+
+    SIGNER = "    credential_process: [/usr/bin/sudo, -n, -u, signer, /usr/local/libexec/aws-credentials]\n"
+
+    def test_credential_process(self):
+        """A sign-in of the site's own: no ARN, no certificate, and nothing that looks after one."""
+        gw = self.gateway(extra=self.SIGNER)
+        self.drop(gw, "trust_anchor_arn", "profile_arn", "role_arn")
+        rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
+        self.assertEqual(rc, 0, err)
+        cfg = self.runs()[0]["config"]
+        self.assertIn("[profile gateway]\ncredential_process = /usr/bin/sudo -n -u signer "
+                      "/usr/local/libexec/aws-credentials\n", cfg)
+        self.assertNotIn("signing_helper", cfg)
+        rc, out, err, _ = gw.run("check", role="admin")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("aws ok, arn:aws:sts::", " ".join(out.split()))
+        self.assertNotIn("certificate", next(x for x in out.splitlines() if x.strip().startswith("aws")))
+        rc, out, err, _ = gw.run("--actions", env={"SSH_CONNECTION": ""})
+        self.assertEqual(rc, 0, err)
+        self.assertIn("credential_process signs in", json.loads(out)["aws cert-check"]["certificate"])
+        for word in ("csr", "install"):
+            rc, _, err, _ = gw.run("aws-cert", word, role="aws-renew")
+            self.assertEqual(rc, 3, err)
+            self.assertIn("takes no certificate here", err)
+        self.assertFalse(os.path.exists(os.path.join(gw.home, ".local", "state", "labgate", "aws", "pki")))
+
+    def test_bad_credential_process_stops_every_call(self):
+        for key in ("trust_anchor_arn", "profile_arn", "role_arn"):
+            others = [k for k in ("trust_anchor_arn", "profile_arn", "role_arn") if k != key]
+            self.stopped(self.SIGNER, f"both credential_process and {key}: keep one", drop=others)
+        for value in ("[sudo, x]", "[/usr/bin/sudo, 'a b']", "[/bin/sh, -c, 'x;y']", "['/bin/x\"']", "[]", "''",
+                      "[" + ", ".join(["/bin/x"] * 17) + "]", "{a: b}"):
+            self.stopped(f"    credential_process: {value}\n", "plugins.aws.credential_process",
+                         drop=("trust_anchor_arn", "profile_arn", "role_arn"))
+
+    def test_home(self):
+        home = os.path.join(self.tmp, "cli-home")
+        gw = self.gateway(extra=f"    home: {home}\n")
+        self.pair(gw)
+        rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(stat.S_IMODE(os.stat(home).st_mode), 0o700)
+        self.assertTrue(os.path.isfile(os.path.join(home, "config")))
+        self.assertFalse(os.path.exists(os.path.join(gw.home, ".local", "state", "labgate", "aws", "cli-home")))
+        os.unlink(self.log)
+        os.chmod(home, 0o755)
+        self.refused(gw, "prod", "iam", "list-roles", why=f"{home} can't be made, or isn't the gateway user's own")
+        shutil.rmtree(home)
+        os.mkdir(home + "-real", 0o700)
+        os.symlink(home + "-real", home)
+        self.refused(gw, "prod", "iam", "list-roles", why="isn't the gateway user's own")
+        gw = self.gateway(extra=f"    home: {self.tmp}/none/cli-home\n")   # the folder above it isn't made
+        self.pair(gw)
+        self.refused(gw, "prod", "iam", "list-roles", why="each folder above it must be there")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "none")))
+        for mode, link in ((0o777, False), (0o777, True), (0o770, False)):   # a folder above it that others can change
+            above = os.path.join(self.tmp, f"open-{mode:o}-{link}")
+            os.mkdir(above)
+            os.chmod(above, mode)
+            os.mkdir(os.path.join(above, "cli"), 0o700)
+            if link:
+                os.symlink(above, above + "-link")
+                above += "-link"
+            gw = self.gateway(extra=f"    home: {above}/cli\n")
+            self.pair(gw)
+            self.refused(gw, "prod", "iam", "list-roles", why="another user could replace")
+        self.stopped("    home: relative/path\n", "plugins.aws.home")
+
+    def test_unused_here(self):
+        """What a shared labgate.yaml and plugins bring along: let by only when named, and only while it's off."""
+        device = ("targets:\n  unifi-network:\n    url: https://unifi.example.com\n"
+                  "secret_sources:\n  vault:\n    command: [/bin/echo, '{ref}']\n    token: VAULT_GW_TOKEN\n")
+        named = "    unused_here: [unifi-network, role vault, not-installed]\n"
+
+        keys = os.path.join(self.tmp, "authorized_keys")
+        ssh = 'restrict,from="192.0.2.1",command="/usr/local/bin/labgate-ssh {}" ssh-ed25519 AAAA {}\n'
+
+        def log_in(*roles, extra=""):
+            with open(keys, "w") as f:
+                f.write("# role vault\n#" + ssh.format("vault", "old") + extra
+                        + "".join(ssh.format(r, "vault") for r in roles))   # the comment isn't the role
+
+        def gateway(extra, hl_targets="aws", key=""):
+            gw = self.gateway(extra=extra, targets=device)
+            self.pair(gw)
+            other = os.path.join(gw.dir, "lib", "plugins", "other.py")
+            with open(other, "w") as f:
+                f.write("from labgate.plugins import Role\nPLUGIN_API = 1\nSECRET_KEYS = ('VAULT_PIN',)\n\n\n"
+                        "def register(api):\n    api.role('vault', Role(('vault-only', 'vault runs hello only'), "
+                        "commands={'hello': lambda a, v: (200, {})}))\n")
+            os.chmod(other, 0o644)
+            with open(gw.secrets_file, "w") as f:
+                f.write(f"HL_TARGETS={hl_targets}\n{key}")
+            plugin = os.path.join(gw.dir, "lib", "plugins", "aws.py")
+            text = read(plugin)
+            self.assertIn("\nKEYS_FILE = None ", text)
+            self.assertIn("\nKEYS_HOME = None ", text)
+            with open(plugin, "w") as f:
+                f.write(text.replace("\nKEYS_FILE = None ", f"\nKEYS_FILE = {keys!r} ")
+                        .replace("\nKEYS_HOME = None ", f"\nKEYS_HOME = {gw.home!r} "))
+            return gw
+        log_in("agent", "admin")
+        gw = gateway(named)
+        rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
+        self.assertEqual(rc, 0, err)
+        _, out, _, _ = gw.run("check", role="admin")
+        self.assertNotIn("this gateway also has", out)
+        os.unlink(self.log)
+        for extra, on, why in ((named, "aws unifi-network", "also has unifi-network:"),   # named, but on
+                               ("    unused_here: [unifi-network]\n", "aws", "also has role vault:"),
+                               ("    unused_here: [role vault]\n", "aws", "also has unifi-network:"),
+                               ("    unused_here: [vault, role unifi-network]\n", "aws",
+                                "also has unifi-network, role vault:")):
+            with self.subTest(extra=extra, on=on):
+                gw = gateway(extra, on)
+                _, audit = self.refused(gw, "prod", "iam", "list-roles", why=why)
+                self.assertIn("aws-mixed", audit)
+        gw = gateway(named)   # a role that's named, but an SSH key has it, or that can't be told
+        log_in("agent", "vault")
+        self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
+        for command in ("/opt/wrap --x  vault", "/opt/wrap 'vault'", '/opt/wrap \\"vault\\"', "R=vault; /opt/wrap $R",
+                        "/opt/wrap va\\ult"):   # written by hand
+            with self.subTest(command=command):
+                log_in("agent", extra=f'restrict,COMMAND="{command}" ssh-ed25519 AAAA odd\n')
+                self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
+        log_in("agent")
+        for name in ("authorized_keys", "authorized_keys2"):   # where sshd looks unless it's told another place
+            own = os.path.join(gw.home, ".ssh", name)
+            os.makedirs(os.path.dirname(own), 0o700, exist_ok=True)
+            with open(own, "w") as f:
+                f.write(ssh.format("vault", "x"))
+            self.refused(gw, "prod", "iam", "list-roles", why="also has role vault (an SSH key here has it):")
+            os.unlink(own)
+            os.mkdir(own)   # there, but can't be read
+            self.refused(gw, "prod", "iam", "list-roles", why=f"role vault ({own} can't be read")
+            os.rmdir(own)
+        os.unlink(keys)
+        self.refused(gw, "prod", "iam", "list-roles", why=f"role vault ({keys} can't be read, so a key may have it)")
+        log_in("agent")
+        for key in ("UNIFI_NETWORK_API_KEY", "VAULT_PIN", "GITHUB_TOKEN", "MAIL_PASSWORD",   # off, but its key is here
+                    "VAULT_GW_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN"):                            # or what could fetch it
+            with self.subTest(key=key):
+                gw = gateway(named, key=f"{key}=the-value\n")
+                err, audit = self.refused(gw, "prod", "iam", "list-roles", why=f"also has key {key}:")
+                self.assertIn("aws-mixed", audit)
+                _, out, _, _ = gw.run("check", role="admin")
+                self.assertIn(f"this gateway also has key {key}:", out)
+                self.assertNotIn("the-value", err + audit + out)
+        gw = gateway(named)   # a key that the secret-refs file names, whether or not it was fetched
+        refs = os.path.join(gw.dir, "secret-refs")
+        with open(refs, "w") as f:
+            f.write("UNIFI_NETWORK_API_KEY=vault:unifi\n")
+        os.chmod(refs, 0o644)
+        self.refused(gw, "prod", "iam", "list-roles", why="also has key UNIFI_NETWORK_API_KEY:")
+        gw = self.gateway()   # without the setting: as before it
+        self.pair(gw)
+        with open(gw.secrets_file, "w") as f:
+            f.write("HL_TARGETS=aws\nGITHUB_TOKEN=the-value\n")
+        rc, _, err, _ = gw.run("aws", "prod", "iam", "list-roles")
+        self.assertEqual(rc, 0, err)
+        os.unlink(self.log)
+        for value in ("'*'", "['role  vault']", "[A]", "[]"):
+            self.stopped(f"    unused_here: {value}\n", "plugins.aws.unused_here")
 
     # --- the key pair: role aws-renew ---------------------------------------------------------------------------
 
@@ -893,6 +1254,16 @@ class Pins(unittest.TestCase):
         for k in keys:   # in a table, or in an example's labgate.yaml
             self.assertRegex(text, rf"(?m)^\| `{k}` \||^ +{k}:", k)
 
+    def test_the_opened_reads_are_the_docs(self):
+        """docs/aws.md names every scoped operation, and its role policy has every one's IAM action."""
+        src, text = read(PLUGIN), read(os.path.join(ROOT, "docs", "aws.md"))
+        scoped = re.search(r"SCOPED = \{(.*?)\n\}", src, re.DOTALL).group(1)
+        ops = re.findall(r'"([a-z]+(?:-[a-z]+)+)": ', scoped)
+        self.assertEqual(len(ops), 7)
+        for op in ops:
+            self.assertIn(f"`{op}`", text, op)
+            self.assertRegex(text, rf'"(codebuild|logs):{"".join(w.capitalize() for w in op.split("-"))}"', op)
+
     def test_deny_list_is_the_docs(self):
         """docs/aws.md's sample policy denies the plugin's DENY_IAM, action for action."""
         doc = os.path.join(ROOT, "docs", "aws.md")
@@ -934,6 +1305,12 @@ class Pins(unittest.TestCase):
         text = read(os.path.join(ROOT, "docs", "aws.md"))
         self.assertIn('jsondecode(file("${path.module}/aws-reads.json"))', text)
         self.assertIn("not_actions", text)
+        # the deny-listed actions the file may list are never in its Allow on everything
+        opened = re.search(r"\nOPENED_IAM = \((.*?)\)\n", read(PLUGIN), re.DOTALL).group(1)
+        named = re.search(r"\n  named += \[(.*?)\]", text, re.DOTALL).group(1)
+        quoted = re.compile(r'"([a-z0-9]+:[A-Za-z]+)"')
+        self.assertEqual(quoted.findall(named), quoted.findall(opened))
+        self.assertIn("setsubtract(statement.value.Action, local.named)", text)
         self.assertIn("reads_file: /etc/labgate/aws-reads.json", text)
 
 

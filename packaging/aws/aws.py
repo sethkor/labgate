@@ -512,8 +512,9 @@ KEY_COMMAND = re.compile(r'command="((?:[^"\\]|\\.)*)"', re.IGNORECASE)
 
 
 def role_words():
-    """(every word of the commands the gateway user's SSH keys run, a key's role among them, and None), or (None, why
-    that can't be told)."""
+    """(every name in the commands the gateway user's SSH keys run, a key's role among them, and None), or (None, why
+    that can't be told). However the command is written: a shell's quotes are dropped first, and a name counts wherever
+    it is, so a mistake here can only stop more calls."""
     try:
         path = KEYS_FILE or sshkeys.keys_file()
     except KeyError:   # this user has no name
@@ -523,7 +524,8 @@ def role_words():
             lines = [x for x in f.read().split("\n") if not x.lstrip().startswith("#")]
     except OSError:
         return None, f"{path} can't be read"
-    return {w for x in lines for c in KEY_COMMAND.findall(x) for w in c.split()}, None
+    return {w for x in lines for c in KEY_COMMAND.findall(x)
+            for w in re.findall(r"[A-Za-z0-9_-]+", re.sub(r"[\\'\"]", "", c))}, None
 
 
 def others(enabled, env):

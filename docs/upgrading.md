@@ -28,8 +28,9 @@ have, and your agent can't read anything new. Run `install-aws.sh` again to get 
 - a sign-in program of your own, in place of the certificate;
 - one set of files for several gateways.
 
-[What each one opens](aws.md#more-settings). **Before you go back** to 0.16.0 or older, take these lines out: an older plugin
-doesn't know them, and refuses every call.
+[What each one opens](aws.md#more-settings). **Before you go back** to 0.16.0 or older, take these lines out of
+`labgate.yaml`, and the actions you added for them out of `aws-reads.json` on the gateway, if you use one. An older plugin
+takes neither, and refuses every call.
 
 ## From 0.15.2 to 0.16.0
 

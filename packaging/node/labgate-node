@@ -83,7 +83,7 @@ CHECKS = {
     "failed": ("systemctl", "--failed", "--no-pager"),
     "running": ("systemctl", "is-system-running"),
     "unit": ("systemctl", "show", "--no-pager", "-p", UNIT_SHOWN, "--", "UNIT"),
-    "df": ("df", "-h"),
+    "df": ("df", "-h", "-l"),   # local disks only: a network share that's gone would leave df hanging
     "mem": ("free", "-m"),
     "uptime": ("uptime",),
     "ip": ("ip", "-br", "addr"),
@@ -93,7 +93,6 @@ CHECKS = {
 }
 HOST_CHECKS = {
     **CHECKS,
-    "df": ("df", "-h", "-l"),   # local disks only: a network share that's gone would leave df hanging
     "zpool": ("zpool", "status"),
     "pvecm": ("pvecm", "status"),
     "pvesm": ("pvesm", "status"),
@@ -420,7 +419,7 @@ def run(argv, out, err, seconds, most=None, memory=None, held=None):
     or "time" or "size" when it went over seconds or most bytes (MAX_READ unless given). On every way out its whole
     process group is killed. What it started inside a guest may be out of reach: that gets a closed pipe. held is this
     call's slot, which the program then holds too, so one that's stuck in the kernel still counts. Never give it to
-    what enters a container."""
+    what enters a container: a hostile one could then keep the slot for good."""
     most = most or MAX_READ
 
     def limit():

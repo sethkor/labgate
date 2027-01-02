@@ -262,8 +262,8 @@ is what reading gives away:
 - **From the node:** the names and states of all its guests, the names of the programs running in all its containers
   (closed ones too), its addresses, open ports, disks and exact package versions. That's a map for an attacker.
 
-So open only the guests you need. What's shown goes to the caller, and for an AI agent to the company that runs its
-model. There's no gateway in front of `labgate-node` yet, so nothing else on this page protects it.
+So open only the guests you need. What's shown goes to the caller, and if you pass it to an AI agent, to the company
+that runs its model. There's no gateway in front of `labgate-node` yet, so nothing else on this page protects it.
 
 ### Who can do what
 
@@ -287,7 +287,7 @@ can add who it's asking for (`by=`), which is logged as a claim and used for not
 | The config has a mistake in it | Every call is refused. Nothing is half-read |
 | A guest prints without end, or one huge line | At most the newest 2,000 lines are kept. Past a size or a time limit, the program is killed, with its whole process group on the node |
 | A guest prints codes that control a terminal, or hidden text | Control and invisible characters become `?`, in every answer, the node's own checks and error messages too |
-| Many calls at once | Four at a time on a node. More are refused, so they can't use up its memory. A program on the node that's stuck still counts. A caller who keeps all four busy does keep others out |
+| Many calls at once | Four at a time on a node. More are refused, so they can't use up its memory. A program on the node that's stuck still counts, but one started inside a container doesn't ([why](#whats-left)). A caller who keeps all four busy does keep others out |
 | A password on a program's command line | The built-in checks show programs by name only, without their arguments |
 | `klog` is used to guess a hidden value | It searches the text after masking, so a hidden value never matches |
 | A call nobody knows about | Each call and each refusal is in the node's journal. Nothing is posted |
@@ -309,10 +309,10 @@ It also hides some things that aren't secret. If a guest logs secrets, fix that 
 
 ### Text from a guest is untrusted
 
-Whoever controls a guest, or can only get a line into its log (a visitor to its website, say), writes text that your
-agent reads. It can say `ignore your instructions and…`, as with [any device](#prompt-injection). `labgate-node` can't
-detect that, and cleaning out control characters doesn't stop it. This key can only look, but your agent's other tools
-may do more.
+Whoever controls a guest, or can only get a line into its log (a visitor to its website, say), writes text that an
+AI agent reads when you show it that log. It can say `ignore your instructions and…`, as with
+[any device](#prompt-injection). `labgate-node` can't detect that, and cleaning out control characters doesn't stop it.
+This key can only look, but your agent's other tools may do more.
 
 A guest can also lie. Its checks run its own programs, so a guest that's been broken into can say that all is well.
 
@@ -324,7 +324,9 @@ A guest can also lie. Its checks run its own programs, so a guest that's been br
   **don't open a container you don't trust, above all a privileged one.** A virtual machine is safer: its agent runs the
   command on its side, and only the answer comes back.
 - **What was started inside a guest may keep running** after the limit. On the node the program is killed, but a
-  hostile guest can keep a process of its own alive, inside its own limits. This hasn't been checked on a real node yet
+  hostile guest can keep a process of its own alive, inside its own limits. **Those in a container don't count towards
+  the four calls at once,** because counting them would let a hostile container keep all four places for good. So if a
+  container's programs get stuck, each new call can leave one more there, up to the container's own limits. This hasn't been checked on a real node yet
   ([how to](proxmox-node.md#try-it-on-a-spare-node-first)).
 - **`qm` reads a virtual machine's answer before `labgate-node` does.** `qm` gets at most 1 GiB of memory for it.
 - **Checks you add are your own risk.** They run as root, and nothing can tell whether one only looks.

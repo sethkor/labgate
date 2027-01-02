@@ -189,7 +189,7 @@ class Words(NodeCase):
         for words, name, argv in (
                 ("ct-log 104 nginx", "pct", ["exec", "104", "--", "journalctl", *log, "100", "-u", "nginx.service"]),
                 ("ct-log 104 a@b.timer 7", "pct", ["exec", "104", "--", "journalctl", *log, "7", "-u", "a@b.timer"]),
-                ("ct-check 104 df", "pct", ["exec", "104", "--", "df", "-h"]),
+                ("ct-check 104 df", "pct", ["exec", "104", "--", "df", "-h", "-l"]),
                 ("ct-check 104 unit 'dev-\\x2d.device'", "pct",
                  ["exec", "104", "--", "systemctl", "show", "--no-pager", "-p", node.UNIT_SHOWN, "--",
                   "dev-\\x2d.device"]),

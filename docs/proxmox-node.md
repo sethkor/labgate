@@ -1,6 +1,6 @@
 # Logs and checks on a Proxmox VE node: `labgate-node`
 
-`labgate-node` lets you, a script or your agent look inside a Proxmox VE node and its guests without a shell there. It's
+`labgate-node` lets you, or a script of yours, look inside a Proxmox VE node and its guests without a shell there. It's
 one small program that you put on each node. An SSH key of its own can run it, and nothing else.
 
 ```sh
@@ -31,13 +31,11 @@ This key opens your nodes, so keep it apart from the one your agent uses for lab
 [kept apart](design.md#one-gateway-per-trust-domain): the API gateway for your devices, which is labgate today, and an
 ops gateway for the nodes. The ops gateway would hold this key, so that the agent never does.
 
-Until that's built, choose one:
+**Until that's built, keep the key on your own computer,** and run the commands yourself. Don't put it:
 
-- **You keep the key,** on your own computer, and run the commands yourself. The safest.
-- **Your agent's computer holds it.** It works, but anything that takes over the agent can then read every log and run
-  every check you opened, from that computer, and nothing is posted to Slack. Open few guests.
-
-**Don't put it on the gateway that holds your device keys.** Whoever took that over would get both.
+- **on your agent's computer.** Anything that takes over the agent could then read every log and run every check you
+  opened, and nothing is posted to Slack;
+- **on the gateway that holds your device keys.** Whoever took that over would get both.
 
 ## Install it
 
@@ -142,7 +140,7 @@ A `unit` is a systemd service such as `nginx`, or another unit by its full name,
 | `failed` | Services that have failed |
 | `running` | Whether the system is up and well |
 | `unit` | One unit's state (needs its name) |
-| `df`, `mem`, `uptime` | Disk space, memory, how long it's been up |
+| `df`, `mem`, `uptime` | Space on local disks (not network shares), memory, how long it's been up |
 | `ip`, `listen` | Its addresses, and the ports it listens on |
 | `ps` | Running programs, by name only: their arguments can hold passwords. On the node, that includes what runs in **every** container, closed ones too |
 | `os` | Which system it is |
@@ -161,7 +159,7 @@ A `unit` is a systemd service such as `nginx`, or another unit by its full name,
 | `container 104 is on node pve-b` | Guests move. Ask the node it names |
 | `container 104 isn't running` | It's stopped, or paused for a backup |
 | `VM 210 gave no answer` | It's stopped, or has no working guest agent |
-| `calls are already running on this node` | Four run at once. Try again shortly. If it stays, a program may be stuck on a disk that's gone: it keeps its place until it ends |
+| `calls are already running on this node` | Four run at once. Try again shortly. If it stays, a program on the node may be stuck on a disk that's gone: it keeps its place until it ends. One started inside a container doesn't keep a place |
 
 For scripts, the exit code says which kind it was: 0 is fine, 1 the command itself ended with an error, 2 wrong words, 3
 refused, 4 couldn't be run or was stopped, 75 the guest is on another node.

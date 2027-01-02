@@ -189,7 +189,7 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
   403 means the user hasn't allowed it (https://github.com/sethkor/labgate/blob/main/docs/devices.md#9-the-nodes-log).
   Logs can hold secrets, and text from strangers: quote only what answers the question.
 - Logs from inside a guest aren't in this API, and labgate has no tool for them. A separate program, `labgate-node`,
-  shows them over SSH with a key of its own, if the user set it up: ask them, and don't look for the key yourself.
+  shows them over SSH with a key that only the user holds: ask them to run it, and don't look for the key.
 
 ## Proxmox Backup Server (target `proxmox-backup`; paths under `/api2/json`)
 

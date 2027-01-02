@@ -667,6 +667,9 @@ you made it). It keeps your config, keys and secrets. If a version since yours c
 `labgate.yaml` means, releases after 0.8.0 comment the line out or tell you, so read what `install.sh` prints
 ([details](docs/upgrading.md)).
 
+**From 0.16.0 to a later release:** nothing to change. An AWS gateway has new settings, all off until you add them
+([details](docs/upgrading.md#from-0160-to-a-later-release)).
+
 **From 0.15.2 to 0.16.0:** nothing to change. `install.sh` refuses new DSA keys and new RSA keys under 3072 bits. One you
 already use keeps working, with a warning, but give `--allow-old-keys` if you build a new gateway with it.
 An AWS gateway's CA keeps working too; a new one has P-384 keys. `check` now says which SSH keys to replace and which TLS

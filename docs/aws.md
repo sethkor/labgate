@@ -517,7 +517,8 @@ plugins:
   of a device in `labgate.yaml`, one that a plugin says is its own, and the token of a [secret source](design.md#secret-sources).
   So don't share the `secret-refs` file with this gateway.
 - **labgate only knows those names.** It can't see a credential that a plugin keeps in a file of its own or doesn't declare,
-  and a plugin that adds a command of its own, with no target or role, isn't counted. Check the plugins you didn't write.
+  and a plugin that adds a command of its own, with no target or role, isn't counted. An
+  installed plugin's code is loaded on every call, `aws` ones too, and some of it can run then. So only install plugins you trust here.
 
 `install-aws.sh` still refuses a `labgate.yaml` with devices in it, so this is for gateways you install your own way.
 

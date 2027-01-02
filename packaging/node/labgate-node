@@ -106,11 +106,12 @@ KINDS = {"ct": ("container", "lxc"), "vm": ("VM", "qemu-server")}   # how it's c
 
 
 class Stop(Exception):
-    """The call ends here: a word for the audit line, what to tell the caller, and the exit code."""
+    """The call ends here: a word for the audit line, what to tell the caller, and the exit code. said is what the
+    program that failed printed, whole lines, shown before the message as that program's own."""
 
-    def __init__(self, reason, message, code=3):
+    def __init__(self, reason, message, code=3, said=""):
         super().__init__(message)
-        self.reason, self.message, self.code = reason, message, code
+        self.reason, self.message, self.code, self.said = reason, message, code, said
 
 
 # --- the audit line, in labgate's format ---
@@ -579,8 +580,8 @@ def in_vm(vm, command, held):
     if code == "time":
         raise Stop("time-limit", f"VM {vm} didn't answer in {VM_SECONDS + VM_GRACE} s", 4)
     if code:
-        raise Stop("no-answer", f"{err.done()}{PROG}: VM {vm} gave no answer. Is it running, with the QEMU guest agent "
-                                "installed in it and turned on in its options?", 4)
+        raise Stop("no-answer", f"VM {vm} gave no answer. Is it running, with the QEMU guest agent installed in it and "
+                                "turned on in its options?", 4, err.done())
     try:
         doc = json.loads(answer.data)
     except (ValueError, RecursionError):
@@ -725,7 +726,7 @@ def main():
         out, err, ended = call(words, config, audit, held)
     except Stop as e:
         audit("refused" if e.code in (2, 3) else "failed", reason=e.reason)
-        answer("", f"{PROG}: {e.message}\n")
+        answer("", f"{e.said}{PROG}: {e.message}\n")
         return e.code
     except Exception as e:  # noqa: BLE001  # whatever it is: no answer, one audit line and no traceback
         audit("failed", reason=f"internal-{type(e).__name__}")

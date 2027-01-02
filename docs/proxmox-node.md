@@ -66,6 +66,10 @@ chmod go-w /usr/local /usr/local/sbin
 guests = [104, 210]
 ```
 
+**Leave out a container you don't trust,** above all a privileged one. `labgate-node` starts programs inside it from the
+node, as root, and a bug in that step could let whoever controls the container out onto the node
+([more](threat-model.md#whats-left)). A virtual machine doesn't have that step.
+
 Then see what's open, and try one, still as root on the node:
 
 ```sh
@@ -294,12 +298,13 @@ pct exec 104 -- mv /usr/bin/journalctl.real /usr/bin/journalctl
 ```
 
 **4. Stopped guests, a paused one and a virtual machine with no agent** each get a plain answer. The one with no agent may
-take up to 45 seconds:
+take up to 45 seconds. The third line stops the agent in 210 two seconds after it's asked, so that the agent can still
+answer. **Run the last line too:** it restarts 210, which brings its agent back:
 
 ```sh
 pct stop 104; labgate-node ct-log 104 nginx; pct start 104
 lxc-freeze -n 104; labgate-node ct-log 104 nginx; lxc-unfreeze -n 104
-qm guest exec 210 -- systemctl stop qemu-guest-agent; labgate-node vm-log 210 ssh
+qm guest exec 210 -- systemd-run --on-active=2 systemctl stop qemu-guest-agent; sleep 5; labgate-node vm-log 210 ssh
 qm stop 210; labgate-node vm-log 210 ssh; qm start 210
 ```
 

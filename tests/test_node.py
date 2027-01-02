@@ -290,7 +290,7 @@ class Guests(NodeCase):
                 self.fake("qm", f"echo '{words}' >&2; exit 255")
                 code, out, err = self.call("vm-log 210 nginx")
                 self.assertEqual((code, out), (4, ""))
-                self.assertIn(words, err)
+                self.assertTrue(err.startswith(f"{words}\nlabgate-node: VM 210 gave no answer"), err)   # qm's own words
                 self.assertIn("guest agent installed in it", err)
 
     def test_a_program_that_is_not_installed(self):

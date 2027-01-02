@@ -41,6 +41,17 @@ The gateway's hypervisor or host can read everything in the gateway ([threat mod
 Run it on a host whose administrators you'd trust with the device credentials directly, and don't run the agent on
 that host.
 
+### A second gateway for your Proxmox nodes
+
+Logs and checks from the nodes themselves need another kind of power: root on the machines that everything runs on.
+Keep it off the gateway that holds your device keys. It belongs on a second one, an ops gateway
+([why they're apart](design.md#components)).
+
+**There's no ops gateway to install yet.** What exists is a program for the node, [`labgate-node`](proxmox-node.md), which
+you reach with an SSH key of its own. That page says [who should hold the key](proxmox-node.md#who-holds-the-key) for
+now. If you use it, let only the computer with that key reach SSH (TCP 22) on the nodes, besides your own and the nodes
+themselves.
+
 ## Sizing (unprivileged LXC)
 
 | | |

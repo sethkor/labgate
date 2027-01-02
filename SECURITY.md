@@ -22,9 +22,9 @@ address (`192.0.2.x`) is fine.
 
 ## Scope
 
-In scope: the gateway code, `install.sh`, the packaging under `packaging/`, the release tarballs, the Docker image and
-the workflows that build them. The [threat model](docs/threat-model.md) says what labgate defends against; a way around
-one of its claims is a vulnerability.
+In scope: the gateway code, `install.sh`, [`labgate-node`](docs/proxmox-node.md), the packaging under `packaging/`,
+the release tarballs, the Docker image and the workflows that build them. The [threat model](docs/threat-model.md)
+says what labgate defends against; a way around one of its claims is a vulnerability.
 
 Out of scope: the devices labgate fronts (report those to their vendors), the Docker image's documented weakness (anyone
 who can run `docker` on its host can read its keys), keys and connections that aren't post-quantum yet, where

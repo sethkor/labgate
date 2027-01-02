@@ -1,0 +1,747 @@
+#!/usr/bin/python3 -IS
+"""labgate-node: read-only logs and checks on one Proxmox VE node, as the forced command of an SSH key.
+
+  klog [boot] [text]                  the node's kernel log: boot 0 (this one, the default) or -1 to -999, and only
+                                      the lines that have this text
+  ct-log | vm-log <id> <unit> [lines] a systemd unit's log in a container or a VM on this node (100 lines, up to 2000)
+  ct-check | vm-check <id> <check> [unit]   one fixed check in a container or a VM on this node
+  host-check <check> [unit]           one fixed check on the node itself
+  help                                what's open here: the guests and the checks
+
+Setup, limits and what it leaks: docs/proxmox-node.md. It runs as root, so it's one file, with the standard library
+only. The key's line in root's authorized_keys ties the key to it:
+
+  restrict,from="192.0.2.10",command="/usr/local/sbin/labgate-node" ecdsa-sha2-nistp384 ...
+
+The caller's words choose from fixed lists and are checked here, whoever checked them before: they're never a command,
+a path or an option, and no shell runs. Guests are closed until CONFIG lists them. Everything a program prints is
+bounded, cleaned of control characters, and has the values of secret-looking settings hidden.
+
+Exit codes: 0 the command ran and ended well; 1 it ran and ended with an error (stderr says which); 2 the words aren't
+a command; 3 refused; 4 it couldn't be run or was stopped (guest not running, no guest agent, over a limit, too many
+calls at once); 75 the guest is on another node of the cluster.
+"""
+import collections
+import contextlib
+import fcntl
+import json
+import os
+import re
+import resource
+import selectors
+import shlex
+import signal
+import stat
+import subprocess
+import sys
+import syslog
+import time
+import tomllib
+
+PROG = "labgate-node"
+CONFIG = "/etc/labgate-node.toml"
+PVE = "/etc/pve"
+RUN_DIR = "/run/labgate-node"          # the slots: locks that bound how many calls run at once
+STATE_DIR = "/var/lib/labgate-node"    # seq: the audit lines' sequence number
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
+# All a program gets. None of the caller's SSH_* variables: pct exec may pass its environment on to the container
+CHILD_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/root"}
+
+MAX_WORDS = 1000            # characters of a caller's command line
+MAX_CONFIG = 64 << 10       # bytes of CONFIG
+MAX_LINES = 2000            # lines shown, and the most that can be asked for
+MAX_LINE = 4096             # bytes kept of one line
+MAX_SHOWN = 1 << 20         # characters shown: the newest
+MAX_ERR_LINES = 50          # lines shown of a program's stderr
+MAX_READ = 16 << 20         # bytes read from a program before it's killed
+MAX_READ_KLOG = 64 << 20    # the same for the kernel log, which is read whole to find a text in it
+MAX_JSON = 4 << 20          # bytes of qm's JSON answer, which has to be parsed whole
+MAX_KEY_LINES = 200         # lines hidden after a private key's first line, if its last one never comes
+MAX_AT_ONCE = 4             # calls at once on this node
+HOST_SECONDS = 60
+CT_SECONDS = 120
+VM_SECONDS = 30             # what the guest agent waits for; qm itself gets VM_GRACE more
+VM_GRACE = 15
+WRITE_SECONDS = 60          # for the caller to take the answer
+QM_MEMORY = 1 << 30         # address space qm may use: it reads the guest agent's answer, and the guest writes that
+
+ID = re.compile(r"[1-9][0-9]{2,8}")
+UNIT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9@._:-]|\\x[0-9a-f]{2}){0,199}")
+UNIT_TYPES = (".service", ".socket", ".timer", ".mount", ".automount", ".swap", ".target", ".path", ".slice", ".scope",
+              ".device")
+LINES = re.compile(r"[1-9][0-9]{0,3}")
+BOOT = re.compile(r"0|-[1-9][0-9]{0,2}")
+TEXT = re.compile(r"[A-Za-z0-9_.:@/=+,][A-Za-z0-9_.:@/=+,-]{0,63}")
+BY = re.compile(r"[a-z][a-z0-9_-]{0,31}(?:@[0-9A-Za-z.:]{1,45})?")
+CHECK_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+
+# The checks: a name and a fixed command. UNIT, as a whole word, becomes the caller's unit name. No command here shows
+# another program's arguments, which can hold a password: `ps` gives the program's name only, and a unit is read with
+# `systemctl show`, not `status`.
+UNIT_SHOWN = "Id,Description,LoadState,ActiveState,SubState,Result,UnitFileState,ActiveEnterTimestamp,NRestarts"
+CHECKS = {
+    "failed": ("systemctl", "--failed", "--no-pager"),
+    "running": ("systemctl", "is-system-running"),
+    "unit": ("systemctl", "show", "--no-pager", "-p", UNIT_SHOWN, "--", "UNIT"),
+    "df": ("df", "-h"),
+    "mem": ("free", "-m"),
+    "uptime": ("uptime",),
+    "ip": ("ip", "-br", "addr"),
+    "listen": ("ss", "-tuln"),
+    "ps": ("ps", "-eo", "pid,user,%cpu,%mem,etime,comm", "--sort=-%cpu"),
+    "os": ("cat", "/etc/os-release"),
+}
+HOST_CHECKS = {
+    **CHECKS,
+    "df": ("df", "-h", "-l"),   # local disks only: a network share that's gone would leave df hanging
+    "zpool": ("zpool", "status"),
+    "pvecm": ("pvecm", "status"),
+    "pvesm": ("pvesm", "status"),
+    "pveversion": ("pveversion", "-v"),
+    "pct-list": ("pct", "list"),
+    "qm-list": ("qm", "list"),
+}
+BUILT_IN = {"host": HOST_CHECKS, "ct": CHECKS, "vm": CHECKS}
+SHELLS = frozenset(("sh", "bash", "dash", "ash", "zsh", "ksh", "mksh", "fish", "csh", "tcsh", "rbash", "busybox"))
+KINDS = {"ct": ("container", "lxc"), "vm": ("VM", "qemu-server")}   # how it's called, its directory in /etc/pve
+
+
+class Stop(Exception):
+    """The call ends here: a word for the audit line, what to tell the caller, and the exit code."""
+
+    def __init__(self, reason, message, code=3):
+        super().__init__(message)
+        self.reason, self.message, self.code = reason, message, code
+
+
+# --- the audit line, in labgate's format ---
+
+def token(v, limit=200):
+    """A value as one word: spaces, quotes, =, backslashes and everything unprintable become _."""
+    v = str(v)
+    v = "".join(c if c.isprintable() and not c.isspace() and c not in "\\\"'=" else "_" for c in v[:limit]) + (
+        "…" if len(v) > limit else "")
+    return v or "-"
+
+
+def next_id():
+    """<node>-<boot>-<seq>, counted under a lock: a gap means a line was lost or removed. seq is ? if it can't be."""
+    try:
+        with open(BOOT_ID, encoding="ascii") as f:
+            boot = f.read(8)
+    except OSError:
+        boot = "noboot"
+    try:
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(STATE_DIR, "seq"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with open(fd, "r+", encoding="ascii") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            old = f.read(64).split()
+            seq = int(old[1]) + 1 if len(old) == 2 and old[0] == boot and old[1].isdecimal() else 1
+            f.seek(0)
+            f.truncate()
+            f.write(f"{boot} {seq}\n")
+    except (OSError, ValueError):
+        seq = "?"
+    return f"{token(node_name())}-{boot}-{seq}"
+
+
+class Audit:
+    """One journal line for each step of the call, with facility auth. Only words that passed their check are in it: a
+    password pasted in the wrong place never gets there. Never raises."""
+
+    def __init__(self):
+        conn = os.environ.get("SSH_CONNECTION", "").split()
+        self.fields = {"from": conn[0] if conn else "local", "by": "-"}
+
+    def __call__(self, event, **more):
+        with contextlib.suppress(Exception):   # a log that's down must never stop or change the answer
+            words = [f"event={event}", f"id={next_id()}"]
+            words += [f"{k}={token(v)}" for k, v in {**self.fields, **more}.items()]
+            syslog.openlog(PROG, 0, syslog.LOG_AUTH)
+            syslog.syslog(syslog.LOG_WARNING if event == "refused" else syslog.LOG_NOTICE, " ".join(words))
+
+    def start(self, **what):
+        """The line before the command runs. What it says is on the line after it too."""
+        self.fields.update(what)
+        self("call", status="start")
+
+
+# --- files only root can have changed ---
+
+def trusted(path):
+    """path's real path, if root owns every part of it and nobody else can write any: each directory from / down, each
+    link on the way, and the file. Raises Stop otherwise, FileNotFoundError if it isn't there. Once this holds, only
+    root can swap the file between the check and its use."""
+    todo, at, links = [p for p in path.split("/") if p][::-1], "/", 0
+    st = os.lstat("/")
+    while True:
+        if st.st_uid != 0:
+            raise Stop("untrusted-file", f"{at} isn't owned by root")
+        if st.st_mode & 0o022:
+            raise Stop("untrusted-file", f"{at} can be written by its group or by everyone "
+                                         f"(as root: chmod go-w {shlex.quote(at)})")
+        if not todo:
+            break
+        name = todo.pop()
+        if name == ".":
+            continue
+        if name == "..":
+            at = os.path.dirname(at)
+            st = os.lstat(at)
+            continue
+        here = os.path.join(at, name)
+        st = os.lstat(here)
+        if stat.S_ISLNK(st.st_mode):   # a link's own mode means nothing; its owner and its directory do
+            links += 1
+            if st.st_uid != 0 or links > 40:
+                raise Stop("untrusted-file", f"{here} is a link that isn't root's, or one of too many")
+            to = os.readlink(here)
+            todo += [p for p in to.split("/") if p][::-1]
+            at = "/" if to.startswith("/") else at
+            st = os.lstat(at)
+            continue
+        at = here
+    if not stat.S_ISREG(st.st_mode):
+        raise Stop("untrusted-file", f"{at} isn't a regular file")
+    return at
+
+
+class Config:
+    """CONFIG, read at every call. Without the file no guest is open and there are no checks but the built-in ones. A
+    file that isn't only root's, doesn't parse, or has anything unknown in it refuses every call, the node's own too:
+    a half-understood file never opens anything."""
+
+    def __init__(self):
+        self.all_guests, self.guests = False, frozenset()
+        self.checks = {k: dict(v) for k, v in BUILT_IN.items()}
+        try:
+            path = trusted(CONFIG)
+            with open(path, "rb") as f:
+                data = f.read(MAX_CONFIG + 1)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            raise self.bad(f"can't be read ({e.strerror})") from None
+        if len(data) > MAX_CONFIG:
+            raise self.bad(f"is over {MAX_CONFIG} bytes")
+        try:
+            doc = tomllib.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError) as e:
+            raise self.bad(f"isn't valid TOML: {e}") from None
+        self.known("the file", doc, ("guests", "checks"))
+        self.read_guests(doc.get("guests", []))
+        checks = doc.get("checks", {})
+        self.known("checks", checks, tuple(BUILT_IN))
+        for kind, table in checks.items():
+            self.known(f"checks.{kind}", table, None)
+            for name, command in table.items():
+                self.add_check(kind, name, command)
+
+    @staticmethod
+    def bad(why):
+        return Stop("bad-config", f"{CONFIG} {why}. Every call is refused until it's fixed")
+
+    def known(self, where, table, keys):
+        if not isinstance(table, dict):
+            raise self.bad(f"has {where} that isn't a table")
+        for k in table:
+            if keys is not None and k not in keys:
+                raise self.bad(f"has an unknown setting in {where}: {k!r} (known: {', '.join(keys)})")
+
+    def read_guests(self, guests):
+        if guests == "all":
+            self.all_guests = True
+            return
+        if not isinstance(guests, list) or not all(type(g) is int and ID.fullmatch(str(g)) for g in guests):
+            raise self.bad('needs guests = [101, 102], a list of guest IDs, or guests = "all"')
+        self.guests = frozenset(map(str, guests))
+
+    def add_check(self, kind, name, command):
+        where = f"checks.{kind}.{name}"
+        if not CHECK_NAME.fullmatch(name):
+            raise self.bad(f"has a check with a bad name, {where!r}: small letters, digits and -, at most 32")
+        if name in BUILT_IN[kind]:
+            raise self.bad(f"has {where}, a built-in check's name: choose another")
+        if not isinstance(command, list) or not 1 <= len(command) <= 32 or not all(
+                isinstance(w, str) and w and len(w) <= 1000 and w.isprintable() for w in command):
+            raise self.bad(f'needs {where} = ["/full/path/to/program", "argument", ...]')
+        if not command[0].startswith("/"):
+            raise self.bad(f"has {where} whose program isn't a full path")
+        if os.path.basename(command[0]) in SHELLS:
+            raise self.bad(f"has {where}, which runs a shell: put the commands in a script of its own")
+        if any("UNIT" in w and w != "UNIT" for w in command) or command.count("UNIT") > 1:
+            raise self.bad(f"has {where} where UNIT isn't one whole word, used once")
+        self.checks[kind][name] = tuple(command)
+
+    def is_open(self, guest):
+        return self.all_guests or guest in self.guests
+
+
+# --- what a program printed, made safe to show ---
+
+COLOURS = re.compile(r"\x1b\[[0-?]*+[ -/]*+[@-~]")
+# A name and its = or :, as in password=x, "client_secret": "x", \"token\":\"x\" and api_key => x. Possessive (++, *+),
+# so a hostile line can't make the search slow.
+SETTING = re.compile(r"""(?<![\w-])([\w-]++)\\*+["']?\s*+[=:][=:>]*+\s*+""")
+SECRET_NAME = re.compile(r"(?i)pass(?:$|[_\d-]|word|wd|phrase|code)|[_-]pwd|secret|token|credential|psk"
+                         r"|authorization|cookie|keys?(?:$|[_\d-])")
+WHOLE_LINE = re.compile(r"(?i)authorization|cookie|passphrase|private[_-]?key")   # these values have spaces in them
+VALUE = re.compile(r""""(?:[^"\\]|\\.)*+\\?(?:"|$)[^\s,;)}\]]*+|'[^']*+(?:'|$)[^\s,;)}\]]*+|\S++""")
+OPTION = re.compile(r"""(?<!\S)(--?[\w-]++)\s++(?!-)("[^"]*+"?|'[^']*+'?|\S++)""")    # --password x
+BEARER = re.compile(r"(?i)\b(bearer)\s++[\w.~+/=-]{8,}+")
+LOGIN = re.compile(r"(://[^\s/@:]{0,256}+:)[^\s@]{1,512}+@")                        # https://user:password@host
+KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY")
+KEY_END = re.compile(r"-----END [A-Z ]{0,40}PRIVATE KEY")
+HIDDEN = "***"
+# Characters nobody sees though Python calls them printable: variation selectors, fillers, joiners and a blank pattern
+UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
+                    "\U000e0100-\U000e01ef]")
+
+
+def clean(text):
+    """One line with every control and invisible character as ?: escape sequences, direction overrides, zero-width
+    ones and the rest of what text can be hidden in. Colours are taken out whole, so they can't split a name."""
+    if not text.isprintable():
+        text = "".join(c if c == "\t" or c.isprintable() else "?" for c in COLOURS.sub("", text))
+    return UNSEEN.sub("?", text)
+
+
+class Mask:
+    """Hides the values of settings whose name looks secret, private keys, and logins in a URL, line by line. It goes
+    by the name, so a secret under another name, or with none, is shown: a second defence, never the first."""
+
+    def __init__(self):
+        self.next_line = False   # the last line ended in a secret name with no value: it may be on the next one
+        self.key_lines = 0       # lines still to hide of a private key
+
+    def __call__(self, line):
+        if self.key_lines:
+            self.key_lines = 0 if KEY_END.search(line) else self.key_lines - 1
+            return HIDDEN
+        if self.next_line and line.strip():
+            self.next_line = False
+            return HIDDEN
+        begin = KEY_BEGIN.search(line)
+        if begin:
+            if not KEY_END.search(line, begin.end()):
+                self.key_lines = MAX_KEY_LINES
+            line = line[:begin.start()] + HIDDEN
+        if "=" in line or ":" in line:
+            line = LOGIN.sub(rf"\1{HIDDEN}@", self.settings(line))
+        line = BEARER.sub(rf"\1 {HIDDEN}", line)
+        if "-" in line:
+            line = OPTION.sub(lambda m: m[0][:m.start(2) - m.start()] + HIDDEN if SECRET_NAME.search(m[1]) else m[0],
+                              line)
+        return line
+
+    def settings(self, line):
+        shown, at = [], 0
+        while m := SETTING.search(line, at):
+            if not SECRET_NAME.search(m[1]):
+                shown.append(line[at:m.end()])
+                at = m.end()
+                continue
+            shown.append(line[at:m.end()])
+            at = m.end()
+            if at >= len(line):
+                self.next_line = True
+            elif WHOLE_LINE.search(m[1]):
+                shown.append(HIDDEN)
+                at = len(line)
+            else:
+                # A value that ends in = or : is a name itself (credentials: password: x), so its value goes too
+                while v := VALUE.match(line, at):
+                    at = v.end()
+                    if not v[0].endswith((":", "=")):
+                        break
+                    at = len(line) - len(line[at:].lstrip())
+                    self.next_line = at >= len(line)
+                shown.append(HIDDEN)
+        return "".join(shown) + line[at:]
+
+
+class Lines:
+    """What's shown of a program's output: its newest lines, in bounded memory however much comes and however long a
+    line is. Each is cleaned and masked as it arrives, so a text to look for is never compared with a hidden value."""
+
+    def __init__(self, most=MAX_LINES, text=None):
+        self.most, self.text = most, text and text.lower()
+        self.kept, self.size, self.dropped = collections.deque(), 0, 0
+        self.part, self.cut, self.mask = bytearray(), False, Mask()
+
+    def feed(self, data):
+        first, *rest = data.split(b"\n")
+        self.add(first)
+        for piece in rest:
+            self.end()
+            self.add(piece)
+
+    def add(self, piece):
+        room = MAX_LINE - len(self.part)
+        self.cut = self.cut or len(piece) > room
+        self.part += piece[:room]
+
+    def end(self):
+        line = self.mask(clean(self.part.decode("utf-8", "replace"))) + (" … (line cut)" if self.cut else "")
+        self.part, self.cut = bytearray(), False
+        if self.text and self.text not in line.lower():
+            return
+        self.kept.append(line)
+        self.size += len(line) + 1
+        while len(self.kept) > self.most or self.size > MAX_SHOWN:
+            self.size -= len(self.kept.popleft()) + 1
+            self.dropped += 1
+
+    def done(self):
+        if self.part:
+            self.end()
+        return "".join(line + "\n" for line in self.kept)
+
+
+class Raw:
+    """Output kept as it came, for an answer that has to be parsed whole. run()'s limit bounds it."""
+
+    def __init__(self):
+        self.data = bytearray()
+
+    def feed(self, data):
+        self.data += data
+
+
+# --- running a program ---
+
+SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+signalled = []   # the signals that came. run() looks at it, so one can't get between a program and its end
+
+
+def run(argv, out, err, seconds, most=MAX_READ, memory=None, held=None):
+    """Run argv (no shell, nothing on stdin) and feed what it prints to out and err as it comes. Returns its exit code,
+    or "time" or "size" when it went over seconds or most bytes. On every way out its whole process group is killed.
+    What it started inside a guest may be out of reach: that gets a closed pipe. held is this call's slot, which the
+    program then holds too, so one that's stuck in the kernel still counts. Never give it to what enters a container."""
+    def limit():
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        if memory:
+            resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+
+    try:
+        p = subprocess.Popen(  # noqa: S603  # argv is a fixed list, or root's own from CONFIG
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=CHILD_ENV, cwd="/",
+            start_new_session=True, pass_fds=() if held is None else (held,),
+            preexec_fn=limit)  # noqa: PLW1509  # one thread, so it's safe here
+    except FileNotFoundError:
+        raise Stop("no-program", f"{argv[0]} isn't installed on this node", 4) from None
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Stop("no-program", f"{argv[0]} can't be run: {e}", 4) from None
+    why, read, ended = None, 0, False
+    until = time.monotonic() + seconds
+    try:
+        with selectors.DefaultSelector() as ready:
+            ready.register(p.stdout, selectors.EVENT_READ, out)
+            ready.register(p.stderr, selectors.EVENT_READ, err)
+            while ready.get_map() and not why and not signalled:
+                if not ended and has_ended(p.pid):   # what it left behind may hold the pipes open: 2 s more
+                    ended, until = True, min(until, time.monotonic() + 2)
+                for key, _ in ready.select(0.2):
+                    data = os.read(key.fd, 65536)
+                    if not data:
+                        ready.unregister(key.fileobj)
+                        continue
+                    read += len(data)
+                    key.data.feed(data[:max(0, len(data) - (read - most))])
+                if read > most:
+                    why = "size"
+                elif time.monotonic() > until:
+                    why = None if ended else "time"
+                    break
+            while not why and not signalled and not has_ended(p.pid):   # it closed its output but still runs
+                if time.monotonic() > until:
+                    why = "time"
+                time.sleep(0.02)
+    finally:
+        with contextlib.suppress(OSError):   # before it's reaped, so its number can't be another group's by now
+            os.killpg(p.pid, signal.SIGKILL)
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:   # stuck in the kernel (a dead disk): it ends when the kernel lets it
+            why = "time"
+        p.stdout.close()
+        p.stderr.close()
+    if signalled:
+        raise Stop("interrupted", "stopped by a signal", 4)
+    return why or p.returncode
+
+
+def has_ended(pid):
+    """Whether the child ended, without reaping it."""
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
+
+def slot():
+    """A lock this call holds while it runs; Stop when MAX_AT_ONCE others hold theirs, so calls can't pile up and use
+    the node's memory."""
+    try:
+        os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+        for n in range(MAX_AT_ONCE):
+            fd = os.open(os.path.join(RUN_DIR, f"slot-{n}"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                os.close(fd)
+    except OSError as e:
+        raise Stop("no-slot", f"can't use {RUN_DIR}: {e.strerror}", 4) from None
+    raise Stop("busy", f"{MAX_AT_ONCE} calls are already running on this node: try again shortly", 4)
+
+
+# --- the commands ---
+
+def usage(message):
+    return Stop("usage", message, 2)
+
+
+def node_name():
+    return os.uname().nodename.split(".")[0]
+
+
+def unit_arg(word):
+    """A unit's full name. A plain one gets .service, as systemd reads it, so what reaches a program always ends in a
+    unit's type: it can't be the name of another program, or an option."""
+    if not UNIT.fullmatch(word):
+        raise usage("that isn't a unit's name, such as nginx or backup.timer (patterns aren't taken)")
+    return word if word.endswith(UNIT_TYPES) else word + ".service"
+
+
+def guest_arg(kind, word, config):
+    """A guest that's open, of this kind, on this node. Whether it's open comes first: a closed one's refusal says
+    nothing about whether it exists."""
+    called, folder = KINDS[kind]
+    if not ID.fullmatch(word):
+        raise usage(f"that isn't a {called}'s ID, such as 104")
+    if not config.is_open(word):
+        raise Stop("guest-closed", f"guest {word} isn't open: on the node, its ID has to be in {CONFIG}'s guests")
+    if os.path.exists(f"{PVE}/{folder}/{word}.conf"):
+        return word
+    try:
+        nodes = sorted(os.listdir(f"{PVE}/nodes"))
+    except OSError:
+        raise Stop("no-cluster-files", f"{PVE} can't be read: is pve-cluster running on this node?", 4) from None
+    other, other_folder = KINDS["vm" if kind == "ct" else "ct"]
+    for node in nodes:
+        if os.path.exists(f"{PVE}/nodes/{node}/{other_folder}/{word}.conf"):
+            raise usage(f"{word} is a {other}, not a {called}: use {'vm' if kind == 'ct' else 'ct'}-log or "
+                        f"{'vm' if kind == 'ct' else 'ct'}-check")
+    for node in nodes:
+        if os.path.exists(f"{PVE}/nodes/{node}/{folder}/{word}.conf"):
+            raise Stop("other-node", f"{called} {word} is on node {token(node)}, not on this one: ask there", 75)
+    raise Stop("no-guest", f"there is no {called} {word} in this cluster", 4)
+
+
+def check_arg(kind, words, config):
+    """The fixed command of the check named, with the unit filled in where it takes one."""
+    table = config.checks[kind]
+    if not words or words[0] not in table:
+        raise usage(f"the checks are: {' '.join(sorted(table))}")
+    name, command = words[0], table[words[0]]
+    if "UNIT" not in command:
+        if len(words) > 1:
+            raise usage(f"{name} takes nothing after it")
+        return name, command, None
+    if len(words) != 2:
+        raise usage(f"{name} needs one unit's name after it")
+    unit = unit_arg(words[1])
+    return name, tuple(unit if w == "UNIT" else w for w in command), unit
+
+
+def in_container(ct, command):
+    """Run command in a running container. One that's stopped, or paused for a backup, would fail or hang."""
+    out, err = Lines(1), Lines(MAX_ERR_LINES)
+    run(("lxc-info", "-n", ct, "-s", "-H"), out, err, 10)
+    state = out.done().strip()
+    if state != "RUNNING":
+        raise Stop("not-running", f"container {ct} isn't running ({state.lower() or 'its state is unknown'})", 4)
+    out, err = Lines(), Lines(MAX_ERR_LINES)
+    return out, err, run(("pct", "exec", ct, "--", *command), out, err, CT_SECONDS)
+
+
+def in_vm(vm, command, held):
+    """Run command in a VM through its guest agent, which starts it without a shell. qm answers with JSON that holds
+    what the command printed."""
+    answer, err = Raw(), Lines(MAX_ERR_LINES)
+    code = run(("qm", "guest", "exec", vm, "--timeout", str(VM_SECONDS), "--", *command), answer, err,
+               VM_SECONDS + VM_GRACE, MAX_JSON, QM_MEMORY, held)
+    if code == "size":
+        raise Stop("too-much", f"VM {vm} answered with more than {MAX_JSON >> 20} MiB: nothing is shown. Ask for fewer "
+                               "lines", 4)
+    if code == "time":
+        raise Stop("time-limit", f"VM {vm} didn't answer in {VM_SECONDS + VM_GRACE} s", 4)
+    if code:
+        raise Stop("no-answer", f"{err.done()}{PROG}: VM {vm} gave no answer. Is it running, with the QEMU guest agent "
+                                "installed in it and turned on in its options?", 4)
+    try:
+        doc = json.loads(answer.data)
+    except (ValueError, RecursionError):
+        doc = None
+    if not isinstance(doc, dict):
+        raise Stop("bad-answer", f"VM {vm}'s answer can't be read", 4)
+    if not doc.get("exited"):
+        raise Stop("time-limit", f"VM {vm}: the command was still running after {VM_SECONDS} s. Nothing is shown", 4)
+    out, err = Lines(), Lines(MAX_ERR_LINES)
+    for key, lines in (("out-data", out), ("err-data", err)):
+        if isinstance(doc.get(key), str):
+            lines.feed(doc[key].encode("utf-8", "replace"))
+    if doc.get("out-truncated") or doc.get("err-truncated"):
+        return out, err, "size"
+    code = doc.get("exitcode")
+    return out, err, code if type(code) is int else -1
+
+
+def call(words, config, audit, held):
+    """Check the words, run the one command they choose. Returns (what it printed, its stderr, how it ended)."""
+    if not words:
+        raise usage("no command given: try help")
+    verb, rest = words[0], words[1:]
+    if verb not in ("klog", "ct-log", "vm-log", "ct-check", "vm-check", "host-check", "help"):
+        raise usage("not a command: try help")
+    audit.fields["cmd"] = verb
+    if verb == "help":
+        if rest:
+            raise usage("help takes nothing after it")
+        audit.start()
+        out = Lines()
+        out.feed(help_text(config).encode())
+        return out, Lines(), 0
+    if verb == "klog":
+        boot = rest.pop(0) if rest and BOOT.fullmatch(rest[0]) else "0"
+        if len(rest) > 1 or rest and not TEXT.fullmatch(rest[0]):
+            raise usage("klog [boot: 0, or -1 to -999] [text: up to 64 letters, digits and _ . : @ / = + , -]")
+        audit.start(boot=boot, filter="yes" if rest else "no")
+        out, err = Lines(text=rest[0] if rest else None), Lines(MAX_ERR_LINES)
+        return out, err, run(("journalctl", "-k", "-b", boot, "-o", "short-iso", "--no-pager", "-q"), out, err,
+                             HOST_SECONDS, MAX_READ_KLOG, held=held)
+    if verb == "host-check":
+        name, command, unit = check_arg("host", rest, config)
+        audit.start(check=name, unit=unit or "-")
+        if command[0].startswith("/"):   # the site's own check: nobody but root may be able to change what runs
+            try:
+                real = trusted(command[0])
+            except FileNotFoundError:
+                raise Stop("no-program", f"{command[0]} isn't installed on this node", 4) from None
+            except OSError as e:
+                raise Stop("no-program", f"{command[0]} can't be read: {e.strerror}", 4) from None
+            if os.path.basename(real) in SHELLS:
+                raise Stop("untrusted-file", f"{command[0]} is a shell")
+        out, err = Lines(), Lines(MAX_ERR_LINES)
+        return out, err, run(command, out, err, HOST_SECONDS, held=held)
+    kind, what = verb.split("-")
+    if not rest:
+        raise usage(f"{verb} <id> {'<unit> [lines]' if what == 'log' else '<check> [unit]'}")
+    guest = guest_arg(kind, rest[0], config)
+    audit.fields["guest"] = guest
+    if what == "log":
+        if len(rest) not in (2, 3):
+            raise usage(f"{verb} <id> <unit> [lines]")
+        unit, lines = unit_arg(rest[1]), rest[2] if len(rest) == 3 else "100"
+        if not LINES.fullmatch(lines) or int(lines) > MAX_LINES:
+            raise usage(f"the number of lines is 1 to {MAX_LINES}")
+        command = ("journalctl", "--no-pager", "-o", "short-iso", "-n", lines, "-u", unit)
+        audit.start(unit=unit, lines=lines)
+    else:
+        name, command, unit = check_arg(kind, rest[1:], config)
+        audit.start(check=name, unit=unit or "-")
+    return in_container(guest, command) if kind == "ct" else in_vm(guest, command, held)
+
+
+def help_text(config):
+    guests = "all" if config.all_guests else " ".join(sorted(config.guests, key=int)) or f"none (see {CONFIG})"
+    return "\n".join([
+        f"{PROG} on {node_name()}: read-only logs and checks",
+        "  klog [boot] [text]",
+        "  ct-log <id> <unit> [lines]      vm-log <id> <unit> [lines]",
+        "  ct-check <id> <check> [unit]    vm-check <id> <check> [unit]",
+        "  host-check <check> [unit]",
+        f"guests open: {guests}",
+        *(f"checks, {kind}: {' '.join(n + (' <unit>' if 'UNIT' in c else '') for n, c in sorted(table.items()))}"
+          for kind, table in config.checks.items()),
+    ]) + "\n"
+
+
+def words_given(audit):
+    """The caller's words. Words on the command line win: only root at a shell, or the key's own line, can give those.
+    A gateway may put by=<role>@<address> first: who it says asked. It's a claim, logged and used for nothing."""
+    if sys.argv[1:]:
+        words = sys.argv[1:]
+    else:
+        given = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+        if len(given) > MAX_WORDS:
+            raise usage(f"the command is over {MAX_WORDS} characters")
+        try:
+            words = shlex.split(given)
+        except ValueError:
+            raise usage("the command's quotes don't match") from None
+    if words and words[0].startswith("by="):
+        if not BY.fullmatch(words[0][3:]):
+            raise usage("by= takes a role, or a role@address")
+        audit.fields["by"] = words.pop(0)[3:]
+    return words
+
+
+def say(stream, text):
+    """Write text whole. A caller that hung up is no error; nor is a character the stream can't take."""
+    try:
+        stream.buffer.write(text.encode("utf-8", "replace"))
+        stream.buffer.flush()
+    except OSError:
+        # Python flushes again at exit, and would complain then
+        os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+
+
+def answer(out, err):
+    """Give the caller the answer. A caller that stops reading, or a signal, ends this process: no program is left."""
+    for s in SIGNALS:
+        signal.signal(s, signal.SIG_DFL)
+    signal.alarm(WRITE_SECONDS)
+    say(sys.stdout, out)
+    say(sys.stderr, err)
+
+
+def main():
+    for s in SIGNALS:
+        signal.signal(s, lambda number, _: signalled.append(number))
+    os.umask(0o077)
+    audit, began = Audit(), time.monotonic()
+    try:
+        words = words_given(audit)
+        if os.geteuid() != 0:
+            raise Stop("not-root", "this has to run as root")
+        trusted(os.path.abspath(__file__))
+        config = Config()
+        held = slot()   # until this process ends, so callers that don't read their answers can't pile up either
+        out, err, ended = call(words, config, audit, held)
+    except Stop as e:
+        audit("refused" if e.code in (2, 3) else "failed", reason=e.reason)
+        answer("", f"{PROG}: {e.message}\n")
+        return e.code
+    except Exception as e:  # noqa: BLE001  # whatever it is: no answer, one audit line and no traceback
+        audit("failed", reason=f"internal-{type(e).__name__}")
+        answer("", f"{PROG}: an error in {PROG} itself ({type(e).__name__}); nothing is shown\n")
+        return 4
+    status = {"time": "time-limit", "size": "size-limit"}.get(ended, "ok" if ended == 0 else "error")
+    audit("call", status=status, exit=ended if type(ended) is int else "-", seconds=int(time.monotonic() - began))
+    notes = []
+    if out.dropped:
+        notes.append(f"{out.dropped} earlier lines left out")
+    if ended == "time":
+        notes.append("stopped: it took too long. What it printed until then is above")
+    elif ended == "size":
+        notes.append("stopped: it printed too much. The end is missing")
+    elif ended:
+        notes.append(f"the command ended with exit code {ended}")
+    answer(out.done(), err.done() + "".join(f"{PROG}: {n}\n" for n in notes))
+    os.close(held)
+    return 0 if ended == 0 else 4 if isinstance(ended, str) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

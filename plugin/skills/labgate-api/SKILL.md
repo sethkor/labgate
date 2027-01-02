@@ -184,7 +184,12 @@ with `size=$(($(wc -c < x.iso)))`. If it fails part-way, check the device before
   `/cluster/backup`, `/nodes/<node>/qemu/<vmid>/status/current`, `/nodes/<node>/qemu/<vmid>/config`,
   `/nodes/<node>/lxc/<vmid>/…`, `/nodes/<node>/tasks?limit=20`, `/nodes/<node>/apt/versions`.
 - The token's role decides what writes can do; a read-only (PVEAuditor) token answers 403 to every action. Guest
-  power and migration, if your site allows them at all, may live on a separate ops gateway: ask the user.
+  power and migration also need `writes:` rules that allow them: ask the user.
+- A node's log: `/nodes/<node>/journal?lastentries=100`. It needs the `Sys.Syslog` permission, which PVEAuditor lacks: a
+  403 means the user hasn't allowed it (https://github.com/sethkor/labgate/blob/main/docs/devices.md#9-the-nodes-log).
+  Logs can hold secrets, and text from strangers: quote only what answers the question.
+- Logs from inside a guest aren't in this API, and labgate has no tool for them. A separate program, `labgate-node`,
+  shows them over SSH with a key of its own, if the user set it up: ask them, and don't look for the key yourself.
 
 ## Proxmox Backup Server (target `proxmox-backup`; paths under `/api2/json`)
 

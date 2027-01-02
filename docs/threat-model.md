@@ -3,10 +3,12 @@
 labgate lets an AI agent (or any automation) work with home-lab devices without the agent's machine holding any
 device credential. The first component, an **API gateway** (`labgate-api`), is for UniFi Network, UniFi Protect
 and UniFi Access consoles, Home Assistant, Proxmox VE, Proxmox Backup Server and Frigate. A second gateway, an **ops gateway**,
-for host operations on Proxmox nodes, is planned. This page covers it only where it shapes the design. Short-lived
-root on the nodes, the riskiest part of host operations, is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass).
+for work on the Proxmox nodes themselves, [isn't built yet](design.md#components). One program it would use,
+`labgate-node`, can be used on its own, and [has a section here](#labgate-node-logs-and-checks-on-a-proxmox-node).
+Short-lived root on the nodes, the riskiest part, is published on its own as
+[pvebreakglass](https://github.com/sethkor/pvebreakglass).
 
-This page says what the API gateway defends against, what it doesn't, and what is left over. The mechanisms are in
+The rest of this page says what the API gateway defends against, what it doesn't, and what is left over. The mechanisms are in
 [design.md](design.md). Where to run the gateway is in [placement.md](placement.md), and the alerts are in [slack.md](slack.md).
 
 ## Summary
@@ -247,7 +249,94 @@ credentials. The second is up to the agent platform, not the gateway.
 | A key weak enough to be worked out from its public half | `install.sh` and the guided installer refuse DSA keys and RSA keys under 3072 bits. A short RSA key that's already installed for the same role keeps working, with a warning at each `install.sh` run given a keys file, so that an upgrade never locks anyone out: replace it ([Rotation](admin-keys.md#rotation)). `--allow-old-keys` lets a new gateway take one. **In Docker** it's the same, with no such option: after an upgrade from 0.15.2 or earlier, the first start that works takes the weak keys that are in the keys file then, with a warning, because it can't tell which were used before. They stay for as long as they're in the file, and any added later is refused. A new gateway whose volume was given host keys before its first start looks like an older one, so its first start does the same. A gateway started with `LABGATE_TRY=1`, only for trying labgate out, takes any |
 | The gateway user turns the installer's root against the system | `install.sh` runs as root, but root makes only the gateway user's home (`/var/lib/labgate`, whose parent is root's). Everything below it (`~/.config`, `~/.local/state`, the secrets file's directory, the state dir and the secrets file itself) is made by the gateway user, with `runuser`, so a link it planted can only lead where it could write anyway, and the kernel refuses the rest. Those commands run in a session of their own (`setsid`), with no terminal on any descriptor, an environment of `PATH` alone, and of their output only printable ASCII, tab and newline kept (every other byte is dropped: 7-bit controls, DEL, and every byte from 128 up, so no C1 control such as UTF-8's `C2 9B` either), so it can't drive the admin's terminal: a gateway-user process that ptraces them finds no admin terminal to type into or read, and none of root's environment. The owner or mode of what's already there is fixed through descriptors opened from the home down without following links (`O_NOFOLLOW`, each checked to be a directory, or a plain file with one link), never by a path. Root's own files are written only in directories only root can write, so a `.labgate-new` already there can only be an interrupted run's: it's removed (unlinked, never followed), never written through. Before any of that, a dry run included, it refuses, readably, a `gateway.secrets_file` or `gateway.state_dir` that isn't strictly below the home, has a `.` or `..` component or a symlink from the home down, puts the secrets file in the state dir, or names one of the directories it makes as the secrets file. The gateway refuses a path outside its home at every call too |
 
+## `labgate-node`: logs and checks on a Proxmox node
+
+**Read-only isn't harmless.** [`labgate-node`](proxmox-node.md) runs as root on a Proxmox VE node, and shows logs and
+checks from the node and its guests to whoever holds its SSH key. Its built-in commands can't change anything, but this
+is what reading gives away:
+
+- **From any log:** whatever the program logged. That can be passwords, tokens, e-mail addresses, names and what people
+  did.
+- **From login logs:** who logs in, from where and when. People also type a password in the user name's place, and that
+  gets logged.
+- **From the node:** the names and states of all its guests, the names of the programs running in all its containers
+  (closed ones too), its addresses, open ports, disks and exact package versions. That's a map for an attacker.
+
+So open only the guests you need. What's shown goes to the caller, and for an AI agent to the company that runs its
+model. There's no gateway in front of `labgate-node` yet, so nothing else on this page protects it.
+
+### Who can do what
+
+| They have | They can | They can't |
+|---|---|---|
+| The SSH key, at the address in `from=` | Read the kernel log, run the node's checks, and read any unit's log and run any check in the guests you listed | Get a shell, send a command, a path or an option, read a closed guest's logs or run checks in it, or change anything (unless a check you added does) |
+| The SSH key, anywhere else | Nothing | |
+| Root in a guest you listed | Make up everything that guest's logs and checks say, and try to trick whoever reads it | Keep a call going past its time limit, fill the node's memory with output, or send control characters to your terminal |
+| Root on the node | Everything | |
+
+**The node takes nobody's word.** `labgate-node` checks each word itself, whoever checked it before: the command and the
+check come from fixed lists, a guest is a number that root listed, and a unit's name has only plain characters. A caller
+can add who it's asking for (`by=`), which is logged as a claim and used for nothing.
+
+### How it holds up
+
+| Threat | What's done |
+|---|---|
+| The caller sends something clever | No shell runs, and each command is a fixed list of words. The one name filled in is a unit's, which always ends in its type (`reboot` becomes `reboot.service`), so it can't be a program or an option |
+| Someone other than root changes the config or the program | Every call is refused unless root owns the file and every folder above it, and nobody else can write there. Links are followed only where root made them |
+| The config has a mistake in it | Every call is refused. Nothing is half-read |
+| A guest prints without end, or one huge line | At most the newest 2,000 lines are kept. Past a size or a time limit, the program is killed, with its whole process group on the node |
+| A guest prints codes that control a terminal, or hidden text | Control and invisible characters become `?`, in every answer, the node's own checks and error messages too |
+| Many calls at once | Four at a time on a node. More are refused, so they can't use up its memory. A program on the node that's stuck still counts. A caller who keeps all four busy does keep others out |
+| A password on a program's command line | The built-in checks show programs by name only, without their arguments |
+| `klog` is used to guess a hidden value | It searches the text after masking, so a hidden value never matches |
+| A call nobody knows about | Each call and each refusal is in the node's journal. Nothing is posted |
+
+### What masking misses
+
+In every answer, the value after a name such as `password`, `token`, `secret` or `api_key` becomes `***`. So do a
+password in a web address and a private key. **It goes by the setting's name, so it's a safety net, not a wall.** These
+still show:
+
+- a secret with no name, such as `the code is hunter2`, or a password typed as a user name;
+- a secret under another name, such as `auth=`, or a short option, such as `-p hunter2`;
+- a value with no `=` or `:` before it, such as `password hunter2` or `<password>hunter2</password>`;
+- a token used as the user name in a web address, such as `https://TOKEN@example.com`;
+- the rest of a password that has spaces in it and no quotes;
+- anything encoded, or split over several log messages.
+
+It also hides some things that aren't secret. If a guest logs secrets, fix that or leave the guest closed.
+
+### Text from a guest is untrusted
+
+Whoever controls a guest, or can only get a line into its log (a visitor to its website, say), writes text that your
+agent reads. It can say `ignore your instructions and…`, as with [any device](#prompt-injection). `labgate-node` can't
+detect that, and cleaning out control characters doesn't stop it. This key can only look, but your agent's other tools
+may do more.
+
+A guest can also lie. Its checks run its own programs, so a guest that's been broken into can say that all is well.
+
+### What's left
+
+- **`pct exec` goes into the container.** For `ct-log` and `ct-check`, root on the node starts a program inside the
+  container, and the container chooses what `journalctl` or `df` there really is. It runs with the container's limits,
+  not the node's. But a bug in that step, or in the kernel, could let a hostile container out, onto the node as root. So
+  **don't open a container you don't trust, above all a privileged one.** A virtual machine is safer: its agent runs the
+  command on its side, and only the answer comes back.
+- **What was started inside a guest may keep running** after the limit. On the node the program is killed, but a
+  hostile guest can keep a process of its own alive, inside its own limits. This hasn't been checked on a real node yet
+  ([how to](proxmox-node.md#try-it-on-a-spare-node-first)).
+- **`qm` reads a virtual machine's answer before `labgate-node` does.** `qm` gets at most 1 GiB of memory for it.
+- **Checks you add are your own risk.** They run as root, and nothing can tell whether one only looks.
+- **In a cluster, the key works on every node,** because Proxmox shares root's `authorized_keys`. One stolen key reads
+  them all, from the address in `from=`.
+- **The line in `authorized_keys` is the lock.** Without its `command=` part, the key is a root login. Nothing checks
+  that line for you, so [test the refusals](proxmox-node.md#install-it).
+- **The node's journal is the only record,** and root on the node can change it.
+
 ## Residual risks
+
+These are the API gateway's.
 
 - **An admin key in a password manager is only as safe as the vault.** Whoever can open the vault, a service account
   included, can copy the key out. While the password manager is unlocked, one approval can cover more than one use, so

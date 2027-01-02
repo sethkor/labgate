@@ -11,10 +11,14 @@ Licence: Apache-2.0. Threat model: [threat-model.md](threat-model.md).
 | Component | Status | Holds | Interface |
 |---|---|---|---|
 | **API gateway** (`labgate-api`) | Released | Device API credentials (UniFi Network, Protect and Access consoles, Home Assistant, Proxmox VE, Proxmox Backup Server, Frigate) | A general REST and WebSocket proxy: `labgate-api <target> <METHOD> <path> [body] [--jq FILTER] [--max N]`, plus a few named verbs |
-| **Ops gateway** | Planned | Proxmox API tokens for reads and named actions, and a way to get short-lived root on the nodes (that part is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass)) | Fixed verbs with argument checks, no free-form paths |
+| **Ops gateway** | Not built yet. The two node programs it would use exist: the next two rows | SSH keys for your Proxmox nodes, each tied to one program there | Fixed commands with argument checks, no free-form paths |
+| **`labgate-node`**, on each Proxmox node | In releases after 0.16.0, [with an SSH key of its own](proxmox-node.md) | No credential. It runs as root | Read-only logs and checks, on the node and in its guests |
+| **[pvebreakglass](https://github.com/sethkor/pvebreakglass)**, on the Proxmox nodes | Released, as a project of its own | The key that signs short-lived SSH certificates for root | A 6-digit code gets a root certificate for an hour |
 
-Both come from one codebase and share the audit, sequence-number and notification code. Each is deployed as **its
-own guest**.
+**What each gateway is for.** The API gateway talks to your devices' web APIs, with their keys. The ops gateway is for the
+machines underneath, your Proxmox nodes, where the way in is SSH and ends at root. They're kept apart so that taking over
+one never gives the other's power ([why](#one-gateway-per-trust-domain)): each gets **its own guest**. Where these pages
+say only "the gateway", or `labgate`, they mean the API gateway.
 
 ## What's installed where
 
@@ -27,6 +31,8 @@ own guest**.
 - **Those two paths must be below that home (`~/...`) and apart from each other.** `install.sh` refuses anything
   else, a `..` or a symlink on the way, before it changes anything, then has the gateway user make them itself
   (root makes only the home). The gateway refuses a path outside its home at every call.
+- **On your Proxmox nodes: nothing,** unless you put [`labgate-node`](proxmox-node.md) there yourself. `install.sh`
+  never touches a node.
 - **Roles:** `agent` (the caller, `gateway.caller_role`) and `admin`; plugins can add more. `help --json` lists
   exactly what a role may run, for tools like an MCP adapter.
 
@@ -67,9 +73,9 @@ else, you included, then needs the machine's own console.
 The split is the security feature. Each gateway holds one kind of power, and a guest that held both would give an
 attacker the union:
 
-| | API gateway | Ops gateway (planned) |
+| | API gateway | Ops gateway ([not built yet](#components)) |
 |---|---|---|
-| Holds | Long-lived device admin credentials | Hypervisor tokens and the path to root on the hosts |
+| Holds | Long-lived device admin credentials | SSH keys for the nodes, and the path to root on them |
 | Main risk | Parses large, attacker-influenced device responses all day | Leads to root, so its code and surface stay tiny |
 | A compromise gives | Device credentials, no way to root | A way to root, no device credentials |
 | Audience | Anyone with Home Assistant, UniFi or Frigate; Proxmox optional | Proxmox users |
@@ -84,7 +90,9 @@ holds. How a bot account's gateway, a PR gate for AI reviews and a read-only clo
 The API gateway is useful on its own and came first. The ops gateway's riskiest part, short-lived root on the nodes,
 is published on its own as [pvebreakglass](https://github.com/sethkor/pvebreakglass): you type a 6-digit code from
 your authenticator app and get a root SSH certificate that works for one hour, from one address, with every use
-announced. Its other half, Proxmox reads and named actions behind fixed verbs, is still planned.
+announced. [`labgate-node`](proxmox-node.md) gives read-only logs and checks on the nodes and in their guests, and can
+be used today with an SSH key of its own. The gateway that would hold that key isn't built yet, so an agent can't reach
+`labgate-node` through labgate or its MCP tools.
 
 ## Placement: outside the agent's trust domain
 
@@ -587,7 +595,7 @@ The full argument and its limits are in the [threat model](threat-model.md#promp
 ## Audit
 
 Every call and refusal is one line in the systemd journal, with facility `auth` and the gateway's name as the
-identifier:
+identifier ([`labgate-node`](proxmox-node.md#see-who-asked-for-what) writes similar lines to its own node's journal):
 
 ```
 event=call id=gw-3f2a9c1e-412 from=192.0.2.20 role=agent target=ha method=POST path=/services/light/turn_on status=start

@@ -26,8 +26,8 @@ labgate enforces it: `install-aws.sh` refuses a `labgate.yaml` with device targe
 [name it as unused](#one-set-of-files-for-several-gateways).
 
 **What the agent can read:** configuration (describe-, get- and list- calls of a fixed set of services, CloudTrail's
-`lookup-events`, `s3 ls`), never a secret or your data, unless you turn on [CodeBuild or log reads](#codebuild-and-log-reads), which can
-return both. The plugin refuses everything else before AWS is called: other
+`lookup-events`, `s3 ls`), never a secret or your data, unless you turn on [CodeBuild or log reads](#codebuild-and-log-reads) or
+[`aws state`](#a-terraform-roots-state), which can return both, or [`aws trail-find`](#search-a-cloudtrail-trail), which shows file names. The plugin refuses everything else before AWS is called: other
 services, other operations, a deny list of secret and data reads, and CLI options that would change the profile,
 endpoint, TLS checks or read a local file. Your read-only role's policy (step 3) is the real limit; the plugin's
 list is the second layer. A few more reads are off until you [turn them on](#more-settings). For a tighter fit, the [hardened option](#hardened-option-one-allowlist-file) gives both

@@ -232,7 +232,8 @@ everything else, so nothing attached to the role later can widen it:
 ```hcl
 locals {
   # reads of data: never allowed here, even when the file lists them, but only by a policy that names what they may read
-  named  = ["codebuild:BatchGetProjects", "codebuild:BatchGetBuilds", "logs:GetLogEvents", "logs:FilterLogEvents"]
+  named  = ["codebuild:BatchGetProjects", "codebuild:BatchGetBuilds", "logs:GetLogEvents", "logs:FilterLogEvents",
+            "s3:GetObject"]
   reads  = jsondecode(file("${path.module}/aws-reads.json")).Statement
   listed = flatten([for s in local.reads : s.Action])
 }
@@ -448,7 +449,7 @@ gateway and the role both refuse them:
     }
 ```
 
-The hardened option's Terraform has the four that return data in `named`, so listing them never allows them on everything:
+The hardened option's Terraform has these reads of data in `named`, so listing them never allows them on everything:
 the role gets them only from the policy above, on what you named. **Is your Terraform from labgate 0.16.0's guide, or older?** It
 has no `named`, and would let the role read every project and log group. So put that in, with the two `setsubtract` lines, and
 apply it before you list these.
@@ -494,8 +495,8 @@ resource "aws_iam_role_policy" "open_files" {
 ```
 
 With the [hardened option](#hardened-option-one-allowlist-file), list `s3:GetObject` in `aws-reads.json` too, or the gateway
-and the role both refuse it. **Add it to the file only after the policy above is applied,** and change the deny list last: the file alone lets the role read every file in the account's
-buckets, and that policy holds it to these. In your other accounts, keep `s3:GetObject*` in the deny list.
+and the role both refuse it. The role gets it only from the policy above, for these files, as long as that option's
+Terraform has `s3:GetObject` in `named`: check yours before you list it. In your other accounts, keep `s3:GetObject*` in the deny list.
 
 **Is the bucket encrypted with a KMS key of your own?** Then the role also needs `kms:Decrypt` on that one key. Take
 `kms:Decrypt` out of that account's deny list, and allow it on the key and deny it on every other, in the same way as

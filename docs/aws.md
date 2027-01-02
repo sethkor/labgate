@@ -476,6 +476,9 @@ plugins:
   labgate ALL=(aws-signer) NOPASSWD: /usr/local/libexec/aws-credentials ""
   ```
 
+  `sudo` can't work where new privileges are switched off, as in labgate's own Docker container (`no-new-privileges`). There,
+  use a program that the gateway's user can run itself.
+
 - **Its credentials must be for the entry role** in step 3, or another role that can only take on the read-only ones.
 - **Only root may be able to change the program,** and every program it runs. labgate doesn't check that.
 - **Give it a time limit of its own.** When a call runs too long, the gateway stops the AWS CLI, but it can't stop a

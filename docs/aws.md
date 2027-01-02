@@ -456,7 +456,8 @@ plugins:
 ssh labgate@aws-gw.example.com "aws state live live/network --jq '.resources[].type'"
 ```
 
-Only the roots you list can be read, at exactly that place in the bucket, up to 8 MiB.
+Only the roots you list can be read, at exactly that place in the bucket, up to 8 MiB. This list is the only one for
+`aws state`: a [`reads_file`](#hardened-option-one-allowlist-file) isn't asked about it, nor about `trail-find` below.
 
 **The role has to allow it too.** In that account, take `s3:GetObject*` out of the deny list in step 3, and
 add these two statements to the role's policy. The second keeps every other file closed:

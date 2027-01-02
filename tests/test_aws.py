@@ -6,7 +6,6 @@ pair. Needs python3-yaml and openssl (OpenSSL 3), as the other suites."""
 
 import fcntl
 import fnmatch
-import gzip
 import json
 import os
 import re
@@ -44,7 +43,7 @@ S3 = json.load(open(LOG + ".s3")) if os.path.exists(LOG + ".s3") else {}   # {ke
 if args[:2] == ["s3api", "list-objects-v2"] and S3.get("deny"):
     print("AccessDenied", file=sys.stderr)
     sys.exit(254)
-elif args[:2] == ["s3api", "list-objects-v2"] and "AWSLogs/" in args[args.index("--prefix") + 1]:
+elif args[:2] == ["s3api", "list-objects-v2"] and "--prefix" in args and "AWSLogs/" in args[args.index("--prefix") + 1]:
     after = args[args.index("--start-after") + 1] if "--start-after" in args else ""
     print(json.dumps([[k, 100] for k in sorted(S3) if k.startswith(args[args.index("--prefix") + 1]) and k > after]
                      or None))
@@ -1017,12 +1016,13 @@ class AwsPlugin(unittest.TestCase):
         self.assertNotIn("key", doc["records"][0])
         doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--region", "eu-west-1")
         self.assertEqual((doc["region"], doc["files"]), ("eu-west-1", 1))
-        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--bucket", "b")   # exact: not the start of b2
+        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--bucket", "a-bucke")   # exact: not the start of a-bucket
         self.assertEqual(doc["matched"], 0)
         doc, _ = self.find(gw, "333333333333", self.SINCE, self.UNTIL)
         self.assertEqual((doc["files"], doc["records"]), (0, []))
         rc, out, err, _ = gw.run("aws", "accounts")
-        self.assertEqual(json.loads(out)["trail"], "dev", err)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["trail"], "dev")
         # a trail of one account, under a key prefix of its own
         self.s3({self.log_file("2026/01/31", "20260131T2355Z", prefix="logs/AWSLogs/"): [self.event()]})
         gw = self.gateway(extra=self.TRAIL.replace(self.ORG, "logs/AWSLogs/"))

@@ -1191,6 +1191,18 @@ class AwsPlugin(unittest.TestCase):
         self.assertIn("AccessDenied", out)
         self.assertIn("status=error:cli", audit)
 
+    def test_trail_find_out_of_memory(self):
+        """A file there's no memory for is skipped and counted, like one that can't be read."""
+        gw, _ = self.trail()
+        self.s3({self.log_file("2026/01/31", "20260131T2357Z"): [self.event()]})
+        plugin = os.path.join(gw.dir, "lib", "plugins", "aws.py")
+        text, n = re.subn(r"g\.read\(TRAIL_FILE_MAX \+ 1\)", "bytes(1 << 62)", read(plugin))   # a MemoryError
+        self.assertEqual(n, 1)
+        with open(plugin, "w") as f:
+            f.write(text)
+        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL)
+        self.assertEqual((doc["files"], doc["skipped"], doc["matched"]), (1, 1, 0))
+
     def test_trail_find_refused_words(self):
         gw, _ = self.trail()
         window = (self.SINCE, self.UNTIL)

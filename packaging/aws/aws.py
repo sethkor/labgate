@@ -1293,8 +1293,8 @@ def trail_scan(paths, since, until, f):
             with gzip.open(path, "rb") as g:
                 raw = g.read(TRAIL_FILE_MAX + 1)
             records = None if len(raw) > TRAIL_FILE_MAX else json.loads(raw).get("Records")
-        except (OSError, EOFError, ValueError, AttributeError, RecursionError):
-            records = None
+        except (OSError, EOFError, ValueError, AttributeError, RecursionError, MemoryError):
+            records = None   # not readable, or more than this gateway has the memory for
         if not isinstance(records, list):
             res["skipped"] += 1
             continue

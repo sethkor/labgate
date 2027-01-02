@@ -508,6 +508,7 @@ def stray_keys(env):
 
 
 KEYS_FILE = None   # the SSH keys that may log in here; None: labgate's own place for them (sshkeys.keys_file)
+KEYS_HOME = None   # the home of the user they log in as; None: as sshkeys.keys_file picks the user
 HOME_KEYS = ("authorized_keys", "authorized_keys2")   # in ~/.ssh: sshd's own default, if it isn't told another place
 KEY_COMMAND = re.compile(r'command="((?:[^"\\]|\\.)*)"', re.IGNORECASE)
 
@@ -521,7 +522,8 @@ def role_words():
     except KeyError:   # this user has no name
         return None, "the gateway's user has no name"
     lines = []
-    for p in (path, *(os.path.join(os.path.expanduser("~"), ".ssh", n) for n in HOME_KEYS)):
+    home = KEYS_HOME or os.path.expanduser("~" if os.geteuid() else f"~{sshkeys.USER}")   # root: check, from a shell
+    for p in (path, *(os.path.join(home, ".ssh", n) for n in HOME_KEYS)):
         try:
             with open(p, encoding="utf-8", errors="replace") as f:
                 lines += [x for x in f.read().split("\n") if not x.lstrip().startswith("#")]

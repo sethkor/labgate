@@ -866,8 +866,10 @@ class AwsPlugin(unittest.TestCase):
             plugin = os.path.join(gw.dir, "lib", "plugins", "aws.py")
             text = read(plugin)
             self.assertIn("\nKEYS_FILE = None ", text)
+            self.assertIn("\nKEYS_HOME = None ", text)
             with open(plugin, "w") as f:
-                f.write(text.replace("\nKEYS_FILE = None ", f"\nKEYS_FILE = {keys!r} "))
+                f.write(text.replace("\nKEYS_FILE = None ", f"\nKEYS_FILE = {keys!r} ")
+                        .replace("\nKEYS_HOME = None ", f"\nKEYS_HOME = {gw.home!r} "))
             return gw
         log_in("agent", "admin")
         gw = gateway(named)

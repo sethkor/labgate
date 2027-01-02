@@ -1050,13 +1050,19 @@ class AwsPlugin(unittest.TestCase):
     def test_trail_find_bad_data(self):
         gw, _ = self.trail()
         odd = self.event(resources=5, requestParameters={"bucketName": "a-bucket", "key": "\ud800x"})
-        self.s3({self.log_file("2026/01/31", "20260131T2355Z"): "not json",
-                 self.log_file("2026/01/31", "20260131T2356Z"): '{"Records": ' + "[" * 100000 + "]" * 100000 + "}",
+        files = {self.log_file("2026/01/31", "20260131T2355Z"): "not json",
                  self.log_file("2026/01/31", "20260131T2357Z"): [odd, 5, self.event(eventTime=5)],
-                 self.log_file("2026/01/31", "20261399T2599Z"): [self.event()]})   # a name that isn't a real time
+                 self.log_file("2026/01/31", "20261399T2599Z"): [self.event()]}   # a name that isn't a real time
+        self.s3(files)
         doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--bucket", "a-bucket")
-        self.assertEqual((doc["files"], doc["skipped"], doc["matched"]), (3, 2, 1))
+        self.assertEqual((doc["files"], doc["skipped"], doc["matched"]), (2, 1, 1))
         self.assertTrue(doc["records"][0]["key"].endswith("x"))
+        # nested too deep: Python before 3.14 can't parse it (skipped), 3.14 can (no events in it); the rest is still read
+        deep = '{"Records": ' + "[" * 100000 + "]" * 100000 + "}"
+        self.s3({**files, self.log_file("2026/01/31", "20260131T2356Z"): deep})
+        doc, _ = self.find(gw, ID, self.SINCE, self.UNTIL, "--bucket", "a-bucket")
+        self.assertEqual((doc["files"], doc["matched"]), (3, 1))
+        self.assertIn(doc["skipped"], (1, 2))
         self.s3({"deny": True})
         rc, out, err, audit = gw.run("aws", "trail-find", ID, self.SINCE, self.UNTIL)
         self.assertEqual(rc, 1, err)

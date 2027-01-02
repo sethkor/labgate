@@ -690,7 +690,7 @@ class AwsPlugin(unittest.TestCase):
         ]
         # with a reads_file too, when it lists them
         listed = ["codebuild:BatchGetProjects", "codebuild:BatchGetBuilds", "codebuild:ListBuildsForProject",
-                  "logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents"]
+                  "codebuild:ListProjects", "logs:DescribeLogStreams", "logs:GetLogEvents", "logs:FilterLogEvents"]
         path = self.reads_file({"Statement": [{"Sid": "A", "Why": "a reason", "Action": listed}]})
         for extra in ("", f"    reads_file: {path}\n"):
             gw = self.gateway(extra=self.SCOPES + extra)
